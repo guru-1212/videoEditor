@@ -1,13 +1,3 @@
----
-title: AI Reel Studio
-emoji: 🎬
-colorFrom: purple
-colorTo: pink
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # AI Reel Studio
 
 Beat-synced reels from your music, photos and videos — generated automatically, then fully editable, in the browser.
@@ -90,27 +80,17 @@ The app needs FFmpeg, Python and a background worker, so it can't run on Vercel'
 
 > **Set `APP_PASSWORD`** on any public deployment. Without it, anyone with the link can see and delete your projects and media. With it, the browser asks for the password once (any user name works).
 
-### Option A — Hugging Face Spaces (easiest, free HTTPS)
+### Option A — GitHub Codespaces (free, no card, good for testing)
 
-1. Create a free account at <https://huggingface.co> and an access token with **write** permission (Settings → Access Tokens).
-2. **New Space** → SDK **Docker** → template **Blank** → hardware **CPU basic (free)**.
-3. In the Space: **Settings → Variables and secrets → New secret**: name `APP_PASSWORD`, value of your choice.
-4. Push this repository to the Space (when git asks for a password, use the access token):
+A Codespace is a small cloud computer that runs the app and gives you a URL you can open on your phone. A free GitHub account includes about 120 core-hours a month (60 hours on the default 2-core machine). It stops after 30 idle minutes and its files stay until you delete it. The `.devcontainer` folder sets everything up.
 
-   ```bash
-   git remote add space https://huggingface.co/spaces/<your-user>/<space-name>
-   git push space feature/ai-reel-studio:main
-   ```
+1. On the repository page choose **Code → Codespaces → Create codespace on feature/ai-reel-studio**.
+2. Wait for the first setup (about 5–10 minutes: FFmpeg, Python packages, build). The app then starts by itself.
+3. Open the **Ports** tab, find port **3000**, and open its forwarded address. By default only you can open it, while signed in to GitHub, which is fine for testing on your own phone.
+4. To let someone else open it, right-click the port → **Port Visibility → Public**, and set `APP_PASSWORD` first (`export APP_PASSWORD=...` then restart with `npm start`).
+5. If the app isn't running after the Codespace wakes up, run `npm start` in its terminal. Logs are in `/tmp/reel-studio.log`.
 
-5. The first build takes about 10 minutes. Then open `https://<your-user>-<space-name>.hf.space`, on your phone too.
-
-Limits of the free Space:
-
-- 2 vCPUs, so exports are slower than on a desktop.
-- The Space sleeps after 48 hours without visitors.
-- Stored files are **not kept when the Space restarts**, so download your exports. Paid persistent storage mounted at `/data` (with `DATA_DIR=/data`) keeps them.
-
-### Option B — any server with Docker (keeps your files)
+### Option B — any server with Docker (permanent, keeps your files)
 
 This works on, for example, an [Oracle Cloud Always Free](https://www.oracle.com/cloud/free/) VM (up to 4 ARM cores and 24 GB RAM; both x86 and ARM work):
 

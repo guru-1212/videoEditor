@@ -1,0 +1,15 @@
+{
+  "name": "AI Reel Studio",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": { "version": "3.12" }
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "containerEnv": { "HOSTNAME": "0.0.0.0", "PORT": "3000" },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "AI Reel Studio", "onAutoForward": "openBrowser" }
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1 && npm ci && npm run setup && npm run build",
+  "postStartCommand": "nohup npm start > /tmp/reel-studio.log 2>&1 &"
+}
