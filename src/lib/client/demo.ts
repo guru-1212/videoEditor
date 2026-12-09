@@ -1,0 +1,186 @@
+"use client";
+/**
+ * Procedural demo media for the galleries (templates, transitions, effects). Previews are drawn by
+ * the real compositor, so what you see in a gallery is exactly what an export would produce.
+ */
+import { SurfacePool } from "@/lib/engine/canvas";
+import { renderFrame, type RenderEnv } from "@/lib/engine/compositor";
+import { buildMotionKeyframes } from "@/lib/engine/motion";
+import { generateReel } from "@/lib/engine/generator";
+import { createProject, defaultTracks, makeClip, TRACK_IDS } from "@/lib/engine/project";
+import { Rng } from "@/lib/engine/random";
+import type { Asset, Clip, ClipEffectType, FxSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
+import { browserFactory } from "./preview";
+
+const PALETTES: [string, string, string, string][] = [
+  ["#ff9a5a", "#ff4f7b", "#2b1055", "#ffe3a3"], // sunset
+  ["#0f9b8e", "#3cc6d6", "#062a3d", "#d8fff8"], // lagoon
+  ["#7c5cff", "#c56bff", "#140a33", "#f1e6ff"], // violet night
+  ["#f6d365", "#fda085", "#4a2a12", "#fff6d8"], // desert
+  ["#43e97b", "#38f9d7", "#06301f", "#eafff4"], // forest
+  ["#4facfe", "#00f2fe", "#08213f", "#e7f7ff"], // sky
+];
+
+let cache: { canvases: HTMLCanvasElement[]; assets: Record<string, Asset> } | null = null;
+
+function paint(i: number, w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d")!;
+  const [a, b, dark, light] = PALETTES[i % PALETTES.length];
+  const rng = new Rng(`demo${i}`);
+  const sky = g.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, b);
+  sky.addColorStop(0.55, a);
+  sky.addColorStop(1, dark);
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, h);
+  // sun / moon
+  const sx = w * rng.range(0.25, 0.75);
+  const sy = h * rng.range(0.22, 0.42);
+  const sr = Math.min(w, h) * rng.range(0.1, 0.16);
+  const glow = g.createRadialGradient(sx, sy, sr * 0.3, sx, sy, sr * 3);
+  glow.addColorStop(0, `${light}cc`);
+  glow.addColorStop(1, `${light}00`);
+  g.fillStyle = glow;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = light;
+  g.beginPath();
+  g.arc(sx, sy, sr, 0, Math.PI * 2);
+  g.fill();
+  // mountain layers
+  for (let layer = 0; layer < 3; layer++) {
+    const base = h * (0.58 + layer * 0.12);
+    g.fillStyle = layer === 2 ? dark : `${dark}${["88", "bb", "ff"][layer]}`;
+    g.beginPath();
+    g.moveTo(0, h);
+    g.lineTo(0, base);
+    const n = 5 + layer * 2;
+    for (let k = 0; k <= n; k++) {
+      const x = (k / n) * w;
+      const y = base - rng.range(0.02, 0.16) * h * (1 - layer * 0.25);
+      g.lineTo(x, y);
+    }
+    g.lineTo(w, h);
+    g.closePath();
+    g.fill();
+  }
+  // big letter so transitions read clearly
+  g.fillStyle = "#ffffffe6";
+  g.font = `900 ${Math.round(h * 0.2)}px Inter, system-ui, sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.shadowColor = "#0008";
+  g.shadowBlur = h * 0.02;
+  g.fillText(String.fromCharCode(65 + i), w / 2, h * 0.8);
+  return c;
+}
+
+export function demoMedia() {
+  if (cache) return cache;
+  const canvases: HTMLCanvasElement[] = [];
+  const assets: Record<string, Asset> = {};
+  for (let i = 0; i < PALETTES.length; i++) {
+    const w = i % 3 === 2 ? 640 : 432;
+    const h = i % 3 === 2 ? 432 : 768; // one landscape image per 3 to show framing
+    canvases.push(paint(i, w, h));
+    const id = `demo${i}`;
+    assets[id] = {
+      id,
+      kind: "image",
+      name: `Demo ${i + 1}`,
+      mime: "image/png",
+      ext: "png",
+      size: 0,
+      createdAt: "",
+      folder: null,
+      order: i,
+      status: "ready",
+      width: w,
+      height: h,
+      files: { original: "" },
+    };
+  }
+  cache = { canvases, assets };
+  return cache;
+}
+
+export function demoEnv(W: number, H: number): RenderEnv {
+  const { canvases, assets } = demoMedia();
+  return {
+    pool: new SurfacePool(browserFactory, W, H),
+    factory: browserFactory,
+    assets,
+    quality: "preview",
+    getFrame: (_clip, asset) => {
+      const c = canvases[Number(asset.id.slice(4))];
+      return c ? { image: c, width: c.width, height: c.height } : null;
+    },
+  };
+}
+
+type Scene = Pick<Project, "tracks" | "clips" | "settings">;
+
+function scene(clips: Clip[]): Scene {
+  return { tracks: defaultTracks(), clips, settings: { aspectRatio: "9:16", fps: 30, background: "#000", safeZones: false } };
+}
+
+function media(i: number, start: number, duration: number, extra: Partial<Clip> = {}): Clip {
+  return makeClip({ id: `m${i}-${start}`, trackId: TRACK_IDS.main, type: "media", assetId: `demo${i % PALETTES.length}`, start, duration, ...extra });
+}
+
+/** Two shots with a transition at t = 1.2 s (loop 0..2.4 s). */
+export function transitionScene(type: TransitionType, duration = 0.8): { scene: Scene; length: number } {
+  return {
+    scene: scene([media(0, 0, 1.2), media(1, 1.2, 1.2, { transitionIn: { type, duration, easing: "easeInOut", intensity: 1 } })]),
+    length: 2.4,
+  };
+}
+
+export function motionScene(preset: MotionPreset, length = 2.4, imageIndex = 2): { scene: Scene; length: number } {
+  const c = media(imageIndex, 0, length, { fit: "cover" });
+  c.motion = { preset, intensity: 1 };
+  c.keyframes = buildMotionKeyframes(c.motion, { duration: length, beats: [0.6, 1.2, 1.8], seed: preset });
+  return { scene: scene([c]), length };
+}
+
+export function lookScene(look: LookId, imageIndex = 0): { scene: Scene; length: number } {
+  const c = media(imageIndex, 0, 2.4, { look });
+  c.motion = { preset: "kenBurns", intensity: 0.5 };
+  c.keyframes = buildMotionKeyframes(c.motion, { duration: 2.4, seed: look });
+  return { scene: scene([c]), length: 2.4 };
+}
+
+export function fxScene(fx: FxSpec, imageIndex = 3): { scene: Scene; length: number } {
+  const base = media(imageIndex, 0, 2.4);
+  const hits = [0.3, 1.0, 1.7].map((t, k) =>
+    makeClip({ id: `fx${k}`, trackId: TRACK_IDS.fx, type: "fx", start: t, duration: fx.kind === "adjust" ? 2.4 - t : 0.45, fx }),
+  );
+  return { scene: scene(fx.kind === "adjust" ? [base, { ...hits[0], start: 0, duration: 2.4 }] : [base, ...hits]), length: 2.4 };
+}
+
+export function renderScene(canvas: HTMLCanvasElement, s: Scene, t: number, env: RenderEnv) {
+  renderFrame({ canvas, ctx: canvas.getContext("2d")!, width: canvas.width, height: canvas.height }, s, t, env);
+}
+
+/** A short reel generated by the real generator for a style, from the demo images (no music: 120 BPM grid). */
+export function styleScene(styleId: StyleId | "auto", seed = "preview", length = 8, title = ""): { scene: Scene; length: number } {
+  const { assets } = demoMedia();
+  const p = createProject("demo", "Demo");
+  p.media = Object.keys(assets).map((assetId) => ({ assetId, selected: true }));
+  p.style = { ...p.style, presetId: styleId, seed, reelLength: length, title };
+  try {
+    const res = generateReel(p, assets, { seed, styleId, mode: "full" });
+    return { scene: scene(res.clips), length: Math.max(1, Math.max(...res.clips.map((c) => c.start + c.duration))) };
+  } catch {
+    return { scene: scene([media(0, 0, length)]), length };
+  }
+}
+
+export function clipEffectScene(type: ClipEffectType): { scene: Scene; length: number } {
+  const c = media(4, 0, 2.4, { effects: [{ id: "e", type, enabled: true, amount: 0.85 }] });
+  c.motion = { preset: type === "motionBlur" ? "panRight" : "zoomIn", intensity: 1.3 };
+  c.keyframes = buildMotionKeyframes(c.motion, { duration: 2.4, seed: type });
+  return { scene: scene([c]), length: 2.4 };
+}

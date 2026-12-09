@@ -1,0 +1,372 @@
+import { Rng } from "./random";
+import type { ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType } from "./types";
+
+export interface StylePreset {
+  id: StyleId;
+  name: string;
+  description: string;
+  accent: string;
+  /** Shot length in seconds at medium energy, and its bounds. */
+  pace: { min: number; target: number; max: number };
+  /** 0..1: how strongly louder passages shorten shots. */
+  energyResponse: number;
+  /** 0..1: how strictly cuts prefer downbeats/strong beats. */
+  beatSync: number;
+  /** 0..1: share of cuts that get a visible transition (the rest are hard cuts). */
+  transitionRate: number;
+  transitions: Partial<Record<TransitionType, number>>;
+  /** Multiplier on each transition's default length in beats. */
+  transitionLength: number;
+  motionIntensity: number;
+  zoomIntensity: number;
+  rotationIntensity: number;
+  motions: Partial<Record<MotionPreset, number>>;
+  motionEasing: EasingName[];
+  /** Probability per strong beat (in energetic passages) of each beat effect. */
+  beatFx: Partial<Record<FxKind, number>>;
+  looks: Partial<Record<LookId, number>>;
+  clipEffects: Partial<Record<ClipEffectType, number>>;
+  /** Preferred framing for photos whose shape doesn't match the frame. */
+  blurFill: number; // probability of blur-fill over crop
+  letterbox: number; // 0..1 cinematic bars
+  videoSpeed: [number, number];
+  title: { font: string; animation: TextAnimation; weight: number; uppercase: boolean; letterSpacing: number };
+}
+
+const P = (p: StylePreset) => p;
+
+export const STYLES: Record<StyleId, StylePreset> = {
+  cinematic: P({
+    id: "cinematic",
+    name: "Cinematic",
+    description: "Longer shots, slow camera moves, dissolves and filmic colour.",
+    accent: "#e0a458",
+    pace: { min: 1.8, target: 3.6, max: 7 },
+    energyResponse: 0.45,
+    beatSync: 0.9,
+    transitionRate: 0.6,
+    transitions: { crossfade: 4, fadeBlack: 1.5, blur: 2, zoomOut: 1, iris: 0.3, directionalBlur: 0.6 },
+    transitionLength: 1.4,
+    motionIntensity: 0.75,
+    zoomIntensity: 0.8,
+    rotationIntensity: 0.3,
+    motions: { kenBurns: 4, zoomIn: 3, zoomOut: 3, parallax: 2, panLeft: 1.5, panRight: 1.5, perspective: 1, driftH: 1 },
+    motionEasing: ["easeInOut", "linear"],
+    beatFx: { flash: 0.03, blurPulse: 0.05 },
+    looks: { tealOrange: 3, film: 2, matte: 1, noir: 0.5 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 1,
+    videoSpeed: [0.75, 1],
+    title: { font: "Playfair Display", animation: "tracking", weight: 500, uppercase: true, letterSpacing: 0.25 },
+  }),
+  dynamic: P({
+    id: "dynamic",
+    name: "Dynamic Beat Sync",
+    description: "Fast cuts locked to every beat, punch zooms, flashes and whips.",
+    accent: "#ff5a5f",
+    pace: { min: 0.3, target: 0.8, max: 1.8 },
+    energyResponse: 0.8,
+    beatSync: 1,
+    transitionRate: 0.5,
+    transitions: { flash: 3, zoomBlur: 3, whipLeft: 2, whipRight: 2, glitch: 1.5, spin: 1.5, pushUp: 1, zoomIn: 2 },
+    transitionLength: 0.9,
+    motionIntensity: 1.1,
+    zoomIntensity: 1.2,
+    rotationIntensity: 0.8,
+    motions: { centerZoom: 3, beatPulse: 3, shake: 1.5, zoomIn: 2, rotate3D: 1, elasticPop: 1.5, dynamicScale: 2 },
+    motionEasing: ["easeOut", "sharp", "backOut"],
+    beatFx: { flash: 0.3, zoomPunch: 0.35, shake: 0.2, rgbSplit: 0.15 },
+    looks: { punch: 2, vivid: 2, none: 1 },
+    clipEffects: { motionBlur: 0.45 },
+    blurFill: 0.2,
+    letterbox: 0,
+    videoSpeed: [1, 1.25],
+    title: { font: "Anton", animation: "pop", weight: 900, uppercase: true, letterSpacing: 0.02 },
+  }),
+  trending: P({
+    id: "trending",
+    name: "Instagram Trending",
+    description: "Snappy reel pacing, vertical pushes, zoom punches and vivid colour.",
+    accent: "#e1306c",
+    pace: { min: 0.5, target: 1.1, max: 2.4 },
+    energyResponse: 0.7,
+    beatSync: 0.95,
+    transitionRate: 0.55,
+    transitions: { zoomIn: 2, pushUp: 3, pushDown: 1, flash: 2, swipeUp: 1.5, whipLeft: 1, whipRight: 1, zoomBlur: 2, crossfade: 1, glitch: 0.5 },
+    transitionLength: 1,
+    motionIntensity: 1,
+    zoomIntensity: 1,
+    rotationIntensity: 0.6,
+    motions: { zoomIn: 3, centerZoom: 2, beatPulse: 2, kenBurns: 1, panUp: 1, panDown: 1, rotateCW: 1, rotateCCW: 1, elasticPop: 1.5, springIn: 1.5 },
+    motionEasing: ["easeOut", "backOut", "easeInOut"],
+    beatFx: { flash: 0.2, zoomPunch: 0.25 },
+    looks: { vivid: 2, warm: 1.5, film: 1, tealOrange: 1 },
+    clipEffects: { motionBlur: 0.25 },
+    blurFill: 0.35,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "slideUp", weight: 900, uppercase: false, letterSpacing: 0 },
+  }),
+  minimal: P({
+    id: "minimal",
+    name: "Minimal",
+    description: "Clean cuts, gentle drift, no clutter.",
+    accent: "#9aa5b1",
+    pace: { min: 1.6, target: 3, max: 5.5 },
+    energyResponse: 0.35,
+    beatSync: 0.85,
+    transitionRate: 0.3,
+    transitions: { crossfade: 3, blur: 1, fadeWhite: 0.3 },
+    transitionLength: 1.2,
+    motionIntensity: 0.5,
+    zoomIntensity: 0.6,
+    rotationIntensity: 0,
+    motions: { kenBurns: 2, zoomIn: 2, driftH: 2, driftV: 1, none: 1 },
+    motionEasing: ["easeInOut", "linear"],
+    beatFx: {},
+    looks: { matte: 2, none: 2, cool: 1 },
+    clipEffects: {},
+    blurFill: 0.6,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Inter", animation: "fade", weight: 300, uppercase: true, letterSpacing: 0.35 },
+  }),
+  luxury: P({
+    id: "luxury",
+    name: "Luxury",
+    description: "Slow elegant reveals, deep blacks and gold tones.",
+    accent: "#c9a227",
+    pace: { min: 1.8, target: 2.8, max: 5 },
+    energyResponse: 0.4,
+    beatSync: 0.95,
+    transitionRate: 0.65,
+    transitions: { crossfade: 3, fadeBlack: 1.5, blur: 2, zoomOut: 1.5, iris: 0.5, slideLeft: 0.5, flip3D: 0.5 },
+    transitionLength: 1.3,
+    motionIntensity: 0.7,
+    zoomIntensity: 0.8,
+    rotationIntensity: 0.3,
+    motions: { kenBurns: 3, zoomOut: 2, perspective: 2, parallax: 2, rotate3D: 0.5, zoomIn: 1.5 },
+    motionEasing: ["easeInOut"],
+    beatFx: { flash: 0.04 },
+    looks: { gold: 4, noir: 1, tealOrange: 1 },
+    clipEffects: { glow: 0.2 },
+    blurFill: 0.5,
+    letterbox: 0.6,
+    videoSpeed: [0.75, 1],
+    title: { font: "Playfair Display", animation: "tracking", weight: 400, uppercase: true, letterSpacing: 0.3 },
+  }),
+  travel: P({
+    id: "travel",
+    name: "Travel Montage",
+    description: "Whip pans, sweeping moves and sunny colour.",
+    accent: "#2bb6a8",
+    pace: { min: 0.8, target: 1.6, max: 3.2 },
+    energyResponse: 0.6,
+    beatSync: 0.9,
+    transitionRate: 0.6,
+    transitions: { whipLeft: 3, whipRight: 3, pushLeft: 2, pushRight: 2, crossfade: 2, zoomIn: 1.5, swipeLeft: 1, swipeRight: 1 },
+    transitionLength: 1,
+    motionIntensity: 0.95,
+    zoomIntensity: 0.9,
+    rotationIntensity: 0.3,
+    motions: { panLeft: 3, panRight: 3, kenBurns: 2, zoomIn: 2, parallax: 2, driftH: 1 },
+    motionEasing: ["easeInOut", "easeOut"],
+    beatFx: { flash: 0.1, zoomPunch: 0.12 },
+    looks: { warm: 3, tealOrange: 2, vivid: 1 },
+    clipEffects: { motionBlur: 0.3 },
+    blurFill: 0.25,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Oswald", animation: "slideUp", weight: 800, uppercase: true, letterSpacing: 0.08 },
+  }),
+  romantic: P({
+    id: "romantic",
+    name: "Romantic",
+    description: "Soft dissolves, dreamy glow and gentle zooms.",
+    accent: "#ff8fb1",
+    pace: { min: 1.8, target: 3.2, max: 6 },
+    energyResponse: 0.35,
+    beatSync: 0.85,
+    transitionRate: 0.75,
+    transitions: { crossfade: 4, fadeWhite: 2, blur: 2, iris: 1 },
+    transitionLength: 1.5,
+    motionIntensity: 0.6,
+    zoomIntensity: 0.7,
+    rotationIntensity: 0.2,
+    motions: { kenBurns: 3, zoomIn: 2, zoomOut: 2, driftV: 1, parallax: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: {},
+    looks: { rose: 4, warm: 2, matte: 1 },
+    clipEffects: { glow: 0.45 },
+    blurFill: 0.6,
+    letterbox: 0,
+    videoSpeed: [0.75, 1],
+    title: { font: "Dancing Script", animation: "blurIn", weight: 400, uppercase: false, letterSpacing: 0.02 },
+  }),
+  fitness: P({
+    id: "fitness",
+    name: "Fitness",
+    description: "Aggressive cuts, shakes, strobes and high-contrast grade.",
+    accent: "#ff3b30",
+    pace: { min: 0.3, target: 0.7, max: 1.5 },
+    energyResponse: 0.85,
+    beatSync: 1,
+    transitionRate: 0.45,
+    transitions: { flash: 3, glitch: 2, zoomBlur: 3, whipLeft: 1, whipRight: 1, spin: 1 },
+    transitionLength: 0.8,
+    motionIntensity: 1.25,
+    zoomIntensity: 1.3,
+    rotationIntensity: 0.8,
+    motions: { shake: 3, centerZoom: 3, beatPulse: 3, zoomIn: 1, dynamicScale: 2 },
+    motionEasing: ["sharp", "easeOut"],
+    beatFx: { flash: 0.35, shake: 0.3, zoomPunch: 0.35, rgbSplit: 0.2, strobe: 0.06 },
+    looks: { punch: 4, noir: 1, bw: 0.5 },
+    clipEffects: { motionBlur: 0.55 },
+    blurFill: 0.15,
+    letterbox: 0,
+    videoSpeed: [1, 1.3],
+    title: { font: "Bebas Neue", animation: "pop", weight: 900, uppercase: true, letterSpacing: 0.04 },
+  }),
+  fashion: P({
+    id: "fashion",
+    name: "Fashion",
+    description: "Editorial flips, strobes and monochrome attitude.",
+    accent: "#b38cff",
+    pace: { min: 0.6, target: 1.2, max: 2.4 },
+    energyResponse: 0.65,
+    beatSync: 1,
+    transitionRate: 0.55,
+    transitions: { flash: 2, glitch: 1.5, flip3D: 2, slideLeft: 1.5, slideRight: 1.5, pushUp: 1, zoomIn: 1 },
+    transitionLength: 0.9,
+    motionIntensity: 1,
+    zoomIntensity: 1,
+    rotationIntensity: 0.7,
+    motions: { rotate3D: 2, perspective: 2, centerZoom: 2, elasticPop: 2, tilt: 1.5, zoomIn: 1 },
+    motionEasing: ["backOut", "easeOut", "sharp"],
+    beatFx: { flash: 0.25, rgbSplit: 0.2, strobe: 0.08 },
+    looks: { noir: 2, bw: 2, vivid: 1, matte: 1 },
+    clipEffects: { rgbSplit: 0.15 },
+    blurFill: 0.3,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Playfair Display", animation: "tracking", weight: 700, uppercase: true, letterSpacing: 0.4 },
+  }),
+  documentary: P({
+    id: "documentary",
+    name: "Documentary",
+    description: "Story-first pacing, honest colour, Ken Burns on stills.",
+    accent: "#8fb996",
+    pace: { min: 2.2, target: 4.5, max: 8 },
+    energyResponse: 0.3,
+    beatSync: 0.7,
+    transitionRate: 0.35,
+    transitions: { crossfade: 2, fadeBlack: 1.5 },
+    transitionLength: 1.4,
+    motionIntensity: 0.55,
+    zoomIntensity: 0.6,
+    rotationIntensity: 0,
+    motions: { kenBurns: 4, zoomIn: 2, panLeft: 1.5, panRight: 1.5, driftH: 1 },
+    motionEasing: ["linear", "easeInOut"],
+    beatFx: {},
+    looks: { film: 2, matte: 2, none: 2 },
+    clipEffects: {},
+    blurFill: 0.7,
+    letterbox: 0.3,
+    videoSpeed: [1, 1],
+    title: { font: "Inter", animation: "fade", weight: 600, uppercase: false, letterSpacing: 0.02 },
+  }),
+  random: P({
+    id: "random",
+    name: "Random Creative",
+    description: "A surprise mix — a new creative recipe every generation.",
+    accent: "#7c5cff",
+    pace: { min: 0.5, target: 1.5, max: 4 },
+    energyResponse: 0.6,
+    beatSync: 0.9,
+    transitionRate: 0.5,
+    transitions: {},
+    transitionLength: 1,
+    motionIntensity: 1,
+    zoomIntensity: 1,
+    rotationIntensity: 0.5,
+    motions: {},
+    motionEasing: ["easeInOut", "easeOut", "backOut"],
+    beatFx: {},
+    looks: {},
+    clipEffects: {},
+    blurFill: 0.4,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "pop", weight: 900, uppercase: true, letterSpacing: 0.05 },
+  }),
+};
+
+export const STYLE_IDS = Object.keys(STYLES) as StyleId[];
+
+const ALL_TRANSITIONS: TransitionType[] = [
+  "crossfade", "fadeBlack", "fadeWhite", "zoomIn", "zoomOut", "zoomBlur", "spin", "swipeLeft", "swipeRight", "swipeUp",
+  "pushLeft", "pushRight", "pushUp", "whipLeft", "whipRight", "flash", "glitch", "blur", "directionalBlur", "motion",
+  "rotate", "flip3D", "iris", "slideLeft", "slideRight",
+];
+const ALL_MOTIONS: MotionPreset[] = [
+  "zoomIn", "zoomOut", "rotateCW", "rotateCCW", "driftH", "driftV", "panLeft", "panRight", "panUp", "panDown",
+  "centerZoom", "dynamicScale", "shake", "bounce", "tilt", "perspective", "rotate3D", "parallax", "elasticPop",
+  "springIn", "kenBurns", "beatPulse",
+];
+const ALL_LOOKS: LookId[] = ["tealOrange", "warm", "cool", "vintage", "bw", "noir", "vivid", "matte", "gold", "rose", "punch", "film"];
+
+/** Random Creative: invent a coherent recipe from the seed. */
+function randomRecipe(rng: Rng): StylePreset {
+  const base = STYLES.random;
+  const energy = rng.next(); // 0 calm … 1 wild
+  const target = 3.6 - energy * 2.8;
+  const pickSome = <T extends string>(all: T[], n: number) => {
+    const out: Partial<Record<T, number>> = {};
+    for (const k of rng.shuffle(all).slice(0, n)) out[k] = rng.range(0.5, 3);
+    return out;
+  };
+  const fxKinds: FxKind[] = ["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse"];
+  const beatFx: Partial<Record<FxKind, number>> = {};
+  if (energy > 0.35) for (const k of rng.shuffle(fxKinds).slice(0, rng.int(1, 3))) beatFx[k] = rng.range(0.08, 0.3) * energy;
+  return {
+    ...base,
+    pace: { min: Math.max(0.3, target * 0.45), target, max: target * 2.1 },
+    energyResponse: 0.4 + energy * 0.5,
+    transitionRate: rng.range(0.35, 0.75),
+    transitions: pickSome(ALL_TRANSITIONS, rng.int(4, 7)),
+    transitionLength: rng.range(0.8, 1.4),
+    motionIntensity: 0.6 + energy * 0.7,
+    motions: pickSome(ALL_MOTIONS, rng.int(4, 7)),
+    beatFx,
+    looks: { [rng.pick(ALL_LOOKS)]: 1 } as Partial<Record<LookId, number>>,
+    clipEffects: energy > 0.6 ? { motionBlur: 0.4 } : {},
+    blurFill: rng.range(0.2, 0.7),
+    letterbox: rng.chance(0.2) ? 0.7 : 0,
+  };
+}
+
+/** Resolve a style for a generation: applies seed-based jitter so no two reels are identical. */
+export function resolveStyle(id: StyleId, seed: string): StylePreset {
+  const rng = new Rng(`${seed}::style`);
+  if (id === "random") return randomRecipe(rng);
+  const s = STYLES[id];
+  const j = (v: number, spread = 0.12) => rng.jitter(v, spread);
+  return {
+    ...s,
+    pace: { min: s.pace.min, target: j(s.pace.target, 0.15), max: s.pace.max },
+    transitionRate: Math.min(0.95, j(s.transitionRate)),
+    motionIntensity: j(s.motionIntensity),
+    transitionLength: j(s.transitionLength),
+  };
+}
+
+/** "Auto": pick a style from the music's tempo and energy. */
+export function autoStyle(bpm: number, meanEnergy: number, seed: string): StyleId {
+  const rng = new Rng(`${seed}::auto`);
+  if (!bpm) return rng.pick(["trending", "cinematic", "travel"] as StyleId[]);
+  if (bpm >= 135 || (bpm >= 120 && meanEnergy > 0.62)) return rng.pick(["dynamic", "fitness", "trending"] as StyleId[]);
+  if (bpm >= 108) return rng.pick(["trending", "travel", "fashion"] as StyleId[]);
+  if (bpm < 85) return rng.pick(["cinematic", "romantic", "luxury"] as StyleId[]);
+  return rng.pick(["travel", "luxury", "cinematic", "trending"] as StyleId[]);
+}

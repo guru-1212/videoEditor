@@ -1,0 +1,284 @@
+"use client";
+/**
+ * Browser side of the shared renderer: canvas surfaces, decoded media for `renderFrame`, and
+ * keeping <video>/<audio> elements in sync with the timeline clock during playback and scrubbing.
+ */
+import { SurfacePool, makeNoiseTile, type Surface, type SurfaceFactory } from "@/lib/engine/canvas";
+import type { FrameSource, RenderEnv } from "@/lib/engine/compositor";
+import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
+import type { Asset, Clip, Project } from "@/lib/engine/types";
+import { fileUrl } from "./api";
+
+export const browserFactory: SurfaceFactory = (width, height) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  return { canvas, ctx, width, height };
+};
+
+export function wrapCanvas(canvas: HTMLCanvasElement): Surface {
+  return { canvas, ctx: canvas.getContext("2d")!, width: canvas.width, height: canvas.height };
+}
+
+interface VideoSlot {
+  el: HTMLVideoElement;
+  assetId: string;
+  ready: boolean;
+  lastUsed: number;
+  seeking: boolean;
+}
+
+interface AudioSlot {
+  el: HTMLAudioElement;
+  assetId: string;
+  lastUsed: number;
+}
+
+const LOOKAHEAD = 2; // seconds: start loading clips this long before they appear
+
+function trackAudible(project: Project, trackId: string): boolean {
+  const tr = project.tracks.find((t) => t.id === trackId);
+  if (!tr || tr.muted) return false;
+  const audioTracks = project.tracks.filter((t) => t.kind === "audio");
+  if (tr.kind === "audio" && audioTracks.some((t) => t.solo) && !tr.solo) return false;
+  return true;
+}
+
+function fadeGain(c: Clip, lt: number): number {
+  let g = 1;
+  if (c.fadeIn > 0 && lt < c.fadeIn) g *= Math.max(0, lt / c.fadeIn);
+  if (c.fadeOut > 0 && lt > c.duration - c.fadeOut) g *= Math.max(0, (c.duration - lt) / c.fadeOut);
+  return g;
+}
+
+/**
+ * Owns decoded images and one media element per visible clip. `onChange` fires whenever new
+ * pixels become available (an image loaded, a seek finished) so a paused preview can redraw.
+ */
+export class PreviewMedia {
+  private images = new Map<string, { img: HTMLImageElement; ok: boolean }>();
+  private videos = new Map<string, VideoSlot>();
+  private audios = new Map<string, AudioSlot>();
+  private frameTick = 0;
+  onChange: () => void = () => {};
+  readonly pool = new SurfacePool(browserFactory, 2, 2);
+  private noise: Surface | null = null;
+  assets: Record<string, Asset> = {};
+  masterVolume = 1;
+  /** Preview playback speed multiplier, applied on top of each clip's own speed. */
+  rate = 1;
+
+  configure(o: { assets?: Record<string, Asset>; volume?: number; rate?: number; onChange?: () => void }) {
+    if (o.rate !== undefined) this.rate = o.rate;
+    if (o.assets) this.assets = o.assets;
+    if (o.volume !== undefined) this.masterVolume = o.volume;
+    if (o.onChange) this.onChange = o.onChange;
+  }
+
+  env(W: number, H: number): RenderEnv {
+    this.pool.resize(W, H);
+    if (!this.noise) this.noise = makeNoiseTile(browserFactory, 128, 7);
+    return {
+      pool: this.pool,
+      factory: browserFactory,
+      assets: this.assets,
+      noise: this.noise,
+      quality: "preview",
+      getFrame: (clip, asset, t) => this.getFrame(clip, asset, t),
+    };
+  }
+
+  private image(asset: Asset): HTMLImageElement | null {
+    let e = this.images.get(asset.id);
+    const src = fileUrl(asset.files.preview || asset.files.original);
+    if (!e || (e.img.dataset.src !== src)) {
+      const img = new Image();
+      img.decoding = "async";
+      img.dataset.src = src;
+      e = { img, ok: false };
+      const entry = e;
+      img.onload = () => {
+        entry.ok = true;
+        this.onChange();
+      };
+      img.src = src;
+      this.images.set(asset.id, e);
+    }
+    return e.ok ? e.img : null;
+  }
+
+  private video(clip: Clip, asset: Asset): VideoSlot {
+    let v = this.videos.get(clip.id);
+    if (v && v.assetId !== asset.id) {
+      this.dropVideo(clip.id);
+      v = undefined;
+    }
+    if (!v) {
+      const el = document.createElement("video");
+      el.preload = "auto";
+      el.playsInline = true;
+      el.muted = true;
+      el.crossOrigin = "anonymous";
+      el.src = fileUrl(asset.files.preview || asset.files.original);
+      const slot: VideoSlot = { el, assetId: asset.id, ready: false, lastUsed: performance.now(), seeking: false };
+      el.addEventListener("loadeddata", () => {
+        slot.ready = true;
+        this.onChange();
+      });
+      el.addEventListener("seeked", () => {
+        slot.seeking = false;
+        this.onChange();
+      });
+      this.videos.set(clip.id, slot);
+      v = slot;
+    }
+    v.lastUsed = performance.now();
+    return v;
+  }
+
+  getFrame(clip: Clip, asset: Asset, sourceTime: number): FrameSource | null {
+    if (asset.kind === "image") {
+      const img = this.image(asset);
+      return img ? { image: img, width: img.naturalWidth, height: img.naturalHeight } : null;
+    }
+    if (asset.kind === "video") {
+      const v = this.video(clip, asset);
+      if (!v.ready || v.el.readyState < 2) return null;
+      if (!v.el.paused || v.seeking) return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight };
+      // Paused: make sure the displayed frame matches the requested time.
+      const dur = v.el.duration || asset.duration || 0;
+      const want = Math.max(0, Math.min(sourceTime, Math.max(0, dur - 0.04)));
+      if (Math.abs(v.el.currentTime - want) > 0.02) {
+        v.seeking = true;
+        v.el.currentTime = want;
+      }
+      return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight };
+    }
+    return null;
+  }
+
+  /** Preload what's needed around t (images, upcoming videos). */
+  preload(project: Project, t: number) {
+    for (const c of project.clips) {
+      if (c.type !== "media" || !c.assetId) continue;
+      if (c.start > t + LOOKAHEAD || c.start + c.duration < t - 0.5) continue;
+      const a = this.assets[c.assetId];
+      if (!a) continue;
+      if (a.kind === "image") this.image(a);
+      else if (a.kind === "video") this.video(c, a);
+    }
+  }
+
+  /**
+   * Called every animation frame. While playing, media elements play along with the clock
+   * and are corrected when they drift; while paused, they are paused (frames come via seeks).
+   */
+  sync(project: Project, t: number, playing: boolean) {
+    this.frameTick++;
+    this.preload(project, t);
+    const now = performance.now();
+
+    for (const c of project.clips) {
+      if (c.type !== "media" || !c.assetId) continue;
+      const slot = this.videos.get(c.id);
+      if (!slot) continue;
+      const lt = t - c.start;
+      const active = lt >= -0.05 && lt < c.duration;
+      const el = slot.el;
+      if (!active || !playing) {
+        if (!el.paused) el.pause();
+        if (!active && lt < 0 && lt > -LOOKAHEAD && slot.ready && !slot.seeking) {
+          // cue the first frame so the cut is instant
+          const want = c.sourceIn;
+          if (Math.abs(el.currentTime - want) > 0.05) {
+            slot.seeking = true;
+            el.currentTime = want;
+          }
+        }
+        continue;
+      }
+      const a = this.assets[c.assetId];
+      const want = sourceTimeAt(c, Math.max(0, lt));
+      const speed = Math.max(0.0625, Math.min(16, valueAt(c, "speed", Math.max(0, lt)) * this.rate));
+      const audible = trackAudible(project, c.trackId) && !!a?.hasAudio && c.volume > 0.001;
+      el.muted = !audible;
+      if (audible) el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * this.masterVolume));
+      if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
+      if (Math.abs(el.currentTime - want) > 0.25 && !slot.seeking) {
+        slot.seeking = true;
+        el.currentTime = want;
+      }
+      if (el.paused) void el.play().catch(() => {});
+    }
+
+    for (const c of project.clips) {
+      if (c.type !== "audio" || !c.assetId) continue;
+      const a = this.assets[c.assetId];
+      if (!a) continue;
+      const lt = t - c.start;
+      const active = playing && lt >= 0 && lt < c.duration && trackAudible(project, c.trackId) && c.volume > 0.001;
+      let slot = this.audios.get(c.id);
+      if (!slot && (active || (lt > -LOOKAHEAD && lt < c.duration))) {
+        const el = new Audio();
+        el.preload = "auto";
+        el.src = fileUrl(a.files.original);
+        slot = { el, assetId: a.id, lastUsed: now };
+        this.audios.set(c.id, slot);
+      }
+      if (!slot) continue;
+      slot.lastUsed = now;
+      const el = slot.el;
+      if (!active) {
+        if (!el.paused) el.pause();
+        continue;
+      }
+      const want = sourceTimeAt(c, lt);
+      el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * this.masterVolume));
+      const speed = Math.max(0.0625, Math.min(16, c.speed * this.rate));
+      if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
+      if (Math.abs(el.currentTime - want) > 0.12) el.currentTime = want;
+      if (el.paused) void el.play().catch(() => {});
+    }
+
+    // Free elements for clips that are far away or gone (every ~2 s).
+    if (this.frameTick % 120 === 0) this.gc(project, t);
+  }
+
+  pauseAll() {
+    for (const v of this.videos.values()) if (!v.el.paused) v.el.pause();
+    for (const a of this.audios.values()) if (!a.el.paused) a.el.pause();
+  }
+
+  private gc(project: Project, t: number) {
+    const keep = new Set(project.clips.filter((c) => c.start <= t + LOOKAHEAD * 2 && c.start + c.duration >= t - 2).map((c) => c.id));
+    for (const id of [...this.videos.keys()]) if (!keep.has(id)) this.dropVideo(id);
+    for (const [id, a] of [...this.audios]) {
+      if (!keep.has(id)) {
+        a.el.pause();
+        a.el.removeAttribute("src");
+        a.el.load();
+        this.audios.delete(id);
+      }
+    }
+  }
+
+  private dropVideo(id: string) {
+    const v = this.videos.get(id);
+    if (!v) return;
+    v.el.pause();
+    v.el.removeAttribute("src");
+    v.el.load();
+    this.videos.delete(id);
+  }
+
+  dispose() {
+    for (const id of [...this.videos.keys()]) this.dropVideo(id);
+    for (const a of this.audios.values()) {
+      a.el.pause();
+      a.el.removeAttribute("src");
+    }
+    this.audios.clear();
+    this.images.clear();
+  }
+}

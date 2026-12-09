@@ -1,0 +1,621 @@
+"use client";
+/**
+ * Editor state. The project document is immutable (Immer); every edit goes through `update`, which
+ * records undo history, marks the document dirty and schedules an autosave. Continuous gestures
+ * (dragging a clip, scrubbing a slider) wrap their updates in begin()/commit() so they become a
+ * single undo step.
+ */
+import { produce, type Draft } from "immer";
+import { create } from "zustand";
+import { api, ApiError, uploadFile } from "@/lib/client/api";
+import { generateReel, type GenerateOptions } from "@/lib/engine/generator";
+import { markersFromAnalysis, migrateProject, TRACK_IDS, uid } from "@/lib/engine/project";
+import { newSeed } from "@/lib/engine/random";
+import { timelineEnd } from "@/lib/engine/timeline-ops";
+import type { Asset, BeatAnalysis, Clip, Job, Project, ProjectVersion } from "@/lib/engine/types";
+
+export type SaveState = "saved" | "dirty" | "saving" | "error";
+/** Which panel fills the lower half of the editor on phones. */
+export type MobilePanel = "timeline" | "media" | "edit";
+export type LeftTab = "media" | "music" | "styles" | "transitions" | "effects" | "text" | "versions";
+export type InspectorTab = "clip" | "transform" | "animation" | "effects" | "transition" | "audio" | "project";
+
+export interface Upload {
+  id: string;
+  name: string;
+  progress: number;
+  error?: string;
+  abort?: () => void;
+}
+
+export interface Notice {
+  id: string;
+  kind: "info" | "ok" | "error";
+  text: string;
+}
+
+const HISTORY_LIMIT = 150;
+const SAVE_DELAY = 1200;
+const backupKey = (id: string) => `reel-backup:${id}`;
+
+interface EditorState {
+  project: Project | null;
+  loadError: string | null;
+  assets: Record<string, Asset>;
+  past: Project[];
+  future: Project[];
+  txBase: Project | null;
+  saveState: SaveState;
+  saveError: string | null;
+  lastSavedAt: number | null;
+  recovery: { at: number; project: Project } | null;
+
+  selection: string[];
+  selectedKeyframe: { clipId: string; prop: string; id: string } | null;
+  selectedBeats: string[];
+  /** Timeline range (e.g. a song section) used by "regenerate section". */
+  range: [number, number] | null;
+  time: number;
+  playing: boolean;
+  loop: boolean;
+  /** Preview playback speed (1 = real time). Export is unaffected. */
+  playbackSpeed: number;
+  zoom: number; // px per second
+  snapping: boolean;
+  rippleDelete: boolean;
+  previewScale: number; // short side of the preview render, px
+  leftTab: LeftTab;
+  mobilePanel: MobilePanel;
+  inspectorTab: InspectorTab;
+  wizardOpen: boolean;
+  exportOpen: boolean;
+  shortcutsOpen: boolean;
+  jobs: Record<string, Job>;
+  uploads: Upload[];
+  notices: Notice[];
+  generating: boolean;
+}
+
+interface EditorActions {
+  load(id: string): Promise<void>;
+  reset(): void;
+  update(recipe: (d: Draft<Project>) => void, opts?: { history?: boolean }): void;
+  setClips(fn: (clips: Clip[]) => Clip[]): void;
+  begin(): void;
+  commit(): void;
+  cancelTx(): void;
+  undo(): void;
+  redo(): void;
+  saveNow(): Promise<void>;
+  acceptRecovery(): void;
+  dismissRecovery(): void;
+
+  select(ids: string[], additive?: boolean): void;
+  setTime(t: number): void;
+  setPlaying(p: boolean): void;
+  set(partial: Partial<EditorState>): void;
+  notify(text: string, kind?: Notice["kind"]): void;
+
+  refreshAssets(ids?: string[]): Promise<void>;
+  upload(files: File[], opts?: { asMusic?: boolean; addToProject?: boolean; folder?: string | null }): Promise<Asset[]>;
+  addMedia(ids: string[]): void;
+  setMusic(asset: Asset): void;
+  analyze(): Promise<void>;
+  trackJob(job: Job): void;
+
+  generate(opts?: Partial<GenerateOptions>): boolean;
+  saveVersion(name?: string): void;
+  restoreVersion(id: string): void;
+  deleteVersion(id: string): void;
+  makeAlternatives(n?: number): void;
+}
+
+export type Editor = EditorState & EditorActions;
+
+const initial: EditorState = {
+  project: null,
+  loadError: null,
+  assets: {},
+  past: [],
+  future: [],
+  txBase: null,
+  saveState: "saved",
+  saveError: null,
+  lastSavedAt: null,
+  recovery: null,
+  selection: [],
+  selectedKeyframe: null,
+  selectedBeats: [],
+  range: null,
+  time: 0,
+  playing: false,
+  loop: false,
+  playbackSpeed: 1,
+  zoom: 80,
+  snapping: true,
+  rippleDelete: false,
+  previewScale: 540,
+  leftTab: "media",
+  mobilePanel: "timeline",
+  inspectorTab: "clip",
+  wizardOpen: false,
+  exportOpen: false,
+  shortcutsOpen: false,
+  jobs: {},
+  uploads: [],
+  notices: [],
+  generating: false,
+};
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let backupTimer: ReturnType<typeof setTimeout> | null = null;
+let saving: Promise<void> | null = null;
+const pollers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export const useEditor = create<Editor>()((set, get) => {
+  function scheduleSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void get().saveNow(), SAVE_DELAY);
+    if (backupTimer) clearTimeout(backupTimer);
+    backupTimer = setTimeout(() => {
+      const p = get().project;
+      if (!p) return;
+      try {
+        localStorage.setItem(backupKey(p.id), JSON.stringify({ at: Date.now(), project: p }));
+      } catch {
+        /* storage full or unavailable: the server save still runs */
+      }
+    }, 300);
+  }
+
+  function commitProject(next: Project, history: boolean) {
+    const { project, txBase, past } = get();
+    if (!project || next === project) return;
+    if (history && !txBase) set({ past: [...past, project].slice(-HISTORY_LIMIT), future: [] });
+    set({ project: next, saveState: "dirty" });
+    scheduleSave();
+  }
+
+  /** Apply a finished analysis job to the project (the server never edits project.json itself). */
+  function applyAnalysis(job: Job) {
+    const p = get().project;
+    if (!p || p.analysisJobId !== job.id) return;
+    if (job.status === "done") {
+      const analysis = job.result?.analysis as BeatAnalysis | undefined;
+      if (!analysis) return;
+      get().update((d) => {
+        d.analysis = analysis as Draft<BeatAnalysis>;
+        d.analysisStatus = "done";
+        d.analysisError = undefined;
+        d.beats = markersFromAnalysis(analysis, p.beats);
+      }, { history: false });
+      void get().refreshAssets(p.audioAssetId ? [p.audioAssetId] : undefined);
+      get().notify(`Found ${analysis.beats.length} beats · ${analysis.bpm} BPM`, "ok");
+    } else {
+      get().update((d) => {
+        d.analysisStatus = "error";
+        d.analysisError = job.error || (job.status === "canceled" ? "Analysis cancelled" : "Analysis failed");
+      }, { history: false });
+    }
+  }
+
+  return {
+    ...initial,
+
+    async load(id) {
+      get().reset();
+      try {
+        const [raw, assets] = await Promise.all([api.getProject(id), api.listAssets()]);
+        const project = migrateProject(raw);
+        const byId: Record<string, Asset> = {};
+        for (const a of assets) byId[a.id] = a;
+        let recovery: EditorState["recovery"] = null;
+        try {
+          const b = localStorage.getItem(backupKey(id));
+          if (b) {
+            const parsed = JSON.parse(b) as { at: number; project: Project };
+            if (parsed.at > Date.parse(project.updatedAt) + 1000) recovery = { at: parsed.at, project: migrateProject(parsed.project) };
+            else localStorage.removeItem(backupKey(id));
+          }
+        } catch {
+          /* ignore corrupt backup */
+        }
+        set({ project, assets: byId, recovery, wizardOpen: project.clips.length === 0, loadError: null });
+        // Resume tracking an analysis that was still running when the page was closed.
+        if (project.analysisStatus === "pending" && project.analysisJobId) {
+          api.job(project.analysisJobId).then((j) => get().trackJob(j)).catch(() => {
+            get().update((d) => {
+              d.analysisStatus = "error";
+              d.analysisError = "The analysis job was lost. Please analyze again.";
+            }, { history: false });
+          });
+        }
+        const processing = assets.filter((a) => a.status === "processing").map((a) => a.id);
+        if (processing.length) void get().refreshAssets(processing);
+        api.jobs({ projectId: id, type: "render" }).then((jobs) => {
+          for (const j of jobs) if (j.status === "queued" || j.status === "running") get().trackJob(j);
+        }).catch(() => {});
+      } catch (e) {
+        set({ loadError: (e as Error).message });
+      }
+    },
+
+    reset() {
+      for (const t of pollers.values()) clearTimeout(t);
+      pollers.clear();
+      if (saveTimer) clearTimeout(saveTimer);
+      set({ ...initial });
+    },
+
+    update(recipe, opts) {
+      const p = get().project;
+      if (!p) return;
+      const next = produce(p, recipe);
+      commitProject(next, opts?.history !== false);
+    },
+
+    setClips(fn) {
+      get().update((d) => {
+        d.clips = fn(d.clips as Clip[]) as Draft<Clip>[];
+      });
+    },
+
+    begin() {
+      const p = get().project;
+      if (p && !get().txBase) set({ txBase: p });
+    },
+    commit() {
+      const { txBase, project, past } = get();
+      if (!txBase) return;
+      if (project && project !== txBase) set({ past: [...past, txBase].slice(-HISTORY_LIMIT), future: [] });
+      set({ txBase: null });
+    },
+    cancelTx() {
+      const { txBase } = get();
+      if (txBase) set({ project: txBase, txBase: null });
+    },
+
+    undo() {
+      const { past, project, future } = get();
+      if (!past.length || !project) return;
+      const prev = past[past.length - 1];
+      set({ past: past.slice(0, -1), future: [project, ...future].slice(0, HISTORY_LIMIT), project: keepVolatile(prev, project), saveState: "dirty" });
+      pruneSelection();
+      scheduleSave();
+    },
+    redo() {
+      const { past, project, future } = get();
+      if (!future.length || !project) return;
+      const next = future[0];
+      set({ future: future.slice(1), past: [...past, project], project: keepVolatile(next, project), saveState: "dirty" });
+      pruneSelection();
+      scheduleSave();
+    },
+
+    async saveNow() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
+      if (saving) await saving;
+      const p = get().project;
+      if (!p || get().saveState === "saved") return;
+      set({ saveState: "saving" });
+      saving = (async () => {
+        try {
+          const { updatedAt } = await api.saveProject(p);
+          // Only mark saved if nothing changed while the request was in flight.
+          if (get().project === p) {
+            set({ saveState: "saved", saveError: null, lastSavedAt: Date.now() });
+            try {
+              localStorage.removeItem(backupKey(p.id));
+            } catch {
+              /* ignore */
+            }
+          } else set({ saveState: "dirty" });
+          set((s) => (s.project && s.project.id === p.id ? { project: { ...s.project, updatedAt } } : {}));
+          if (get().saveState === "dirty") scheduleSave();
+        } catch (e) {
+          set({ saveState: "error", saveError: (e as Error).message });
+          if (saveTimer) clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => void get().saveNow(), 5000); // retry
+        } finally {
+          saving = null;
+        }
+      })();
+      await saving;
+    },
+
+    acceptRecovery() {
+      const r = get().recovery;
+      if (!r) return;
+      set({ recovery: null });
+      commitProject({ ...r.project, updatedAt: get().project?.updatedAt ?? r.project.updatedAt }, true);
+      get().notify("Recovered your unsaved changes", "ok");
+    },
+    dismissRecovery() {
+      const p = get().project;
+      if (p)
+        try {
+          localStorage.removeItem(backupKey(p.id));
+        } catch {
+          /* ignore */
+        }
+      set({ recovery: null });
+    },
+
+    select(ids, additive) {
+      const cur = get().selection;
+      if (!additive) return set({ selection: ids, selectedKeyframe: null });
+      const s = new Set(cur);
+      for (const id of ids) {
+        if (s.has(id)) s.delete(id);
+        else s.add(id);
+      }
+      set({ selection: [...s], selectedKeyframe: null });
+    },
+    setTime(t) {
+      const p = get().project;
+      const end = p ? timelineEnd(p.clips) : 0;
+      set({ time: Math.max(0, Math.min(t, Math.max(end, 0))) });
+    },
+    setPlaying(playing) {
+      const p = get().project;
+      if (playing && p && get().time >= timelineEnd(p.clips) - 0.02) set({ time: 0 });
+      set({ playing });
+    },
+    set: (partial) => set(partial),
+    notify(text, kind = "info") {
+      const id = uid("n");
+      set((s) => ({ notices: [...s.notices.slice(-3), { id, kind, text }] }));
+      setTimeout(() => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })), kind === "error" ? 7000 : 3500);
+    },
+
+    async refreshAssets(ids) {
+      try {
+        const list = await api.listAssets(ids);
+        set((s) => {
+          const assets = ids ? { ...s.assets } : {};
+          for (const a of list) assets[a.id] = a;
+          return { assets };
+        });
+        const pending = list.filter((a) => a.status === "processing").map((a) => a.id);
+        if (pending.length) setTimeout(() => void get().refreshAssets(pending), 1000);
+      } catch {
+        if (ids?.length) setTimeout(() => void get().refreshAssets(ids), 3000);
+      }
+    },
+
+    async upload(files, opts = {}) {
+      const done: Asset[] = [];
+      await Promise.all(
+        files.map(async (file) => {
+          const id = uid("up");
+          const h = uploadFile(file, {
+            folder: opts.folder,
+            onProgress: (f) => set((s) => ({ uploads: s.uploads.map((u) => (u.id === id ? { ...u, progress: f } : u)) })),
+          });
+          set((s) => ({ uploads: [...s.uploads, { id, name: file.name, progress: 0, abort: h.abort }] }));
+          try {
+            const asset = await h.promise;
+            done.push(asset);
+            set((s) => ({ assets: { ...s.assets, [asset.id]: asset }, uploads: s.uploads.filter((u) => u.id !== id) }));
+          } catch (e) {
+            set((s) => ({ uploads: s.uploads.map((u) => (u.id === id ? { ...u, error: (e as Error).message } : u)) }));
+            setTimeout(() => set((s) => ({ uploads: s.uploads.filter((u) => u.id !== id) })), 8000);
+            get().notify(`${file.name}: ${(e as Error).message}`, "error");
+          }
+        }),
+      );
+      if (done.length) void get().refreshAssets(done.map((a) => a.id));
+      const visual = done.filter((a) => a.kind !== "audio");
+      if (opts.addToProject !== false && visual.length) get().addMedia(visual.map((a) => a.id));
+      const audio = done.find((a) => a.kind === "audio");
+      if (audio && (opts.asMusic || !get().project?.audioAssetId)) get().setMusic(audio);
+      return done;
+    },
+
+    addMedia(ids) {
+      get().update((d) => {
+        for (const id of ids) if (!d.media.some((m) => m.assetId === id)) d.media.push({ assetId: id, selected: true });
+      });
+    },
+
+    setMusic(asset) {
+      get().update((d) => {
+        d.audioAssetId = asset.id;
+        d.analysis = null;
+        d.analysisStatus = "none";
+        d.beats = [];
+        d.clips = d.clips.filter((c) => !(c.trackId === TRACK_IDS.music && c.type === "audio"));
+      });
+      void get().analyze();
+    },
+
+    async analyze() {
+      const p = get().project;
+      if (!p?.audioAssetId) return;
+      try {
+        const job = await api.analyze(p.id, p.audioAssetId, p.beatSettings.sensitivity, p.beatSettings.manualBpm);
+        get().update((d) => {
+          d.analysisStatus = "pending";
+          d.analysisJobId = job.id;
+          d.analysisError = undefined;
+        }, { history: false });
+        get().trackJob(job);
+      } catch (e) {
+        get().update((d) => {
+          d.analysisStatus = "error";
+          d.analysisError = (e as Error).message;
+        }, { history: false });
+      }
+    },
+
+    trackJob(job) {
+      set((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+      if (pollers.has(job.id)) clearTimeout(pollers.get(job.id)!);
+      const finished = job.status === "done" || job.status === "error" || job.status === "canceled";
+      if (finished) {
+        pollers.delete(job.id);
+        if (job.type === "analyze") applyAnalysis(job);
+        if (job.type === "render") {
+          if (job.status === "done") get().notify("Export ready — open Export to download", "ok");
+          else if (job.status === "error") get().notify(`Export failed: ${job.error ?? "unknown error"}`, "error");
+        }
+        return;
+      }
+      pollers.set(
+        job.id,
+        setTimeout(async () => {
+          try {
+            get().trackJob(await api.job(job.id));
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 404) pollers.delete(job.id);
+            else get().trackJob(job); // transient: keep polling
+          }
+        }, 700),
+      );
+    },
+
+    generate(opts = {}) {
+      const p = get().project;
+      if (!p) return false;
+      const mode = opts.mode ?? "full";
+      const seed = opts.seed ?? (mode === "full" ? p.style.seed : newSeed());
+      try {
+        set({ generating: true });
+        const res = generateReel(p, get().assets, { styleId: p.style.presetId, ...opts, seed, mode });
+        get().update((d) => {
+          d.clips = res.clips as Draft<Clip>[];
+          if (mode === "full") {
+            d.generation = res.generation as Draft<Project["generation"]>;
+            d.style.seed = seed;
+          }
+        });
+        if (mode === "full") set({ selection: [], time: 0 });
+        for (const w of res.warnings) get().notify(w, "info");
+        return true;
+      } catch (e) {
+        get().notify((e as Error).message, "error");
+        return false;
+      } finally {
+        set({ generating: false });
+      }
+    },
+
+    saveVersion(name) {
+      const p = get().project;
+      if (!p || !p.clips.length) return;
+      const v: ProjectVersion = {
+        id: uid("ver"),
+        name: name || `Version ${p.versions.length + 1}${p.generation ? ` · ${p.generation.styleId} · ${p.generation.seed}` : ""}`,
+        createdAt: new Date().toISOString(),
+        generation: p.generation,
+        tracks: p.tracks,
+        clips: p.clips,
+      };
+      get().update((d) => {
+        d.versions.unshift(v as Draft<ProjectVersion>);
+        d.versions.splice(12);
+      });
+    },
+    restoreVersion(id) {
+      const v = get().project?.versions.find((x) => x.id === id);
+      if (!v) return;
+      get().update((d) => {
+        d.clips = v.clips as Draft<Clip>[];
+        d.tracks = v.tracks as Draft<Project["tracks"]>;
+        d.generation = v.generation as Draft<Project["generation"]>;
+      });
+      set({ selection: [] });
+    },
+    deleteVersion(id) {
+      get().update((d) => {
+        d.versions = d.versions.filter((x) => x.id !== id);
+      });
+    },
+
+    /** Generate n alternative edits with fresh seeds, keep them as versions and show the first. */
+    makeAlternatives(n = 3) {
+      const p = get().project;
+      if (!p) return;
+      if (p.clips.length) get().saveVersion(`Before alternatives · ${new Date().toLocaleTimeString()}`);
+      const created: ProjectVersion[] = [];
+      for (let i = 0; i < n; i++) {
+        const seed = newSeed();
+        try {
+          const cur = get().project!;
+          const res = generateReel(cur, get().assets, { seed, styleId: cur.style.presetId, mode: "full" });
+          created.push({
+            id: uid("ver"),
+            name: `Alternative ${String.fromCharCode(65 + i)} · ${res.generation.styleId} · ${seed}`,
+            createdAt: new Date().toISOString(),
+            generation: res.generation,
+            tracks: cur.tracks,
+            clips: res.clips,
+          });
+        } catch (e) {
+          get().notify((e as Error).message, "error");
+          return;
+        }
+      }
+      get().update((d) => {
+        d.versions.unshift(...(created as Draft<ProjectVersion>[]));
+        d.versions.splice(12);
+        d.clips = created[0].clips as Draft<Clip>[];
+        d.generation = created[0].generation as Draft<Project["generation"]>;
+        d.style.seed = created[0].generation!.seed;
+      });
+      set({ leftTab: "versions", selection: [], time: 0 });
+      get().notify(`Made ${n} alternatives — compare them in Versions`, "ok");
+    },
+  };
+
+  function pruneSelection() {
+    const p = get().project;
+    if (!p) return;
+    const ids = new Set(p.clips.map((c) => c.id));
+    set((s) => ({ selection: s.selection.filter((id) => ids.has(id)) }));
+  }
+});
+
+/** Undo/redo must not roll back server-driven state (analysis results). */
+function keepVolatile(target: Project, current: Project): Project {
+  return {
+    ...target,
+    analysis: current.analysis,
+    analysisStatus: current.analysisStatus,
+    analysisError: current.analysisError,
+    analysisJobId: current.analysisJobId,
+    beats: target.audioAssetId === current.audioAssetId && target.beats.length ? target.beats : current.beats,
+    updatedAt: current.updatedAt,
+  };
+}
+
+/** Flush pending changes when the tab is hidden or closed. */
+export function installUnloadSave() {
+  const flush = () => {
+    const { project, saveState } = useEditor.getState();
+    if (!project || saveState === "saved") return;
+    // keepalive bodies are capped at 64 KB, so the local backup is the reliable path on close.
+    try {
+      localStorage.setItem(backupKey(project.id), JSON.stringify({ at: Date.now(), project }));
+    } catch {
+      /* ignore */
+    }
+    void api.saveProject(project, true).catch(() => {});
+  };
+  const onVis = () => document.visibilityState === "hidden" && flush();
+  window.addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", onVis);
+  const onBefore = (e: BeforeUnloadEvent) => {
+    if (useEditor.getState().saveState !== "saved") e.preventDefault();
+  };
+  window.addEventListener("beforeunload", onBefore);
+  return () => {
+    window.removeEventListener("pagehide", flush);
+    document.removeEventListener("visibilitychange", onVis);
+    window.removeEventListener("beforeunload", onBefore);
+  };
+}
+
+/** Convenience selectors */
+export const selectedClips = (s: Editor): Clip[] => (s.project ? s.project.clips.filter((c) => s.selection.includes(c.id)) : []);

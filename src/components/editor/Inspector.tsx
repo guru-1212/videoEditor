@@ -1,0 +1,822 @@
+"use client";
+import type { Draft } from "immer";
+import { ChevronLeft, ChevronRight, Diamond, Dices, Link2, Link2Off, Lock, RefreshCw, RotateCcw, Trash2, Unlock } from "lucide-react";
+import { useState } from "react";
+import { cmd } from "@/lib/editor/commands";
+import { useEditor } from "@/lib/editor/store";
+import { EASING_LABELS } from "@/lib/engine/easing";
+import { FONT_FAMILIES } from "@/lib/engine/fonts";
+import { formatTime } from "@/lib/engine/formats";
+import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
+import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS } from "@/lib/engine/labels";
+import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
+import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
+import { STYLES } from "@/lib/engine/styles";
+import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
+import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
+import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation } from "@/lib/engine/types";
+import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
+import { buildMotionKeyframes } from "@/lib/engine/motion";
+
+const S = () => useEditor.getState();
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const EASINGS = (Object.keys(EASING_LABELS) as EasingName[]).filter((e) => e !== "custom").map((e) => ({ value: e, label: EASING_LABELS[e] }));
+
+function patchClip(id: string, fn: (c: Draft<Clip>) => void) {
+  S().update((d) => {
+    const c = d.clips.find((x) => x.id === id);
+    if (c) fn(c);
+  });
+}
+
+/** Slider bound to a clip field with a single undo step per drag. */
+function ClipSlider(props: { label: string; value: number; min: number; max: number; step?: number; format?: (v: number) => string; onChange: (v: number) => void; defaultValue?: number; disabled?: boolean }) {
+  return <Slider {...props} onStart={() => S().begin()} onEnd={() => S().commit()} />;
+}
+
+export function Inspector() {
+  const project = useEditor((s) => s.project)!;
+  const selection = useEditor((s) => s.selection);
+  const tab = useEditor((s) => s.inspectorTab);
+  const clips = project.clips.filter((c) => selection.includes(c.id));
+
+  let body: React.ReactNode;
+  let tabs: { value: typeof tab; label: string }[] = [];
+  if (!clips.length) body = <ProjectPanel project={project} />;
+  else if (clips.length > 1) body = <MultiPanel clips={clips} />;
+  else {
+    const c = clips[0];
+    if (c.type === "media") {
+      tabs = [
+        { value: "clip", label: "Clip" },
+        { value: "transform", label: "Transform" },
+        { value: "animation", label: "Motion" },
+        { value: "effects", label: "Look" },
+        { value: "transition", label: "Transition" },
+      ];
+      const t = tabs.some((x) => x.value === tab) ? tab : "clip";
+      body =
+        t === "clip" ? <ClipPanel clip={c} /> : t === "transform" ? <TransformPanel clip={c} /> : t === "animation" ? <MotionPanel clip={c} /> : t === "effects" ? <LookPanel clip={c} /> : <TransitionPanel clip={c} />;
+    } else if (c.type === "text") {
+      tabs = [
+        { value: "clip", label: "Text" },
+        { value: "transform", label: "Transform" },
+      ];
+      body = tab === "transform" ? <TransformPanel clip={c} /> : <TextPanel clip={c} />;
+    } else if (c.type === "fx") body = <FxPanel clip={c} />;
+    else body = <AudioPanel clip={c} />;
+  }
+
+  const title = !clips.length ? "Project" : clips.length > 1 ? `${clips.length} clips` : clips[0].type === "media" ? (clips[0].label ?? "Clip") : clips[0].type === "fx" ? "Effect" : clips[0].type === "text" ? "Text" : "Audio";
+
+  return (
+    <aside className="flex h-full w-full shrink-0 flex-col border-line bg-panel md:h-auto md:w-[320px] md:border-l">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
+        {clips.length === 1 && (
+          <IconButton size="sm" label={clips[0].locked ? "Unlock clip" : "Lock clip (kept when regenerating)"} onClick={cmd.toggleLock} active={clips[0].locked}>
+            {clips[0].locked ? <Lock size={13} /> : <Unlock size={13} />}
+          </IconButton>
+        )}
+        {clips.length > 0 && (
+          <IconButton size="sm" label="Delete" onClick={() => cmd.deleteSelected()}>
+            <Trash2 size={13} />
+          </IconButton>
+        )}
+      </div>
+      {tabs.length > 1 && (
+        <div className="flex gap-0.5 border-b border-line px-2 py-1.5">
+          {tabs.map((t) => (
+            <button
+              key={t.value}
+              onClick={() => S().set({ inspectorTab: t.value })}
+              className={cn(
+                "flex-1 rounded-md px-1 py-1 text-[11px] font-medium transition-colors",
+                (tabs.some((x) => x.value === tab) ? tab : tabs[0].value) === t.value ? "bg-panel-3 text-fg" : "text-muted hover:text-fg",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+    </aside>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Clip timing                                                         */
+/* ------------------------------------------------------------------ */
+
+function TimingFields({ clip }: { clip: Clip }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="Start">
+        <NumberInput value={clip.start} step={0.05} min={0} suffix="s" onChange={(v) => patchClip(clip.id, (c) => void (c.start = r3(v)))} />
+      </Field>
+      <Field label="Duration">
+        <NumberInput
+          value={clip.duration}
+          step={0.05}
+          min={0.1}
+          suffix="s"
+          onChange={(v) =>
+            patchClip(clip.id, (c) => {
+              const old = c.duration;
+              c.duration = r3(v);
+              if (c.motion) c.keyframes = buildMotionKeyframes(c.motion, { duration: c.duration, seed: c.id });
+              else if (old > 0) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = r3((k.t * c.duration) / old);
+            })
+          }
+        />
+      </Field>
+    </div>
+  );
+}
+
+function ClipPanel({ clip }: { clip: Clip }) {
+  const asset = useEditor((s) => (clip.assetId ? s.assets[clip.assetId] : undefined));
+  const isVideo = asset?.kind === "video";
+  return (
+    <>
+      <Section title="Timing">
+        <TimingFields clip={clip} />
+        {clip.gen && (
+          <p className="text-[11px] text-faint">
+            Generated · slot {clip.gen.slot + 1}
+            {clip.gen.section ? ` · ${clip.gen.section}` : ""}
+            {clip.gen.reason ? ` · ${clip.gen.reason}` : ""}
+          </p>
+        )}
+      </Section>
+      <Section title="Framing">
+        <Segmented
+          value={clip.fit}
+          onChange={(v) => patchClip(clip.id, (c) => void (c.fit = v))}
+          className="w-full"
+          options={[
+            { value: "cover", label: "Fill", title: "Crop to fill the frame" },
+            { value: "contain", label: "Fit", title: "Show the whole picture with bars" },
+            { value: "blur", label: "Blur fill", title: "Whole picture over a blurred copy" },
+          ]}
+        />
+      </Section>
+      {isVideo && (
+        <Section title="Speed & sound">
+          <ClipSlider label="Speed" value={clip.speed} min={0.25} max={4} step={0.05} format={(v) => `${v.toFixed(2)}×`} defaultValue={1} onChange={(v) => patchClip(clip.id, (c) => void (c.speed = r3(v)))} />
+          <Field label="Source in" hint={asset?.duration ? `of ${formatTime(asset.duration)}` : undefined}>
+            <NumberInput value={clip.sourceIn} min={0} max={asset?.duration} step={0.1} suffix="s" onChange={(v) => patchClip(clip.id, (c) => void (c.sourceIn = r3(v)))} />
+          </Field>
+          {asset?.hasAudio ? (
+            <ClipSlider label="Clip volume" value={clip.volume} min={0} max={2} step={0.01} format={(v) => `${Math.round(v * 100)}%`} defaultValue={0} onChange={(v) => patchClip(clip.id, (c) => void (c.volume = r3(v)))} />
+          ) : (
+            <p className="text-[11px] text-faint">This video has no sound.</p>
+          )}
+          <p className="text-[11px] text-faint">For speed ramps, keyframe “Speed” in the Transform tab.</p>
+        </Section>
+      )}
+      <Section title="Label">
+        <TextInput value={clip.label ?? ""} placeholder={asset?.name} onChange={(e) => patchClip(clip.id, (c) => void (c.label = e.target.value || undefined))} />
+      </Section>
+      <Section title="Regenerate">
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => S().generate({ mode: "clips", clipIds: [clip.id], reroll: { media: true, motion: false, transition: false } })}>
+            New shot
+          </Button>
+          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => S().generate({ mode: "clips", clipIds: [clip.id], reroll: { media: false, motion: true, transition: false } })}>
+            New motion
+          </Button>
+          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => S().generate({ mode: "clips", clipIds: [clip.id], reroll: { media: false, motion: false, transition: true } })}>
+            New transition
+          </Button>
+          <Button size="sm" icon={<Dices size={13} />} onClick={() => S().generate({ mode: "clips", clipIds: [clip.id], reroll: { media: true, motion: true, transition: true } })}>
+            All
+          </Button>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Transform & keyframes                                               */
+/* ------------------------------------------------------------------ */
+
+const PROPS: { prop: AnimProp; label: string; min: number; max: number; step: number; fmt: (v: number) => string; toUi?: (v: number) => number; fromUi?: (v: number) => number; suffix?: string }[] = [
+  { prop: "x", label: "Position X", min: -1, max: 1, step: 0.005, fmt: (v) => `${Math.round(v * 100)}%`, toUi: (v) => v * 100, fromUi: (v) => v / 100, suffix: "%" },
+  { prop: "y", label: "Position Y", min: -1, max: 1, step: 0.005, fmt: (v) => `${Math.round(v * 100)}%`, toUi: (v) => v * 100, fromUi: (v) => v / 100, suffix: "%" },
+  { prop: "scaleX", label: "Scale", min: 0.1, max: 4, step: 0.01, fmt: (v) => `${Math.round(v * 100)}%`, toUi: (v) => v * 100, fromUi: (v) => v / 100, suffix: "%" },
+  { prop: "rotation", label: "Rotation", min: -180, max: 180, step: 0.5, fmt: (v) => `${v.toFixed(1)}°`, suffix: "°" },
+  { prop: "rotateY", label: "3D rotation", min: -80, max: 80, step: 0.5, fmt: (v) => `${v.toFixed(1)}°`, suffix: "°" },
+  { prop: "opacity", label: "Opacity", min: 0, max: 1, step: 0.01, fmt: (v) => `${Math.round(v * 100)}%`, toUi: (v) => v * 100, fromUi: (v) => v / 100, suffix: "%" },
+  { prop: "blur", label: "Blur", min: 0, max: 40, step: 0.5, fmt: (v) => `${v.toFixed(1)}px`, suffix: "px" },
+];
+
+function TransformPanel({ clip }: { clip: Clip }) {
+  const time = useEditor((s) => s.time);
+  const selKf = useEditor((s) => s.selectedKeyframe);
+  const [uniform, setUniform] = useState(true);
+  const lt = r3(time - clip.start);
+  const inside = lt >= 0 && lt <= clip.duration;
+  const isVideo = useEditor((s) => (clip.assetId ? s.assets[clip.assetId]?.kind === "video" : false));
+  const props = [...PROPS];
+  if (!uniform) props.splice(3, 0, { ...PROPS[2], prop: "scaleY", label: "Scale Y" });
+  if (isVideo) props.push({ prop: "speed", label: "Speed", min: 0.1, max: 4, step: 0.05, fmt: (v) => `${v.toFixed(2)}×`, suffix: "×" });
+
+  const setValue = (prop: AnimProp, v: number) =>
+    patchClip(clip.id, (c) => {
+      const targets: AnimProp[] = prop === "scaleX" && uniform ? ["scaleX", "scaleY"] : [prop];
+      for (const p of targets) {
+        if (c.keyframes[p]?.length && inside) {
+          c.keyframes = upsertKeyframe(c.keyframes as Clip["keyframes"], p, { t: lt, v: r3(v), easing: c.keyframes[p]!.find((k) => Math.abs(k.t - lt) < 0.02)?.easing ?? "easeInOut" }) as typeof c.keyframes;
+        } else if (p === "speed") c.speed = r3(v);
+        else c.transform[p] = r3(v);
+      }
+      c.motion = null; // hand-edited: no longer a pure preset
+    });
+
+  const toggleKey = (prop: AnimProp) => {
+    if (!inside) return S().notify("Move the playhead inside the clip to add keyframes");
+    const targets: AnimProp[] = prop === "scaleX" && uniform ? ["scaleX", "scaleY"] : [prop];
+    patchClip(clip.id, (c) => {
+      for (const p of targets) {
+        const at = c.keyframes[p]?.find((k) => Math.abs(k.t - lt) < 1 / 60);
+        if (at) c.keyframes = removeKeyframe(c.keyframes as Clip["keyframes"], p, at.id) as typeof c.keyframes;
+        else c.keyframes = upsertKeyframe(c.keyframes as Clip["keyframes"], p, { t: lt, v: r3(valueAt(clip, p, lt)), easing: "easeInOut" }) as typeof c.keyframes;
+      }
+      c.motion = null;
+    });
+  };
+
+  const jumpKey = (prop: AnimProp, dir: 1 | -1) => {
+    const list = clip.keyframes[prop] ?? [];
+    const k = dir > 0 ? list.find((x) => x.t > lt + 1e-3) : [...list].reverse().find((x) => x.t < lt - 1e-3);
+    if (k) {
+      S().setTime(clip.start + k.t);
+      S().set({ selectedKeyframe: { clipId: clip.id, prop, id: k.id } });
+    }
+  };
+
+  const selected = selKf && selKf.clipId === clip.id ? clip.keyframes[selKf.prop as AnimProp]?.find((k) => k.id === selKf.id) : undefined;
+  const keyAtPlayhead = (prop: AnimProp) => clip.keyframes[prop]?.find((k) => Math.abs(k.t - lt) < 1 / 60);
+
+  return (
+    <>
+      <Section
+        title="Transform"
+        actions={
+          <div className="flex items-center gap-1">
+            <IconButton size="sm" label={uniform ? "Uniform scale (on)" : "Uniform scale (off)"} onClick={() => setUniform(!uniform)} active={uniform}>
+              {uniform ? <Link2 size={12} /> : <Link2Off size={12} />}
+            </IconButton>
+            <IconButton
+              size="sm"
+              label="Reset transform & keyframes"
+              onClick={() =>
+                patchClip(clip.id, (c) => {
+                  c.transform = { ...DEFAULT_TRANSFORM };
+                  c.keyframes = {};
+                  c.motion = null;
+                  c.speed = 1;
+                })
+              }
+            >
+              <RotateCcw size={12} />
+            </IconButton>
+          </div>
+        }
+      >
+        <p className="-mt-1 text-[11px] text-faint">
+          {inside ? `Playhead ${formatTime(lt, true)} into clip. ◆ adds a keyframe; once a property has keyframes, edits create keys at the playhead.` : "Move the playhead over this clip to keyframe."}
+        </p>
+        <div className="space-y-3">
+          {props.map((m) => {
+            const v = valueAt(clip, m.prop, Math.max(0, Math.min(clip.duration, lt)));
+            const animated = !!clip.keyframes[m.prop]?.length;
+            const at = keyAtPlayhead(m.prop);
+            return (
+              <div key={m.prop} className="space-y-1">
+                <div className="flex items-center gap-1">
+                  <span className={cn("flex-1 text-xs", animated ? "text-beat" : "text-muted")}>{m.label}</span>
+                  <IconButton size="sm" label="Previous keyframe" disabled={!animated} onClick={() => jumpKey(m.prop, -1)}>
+                    <ChevronLeft size={12} />
+                  </IconButton>
+                  <Tip label={at ? "Remove keyframe" : "Add keyframe at playhead"}>
+                    <button
+                      type="button"
+                      onClick={() => toggleKey(m.prop)}
+                      className={cn("grid h-6 w-6 place-items-center rounded hover:bg-panel-3", at ? "text-beat" : animated ? "text-beat/50" : "text-faint")}
+                    >
+                      <Diamond size={11} fill={at ? "currentColor" : "none"} />
+                    </button>
+                  </Tip>
+                  <IconButton size="sm" label="Next keyframe" disabled={!animated} onClick={() => jumpKey(m.prop, 1)}>
+                    <ChevronRight size={12} />
+                  </IconButton>
+                  <NumberInput
+                    className="w-20"
+                    value={m.toUi ? m.toUi(v) : v}
+                    step={m.toUi ? m.step * 100 : m.step}
+                    suffix={m.suffix}
+                    decimals={1}
+                    onChange={(x) => setValue(m.prop, m.fromUi ? m.fromUi(x) : x)}
+                  />
+                </div>
+                <ClipSlider label={undefined as unknown as string} value={v} min={m.min} max={m.max} step={m.step} onChange={(x) => setValue(m.prop, x)} />
+              </div>
+            );
+          })}
+        </div>
+      </Section>
+      {selected && selKf && (
+        <Section title={`Keyframe · ${selKf.prop} @ ${selected.t.toFixed(2)}s`}>
+          <Field label="Easing into next key">
+            <Select
+              value={selected.easing}
+              options={EASINGS}
+              onChange={(e) =>
+                patchClip(clip.id, (c) => {
+                  const k = c.keyframes[selKf.prop as AnimProp]?.find((x) => x.id === selKf.id);
+                  if (k) k.easing = e;
+                })
+              }
+            />
+          </Field>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => {
+              patchClip(clip.id, (c) => void (c.keyframes = removeKeyframe(c.keyframes as Clip["keyframes"], selKf.prop as AnimProp, selKf.id) as typeof c.keyframes));
+              S().set({ selectedKeyframe: null });
+            }}
+          >
+            Delete keyframe
+          </Button>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion presets                                                      */
+/* ------------------------------------------------------------------ */
+
+function MotionPanel({ clip }: { clip: Clip }) {
+  const project = useEditor((s) => s.project)!;
+  const intensity = clip.motion?.intensity ?? 1;
+  const current = clip.motion?.preset ?? (Object.keys(clip.keyframes).length ? "custom" : "none");
+  const apply = (preset: (typeof MOTION_PRESETS)[number], inten = intensity, easing = clip.motion?.easing) =>
+    patchClip(clip.id, (c) => {
+      c.motion = preset === "none" ? null : { preset, intensity: inten, easing, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
+      c.keyframes = (preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(timelineBeats(project).map((b) => b.t), c as Clip), seed: c.id })) as typeof c.keyframes;
+    });
+  return (
+    <>
+      <Section title="Motion preset">
+        {current === "custom" && <Badge className="bg-beat/15 text-beat">Custom keyframes</Badge>}
+        <div className="grid grid-cols-2 gap-1.5">
+          {MOTION_PRESETS.map((m) => (
+            <Tip key={m} label={MOTIONS[m].description}>
+              <button
+                type="button"
+                onClick={() => apply(m)}
+                className={cn(
+                  "rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                  current === m ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
+                )}
+              >
+                {MOTIONS[m].label}
+              </button>
+            </Tip>
+          ))}
+        </div>
+      </Section>
+      {clip.motion && (
+        <Section title="Settings">
+          <ClipSlider label="Intensity" value={intensity} min={0.1} max={1.5} step={0.05} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => apply(clip.motion!.preset, r3(v))} />
+          <Field label="Easing">
+            <Select value={clip.motion.easing ?? "easeInOut"} options={EASINGS} onChange={(e) => apply(clip.motion!.preset, intensity, e)} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <ClipSlider
+              label="Focus X"
+              value={clip.motion.focusX ?? 0.5}
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={0.5}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) =>
+                patchClip(clip.id, (c) => {
+                  c.motion!.focusX = r3(v);
+                  c.keyframes = buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }) as typeof c.keyframes;
+                })
+              }
+            />
+            <ClipSlider
+              label="Focus Y"
+              value={clip.motion.focusY ?? 0.5}
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={0.5}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) =>
+                patchClip(clip.id, (c) => {
+                  c.motion!.focusY = r3(v);
+                  c.keyframes = buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }) as typeof c.keyframes;
+                })
+              }
+            />
+          </div>
+          <p className="text-[11px] text-faint">Presets write regular keyframes — tweak them in Transform any time.</p>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Look, colour, clip effects                                          */
+/* ------------------------------------------------------------------ */
+
+const COLOR_FIELDS: { key: keyof ColorAdjust; label: string; min: number; max: number }[] = [
+  { key: "brightness", label: "Brightness", min: -1, max: 1 },
+  { key: "contrast", label: "Contrast", min: -1, max: 1 },
+  { key: "saturation", label: "Saturation", min: -1, max: 1 },
+  { key: "temperature", label: "Temperature", min: -1, max: 1 },
+  { key: "hue", label: "Hue", min: -180, max: 180 },
+  { key: "fade", label: "Fade", min: 0, max: 1 },
+  { key: "vignette", label: "Vignette", min: 0, max: 1 },
+  { key: "grain", label: "Grain", min: 0, max: 1 },
+];
+
+export function LookGrid({ value, onPick }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-1.5">
+      {LOOK_IDS.map((l) => (
+        <Tip key={l} label={LOOKS[l].description}>
+          <button
+            type="button"
+            onClick={() => onPick(l)}
+            className={cn("overflow-hidden rounded-md border text-[10px] transition-colors", value === l ? "border-accent ring-1 ring-accent" : "border-line hover:border-line-2")}
+          >
+            <div className="h-7" style={{ background: `linear-gradient(135deg, ${LOOKS[l].swatch[0]}, ${LOOKS[l].swatch[1]})` }} />
+            <div className="truncate bg-panel-2 px-1 py-0.5 text-muted">{LOOKS[l].label}</div>
+          </button>
+        </Tip>
+      ))}
+    </div>
+  );
+}
+
+function LookPanel({ clip }: { clip: Clip }) {
+  return (
+    <>
+      <Section title="Look">
+        <LookGrid value={clip.look} onPick={(l) => patchClip(clip.id, (c) => void (c.look = l))} />
+      </Section>
+      <Section
+        title="Colour"
+        actions={
+          <IconButton size="sm" label="Reset colour" onClick={() => patchClip(clip.id, (c) => void (c.color = { ...DEFAULT_COLOR }))}>
+            <RotateCcw size={12} />
+          </IconButton>
+        }
+      >
+        {COLOR_FIELDS.map((f) => (
+          <ClipSlider
+            key={f.key}
+            label={f.label}
+            value={clip.color[f.key]}
+            min={f.min}
+            max={f.max}
+            step={f.key === "hue" ? 1 : 0.01}
+            defaultValue={0}
+            format={(v) => (f.key === "hue" ? `${Math.round(v)}°` : `${Math.round(v * 100)}`)}
+            onChange={(v) => patchClip(clip.id, (c) => void (c.color[f.key] = r3(v)))}
+          />
+        ))}
+      </Section>
+      <Section title="Effects">
+        {CLIP_EFFECT_IDS.map((type) => {
+          const fx = clip.effects.find((e) => e.type === type);
+          return (
+            <div key={type} className="space-y-1.5">
+              <Toggle
+                label={<Tip label={CLIP_EFFECTS[type].description}><span>{CLIP_EFFECTS[type].label}</span></Tip>}
+                checked={!!fx?.enabled}
+                onChange={(on) =>
+                  patchClip(clip.id, (c) => {
+                    const e = c.effects.find((x) => x.type === type);
+                    if (e) e.enabled = on;
+                    else c.effects.push({ id: `fx_${Date.now().toString(36)}`, type, enabled: true, amount: 0.6 });
+                  })
+                }
+              />
+              {fx?.enabled && (
+                <ClipSlider
+                  label="Amount"
+                  value={fx.amount}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) =>
+                    patchClip(clip.id, (c) => {
+                      const e = c.effects.find((x) => x.type === type);
+                      if (e) e.amount = r3(v);
+                    })
+                  }
+                />
+              )}
+            </div>
+          );
+        })}
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Transition                                                          */
+/* ------------------------------------------------------------------ */
+
+function TransitionPanel({ clip }: { clip: Clip }) {
+  const tr = clip.transitionIn;
+  const type = tr?.type ?? "cut";
+  const project = useEditor((s) => s.project)!;
+  const period = project.analysis?.bpm ? 60 / project.analysis.bpm : 0.5;
+  return (
+    <>
+      <Section title="Transition into this clip">
+        <div className="grid grid-cols-2 gap-1.5">
+          {TRANSITION_TYPES.map((t) => (
+            <Tip key={t} label={TRANSITIONS[t].description}>
+              <button
+                type="button"
+                onClick={() => cmd.setTransition(t, [clip.id])}
+                className={cn(
+                  "rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                  type === t ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
+                )}
+              >
+                {TRANSITIONS[t].label}
+              </button>
+            </Tip>
+          ))}
+        </div>
+      </Section>
+      {tr && tr.type !== "cut" && (
+        <Section title="Settings">
+          <ClipSlider
+            label="Duration"
+            value={tr.duration}
+            min={0.1}
+            max={Math.min(3, clip.duration * 2)}
+            step={0.01}
+            format={(v) => `${v.toFixed(2)}s · ${(v / period).toFixed(1)} beats`}
+            onChange={(v) => patchClip(clip.id, (c) => void (c.transitionIn!.duration = r3(v)))}
+          />
+          <div className="flex gap-1">
+            {[0.5, 1, 2].map((b) => (
+              <Button key={b} size="sm" variant="outline" className="flex-1" onClick={() => patchClip(clip.id, (c) => void (c.transitionIn!.duration = r3(b * period)))}>
+                {b} beat{b === 1 ? "" : "s"}
+              </Button>
+            ))}
+          </div>
+          <Field label="Easing">
+            <Select value={tr.easing} options={EASINGS} onChange={(e) => patchClip(clip.id, (c) => void (c.transitionIn!.easing = e))} />
+          </Field>
+          <ClipSlider label="Intensity" value={tr.intensity ?? 1} min={0.2} max={1.5} step={0.05} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchClip(clip.id, (c) => void (c.transitionIn!.intensity = r3(v)))} />
+        </Section>
+      )}
+      <Section title="Apply">
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" onClick={() => cmd.transitionAll(type)}>
+            Use on all cuts
+          </Button>
+          <Button size="sm" icon={<Dices size={13} />} onClick={() => cmd.randomizeTransitions(true)}>
+            Randomize all
+          </Button>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Text, FX, audio                                                     */
+/* ------------------------------------------------------------------ */
+
+function TextPanel({ clip }: { clip: Clip }) {
+  const t = clip.text!;
+  const set = (fn: (x: NonNullable<Draft<Clip>["text"]>) => void) => patchClip(clip.id, (c) => c.text && fn(c.text));
+  return (
+    <>
+      <Section title="Text">
+        <textarea
+          value={t.content}
+          rows={3}
+          onKeyDown={(e) => e.stopPropagation()}
+          onChange={(e) => set((x) => void (x.content = e.target.value))}
+          className="w-full resize-none rounded-md border border-line bg-panel-2 p-2 text-sm outline-none focus:border-accent"
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Font">
+            <Select value={t.font} options={FONT_FAMILIES.map((f) => ({ value: f, label: f }))} onChange={(v) => set((x) => void (x.font = v))} />
+          </Field>
+          <Field label="Weight">
+            <Select value={t.weight} options={[400, 500, 600, 700, 800, 900].map((w) => ({ value: w, label: String(w) }))} onChange={(v) => set((x) => void (x.weight = v))} />
+          </Field>
+        </div>
+        <ClipSlider label="Size" value={t.size} min={0.02} max={0.2} step={0.002} format={(v) => `${Math.round(v * 1000) / 10}%`} onChange={(v) => set((x) => void (x.size = r3(v)))} />
+        <ClipSlider label="Letter spacing" value={t.letterSpacing} min={-0.05} max={0.6} step={0.01} defaultValue={0} onChange={(v) => set((x) => void (x.letterSpacing = r3(v)))} />
+        <div className="flex items-center gap-3">
+          <Field label="Colour" className="flex-1">
+            <input type="color" value={t.color} onChange={(e) => set((x) => void (x.color = e.target.value))} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
+          </Field>
+          <Field label="Align" className="flex-1">
+            <Segmented size="sm" value={t.align} onChange={(v) => set((x) => void (x.align = v))} options={[{ value: "left", label: "L" }, { value: "center", label: "C" }, { value: "right", label: "R" }]} />
+          </Field>
+        </div>
+        <Toggle label="UPPERCASE" checked={t.uppercase} onChange={(v) => set((x) => void (x.uppercase = v))} />
+        <Toggle label="Shadow" checked={t.shadow} onChange={(v) => set((x) => void (x.shadow = v))} />
+        <Toggle label="Background box" checked={!!t.background} onChange={(v) => set((x) => void (x.background = v ? "#000000aa" : null))} />
+      </Section>
+      <Section title="Animation">
+        <Select<TextAnimation> value={t.animation} options={(Object.keys(TEXT_ANIMATIONS) as TextAnimation[]).map((a) => ({ value: a, label: TEXT_ANIMATIONS[a] }))} onChange={(v) => set((x) => void (x.animation = v))} />
+      </Section>
+      <Section title="Timing">
+        <TimingFields clip={clip} />
+      </Section>
+    </>
+  );
+}
+
+function FxPanel({ clip }: { clip: Clip }) {
+  const fx = clip.fx!;
+  const set = (fn: (x: NonNullable<Draft<Clip>["fx"]>) => void) => patchClip(clip.id, (c) => c.fx && fn(c.fx));
+  return (
+    <>
+      <Section title={FX_KINDS[fx.kind].label}>
+        <p className="-mt-1 text-[11px] text-faint">{FX_KINDS[fx.kind].description}</p>
+        {fx.kind !== "adjust" && (
+          <Field label="Type">
+            <Select value={fx.kind} options={(Object.keys(FX_KINDS) as (keyof typeof FX_KINDS)[]).filter((k) => k !== "adjust").map((k) => ({ value: k, label: FX_KINDS[k].label }))} onChange={(v) => set((x) => void (x.kind = v))} />
+          </Field>
+        )}
+        <ClipSlider label="Intensity" value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+        {(fx.kind === "flash" || fx.kind === "strobe") && (
+          <Field label="Colour">
+            <input type="color" value={fx.color ?? "#ffffff"} onChange={(e) => set((x) => void (x.color = e.target.value))} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
+          </Field>
+        )}
+        {(fx.kind === "letterbox" || fx.kind === "adjust") && (
+          <ClipSlider label="Letterbox bars" value={fx.letterbox ?? 0} min={0} max={1} step={0.01} defaultValue={0} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.letterbox = r3(v)))} />
+        )}
+      </Section>
+      {fx.kind === "adjust" && (
+        <Section title="Look (whole reel below this layer)">
+          <LookGrid value={fx.look ?? "none"} onPick={(l) => set((x) => void (x.look = l))} />
+        </Section>
+      )}
+      <Section title="Timing">
+        <TimingFields clip={clip} />
+      </Section>
+    </>
+  );
+}
+
+function AudioPanel({ clip }: { clip: Clip }) {
+  const asset = useEditor((s) => (clip.assetId ? s.assets[clip.assetId] : undefined));
+  return (
+    <>
+      <Section title="Audio">
+        <p className="-mt-1 truncate text-[11px] text-faint">{asset?.name ?? "Missing audio"}</p>
+        <ClipSlider label="Volume" value={clip.volume} min={0} max={2} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchClip(clip.id, (c) => void (c.volume = r3(v)))} />
+        <ClipSlider label="Fade in" value={clip.fadeIn} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} defaultValue={0} format={(v) => `${v.toFixed(2)}s`} onChange={(v) => patchClip(clip.id, (c) => void (c.fadeIn = r3(v)))} />
+        <ClipSlider label="Fade out" value={clip.fadeOut} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} defaultValue={0} format={(v) => `${v.toFixed(2)}s`} onChange={(v) => patchClip(clip.id, (c) => void (c.fadeOut = r3(v)))} />
+        <Field label="Song starts at" hint="which part of the song plays">
+          <NumberInput value={clip.sourceIn} min={0} max={asset?.duration} step={0.1} suffix="s" onChange={(v) => patchClip(clip.id, (c) => void (c.sourceIn = r3(v)))} />
+        </Field>
+      </Section>
+      <Section title="Timing">
+        <TimingFields clip={clip} />
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Multi-selection & project                                           */
+/* ------------------------------------------------------------------ */
+
+function MultiPanel({ clips }: { clips: Clip[] }) {
+  const media = clips.filter((c) => c.type === "media");
+  const ids = media.map((c) => c.id);
+  return (
+    <>
+      <Section title="Selection">
+        <p className="text-xs text-muted">
+          {clips.length} clips · {media.length} media · {formatTime(Math.max(...clips.map((c) => c.start + c.duration)) - Math.min(...clips.map((c) => c.start)))}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" icon={<RefreshCw size={13} />} onClick={cmd.regenerateSelected} disabled={!media.length}>
+            Regenerate
+          </Button>
+          <Button size="sm" icon={<Lock size={13} />} onClick={cmd.toggleLock}>
+            Lock / unlock
+          </Button>
+          <Button size="sm" icon={<Dices size={13} />} onClick={() => cmd.randomizeTransitions(false)} disabled={!media.length}>
+            Random transitions
+          </Button>
+          <Button size="sm" variant="danger" icon={<Trash2 size={13} />} onClick={() => cmd.deleteSelected()}>
+            Delete
+          </Button>
+        </div>
+      </Section>
+      {media.length > 0 && (
+        <>
+          <Section title="Transition (all selected)">
+            <Select value="" options={[{ value: "", label: "Choose…" }, ...TRANSITION_TYPES.map((t) => ({ value: t, label: TRANSITIONS[t].label }))]} onChange={(v) => v && cmd.setTransition(v as (typeof TRANSITION_TYPES)[number], ids)} />
+          </Section>
+          <Section title="Motion (all selected)">
+            <Select value="" options={[{ value: "", label: "Choose…" }, ...MOTION_PRESETS.map((m) => ({ value: m, label: MOTIONS[m].label }))]} onChange={(v) => v && cmd.applyMotion(v as (typeof MOTION_PRESETS)[number], 1, ids)} />
+          </Section>
+          <Section title="Look (all selected)">
+            <LookGrid value="" onPick={(l) => cmd.applyLook(l, ids)} />
+          </Section>
+          <Section title="Framing (all selected)">
+            <Segmented
+              value={media.every((c) => c.fit === media[0].fit) ? media[0].fit : ("" as "cover")}
+              onChange={(v) => S().update((d) => d.clips.forEach((c) => ids.includes(c.id) && (c.fit = v)))}
+              className="w-full"
+              options={[
+                { value: "cover", label: "Fill" },
+                { value: "contain", label: "Fit" },
+                { value: "blur", label: "Blur fill" },
+              ]}
+            />
+          </Section>
+        </>
+      )}
+    </>
+  );
+}
+
+function ProjectPanel({ project }: { project: Project }) {
+  const gen = project.generation;
+  const up = (fn: (d: Draft<Project>) => void) => S().update(fn);
+  return (
+    <>
+      <Section title="Project">
+        <Field label="Name">
+          <TextInput value={project.name} onChange={(e) => up((d) => void (d.name = e.target.value))} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Frame rate">
+            <Select value={project.settings.fps} options={[30, 60].map((f) => ({ value: f as 30 | 60, label: `${f} fps` }))} onChange={(v) => up((d) => void ((d.settings.fps = v), (d.exportSettings.fps = v)))} />
+          </Field>
+          <Field label="Background">
+            <input type="color" value={project.settings.background} onChange={(e) => up((d) => void (d.settings.background = e.target.value))} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
+          </Field>
+        </div>
+      </Section>
+      <Section title="Whole-reel look">
+        <LookGrid value={project.clips.find((c) => c.trackId === "grade" && c.fx?.kind === "adjust")?.fx?.look ?? "none"} onPick={(l) => cmd.applyGlobalLook(l)} />
+      </Section>
+      {gen && (
+        <Section title="Generation">
+          <div className="space-y-1.5 text-xs">
+            <Row k="Style" v={STYLES[gen.styleId]?.name ?? gen.styleId} />
+            <Row k="Seed" v={<span className="font-mono">{gen.seed}</span>} />
+            <Row k="Song window" v={`${formatTime(gen.songStart)} – ${formatTime(gen.songEnd)}`} />
+            <Row k="Cuts" v={String(gen.cuts)} />
+            <Row k="Signature" v={gen.signature.transitions.map((t) => TRANSITIONS[t]?.label).join(", ")} />
+          </div>
+          <p className="text-[11px] text-faint">The same seed, media and music always produce the same edit — share the seed to reproduce it.</p>
+        </Section>
+      )}
+      <Section title="Tips">
+        <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
+          <li>Select a clip to edit timing, motion, look and transition.</li>
+          <li>Lock clips you like (L), then regenerate the rest.</li>
+          <li>Click a coloured section above the beats to regenerate just that part.</li>
+          <li>Press ? for all keyboard shortcuts.</li>
+        </ul>
+      </Section>
+    </>
+  );
+}
+
+function Row({ k, v }: { k: string; v: React.ReactNode }) {
+  return (
+    <div className="flex gap-3">
+      <span className="w-24 shrink-0 text-muted">{k}</span>
+      <span className="min-w-0 break-words text-fg/90">{v}</span>
+    </div>
+  );
+}

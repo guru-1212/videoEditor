@@ -1,0 +1,313 @@
+"use client";
+/**
+ * Editing commands shared by the toolbar, context menus and keyboard shortcuts.
+ * Each reads the current state, applies a pure timeline operation and commits one undo step.
+ */
+import { DEFAULT_TEXT } from "@/lib/engine/compositor";
+import { buildMotionKeyframes } from "@/lib/engine/motion";
+import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
+import { newSeed } from "@/lib/engine/random";
+import {
+  deleteClips,
+  duplicateClips,
+  localBeats,
+  moveClip,
+  randomizeTransitions,
+  replaceMedia,
+  setTransition,
+  splitAt,
+  swapContent,
+  timelineBeats,
+  timelineEnd,
+  trackClips,
+} from "@/lib/engine/timeline-ops";
+import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
+import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
+import { useEditor } from "./store";
+
+const S = () => useEditor.getState();
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+function trackLocked(p: Project, trackId: string) {
+  return !!p.tracks.find((t) => t.id === trackId)?.locked;
+}
+
+/** Selected clips that may be edited (not locked, not on a locked track). */
+export function editableSelection(): Clip[] {
+  const { project, selection } = S();
+  if (!project) return [];
+  return project.clips.filter((c) => selection.includes(c.id) && !c.locked && !trackLocked(project, c.trackId));
+}
+
+export function beatPeriod(p: Project): number {
+  return p.analysis?.bpm ? 60 / p.analysis.bpm : 0.5;
+}
+
+export const cmd = {
+  splitAtPlayhead() {
+    const { project, time, selection } = S();
+    if (!project) return;
+    let ids = editableSelection().map((c) => c.id);
+    if (!ids.length) ids = project.clips.filter((c) => !c.locked && !trackLocked(project, c.trackId) && time > c.start && time < c.start + c.duration && c.type !== "audio").map((c) => c.id);
+    if (!ids.length) return S().notify("Move the playhead over a clip to split it");
+    const before = new Set(project.clips.map((c) => c.id));
+    S().setClips((clips) => splitAt(clips, ids, time));
+    const created = S().project!.clips.filter((c) => !before.has(c.id)).map((c) => c.id);
+    if (selection.length) S().select([...selection, ...created]);
+  },
+
+  deleteSelected(ripple?: boolean) {
+    const ids = editableSelection().map((c) => c.id);
+    if (!ids.length) return;
+    const mode = ripple ?? S().rippleDelete ? "ripple" : "gap";
+    S().setClips((clips) => deleteClips(clips, ids, mode));
+    S().select([]);
+  },
+
+  /** Delete and let the neighbour fill the hole: later cuts stay on their beats. */
+  deleteFill() {
+    const ids = editableSelection().map((c) => c.id);
+    if (!ids.length) return;
+    S().setClips((clips) => deleteClips(clips, ids, "extend"));
+    S().select([]);
+  },
+
+  duplicateSelected() {
+    const ids = editableSelection().map((c) => c.id);
+    if (!ids.length) return;
+    let newIds: string[] = [];
+    S().setClips((clips) => {
+      const r = duplicateClips(clips, ids);
+      newIds = r.newIds;
+      return r.clips;
+    });
+    S().select(newIds);
+  },
+
+  toggleLock() {
+    const { project, selection } = S();
+    if (!project || !selection.length) return;
+    const sel = project.clips.filter((c) => selection.includes(c.id));
+    const lock = sel.some((c) => !c.locked);
+    S().update((d) => {
+      for (const c of d.clips) if (selection.includes(c.id)) c.locked = lock;
+    });
+    S().notify(lock ? "Locked — regeneration keeps these clips" : "Unlocked");
+  },
+
+  selectAll() {
+    const p = S().project;
+    if (p) S().select(p.clips.map((c) => c.id));
+  },
+
+  nudge(dt: number) {
+    const sel = editableSelection();
+    if (!sel.length) return;
+    S().setClips((clips) => {
+      let out = clips;
+      for (const c of sel) out = moveClip(out, c.id, c.start + dt);
+      return out;
+    });
+  },
+
+  swapWith(dir: 1 | -1) {
+    const { project, selection } = S();
+    if (!project || selection.length !== 1) return;
+    const c = project.clips.find((x) => x.id === selection[0]);
+    if (!c || c.type !== "media") return;
+    const list = trackClips(project.clips, c.trackId).filter((x) => x.type === "media");
+    const i = list.findIndex((x) => x.id === c.id);
+    const other = list[i + dir];
+    if (!other || other.locked || c.locked) return;
+    S().setClips((clips) => swapContent(clips, c.id, other.id));
+    S().select([other.id]);
+  },
+
+  replaceMediaOf(clipId: string, asset: Asset) {
+    S().setClips((clips) => replaceMedia(clips, clipId, asset));
+  },
+
+  setTransition(type: TransitionType, ids?: string[], duration?: number) {
+    const p = S().project;
+    if (!p) return;
+    const targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
+    if (!targets.length) return S().notify("Select clips first — the transition goes on the cut before each clip");
+    const d = type === "cut" ? 0 : duration ?? defaultTransitionDuration(type, beatPeriod(p));
+    S().setClips((clips) => setTransition(clips, targets, type === "cut" ? null : { type, duration: r3(d), easing: TRANSITIONS[type].easing, intensity: 1 }));
+  },
+
+  transitionAll(type: TransitionType) {
+    const p = S().project;
+    if (!p) return;
+    const ids = trackClips(p.clips, TRACK_IDS.main).filter((c, i) => i > 0 && !c.locked).map((c) => c.id);
+    cmd.setTransition(type, ids);
+  },
+
+  randomizeTransitions(all: boolean) {
+    const p = S().project;
+    if (!p) return;
+    const ids = all ? trackClips(p.clips, TRACK_IDS.main).filter((c, i) => i > 0 && !c.locked).map((c) => c.id) : editableSelection().map((c) => c.id);
+    if (!ids.length) return;
+    S().setClips((clips) => randomizeTransitions(clips, ids, newSeed()));
+  },
+
+  applyMotion(preset: MotionPreset, intensity = 1, ids?: string[]) {
+    const p = S().project;
+    if (!p) return;
+    const beats = timelineBeats(p).map((b) => b.t);
+    const targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
+    if (!targets.length) return S().notify("Select clips to apply motion to");
+    S().update((d) => {
+      for (const c of d.clips) {
+        if (!targets.includes(c.id)) continue;
+        c.motion = preset === "none" ? null : { preset, intensity, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
+        c.keyframes = preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id });
+      }
+    });
+  },
+
+  applyLook(look: LookId, ids?: string[]) {
+    const targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
+    if (!targets.length) return cmd.applyGlobalLook(look);
+    S().update((d) => {
+      for (const c of d.clips) if (targets.includes(c.id)) c.look = look;
+    });
+  },
+
+  /** Whole-reel look via the adjustment-layer clip on the grade track. */
+  applyGlobalLook(look: LookId) {
+    const p = S().project;
+    if (!p) return;
+    const end = Math.max(1, timelineEnd(p.clips));
+    S().update((d) => {
+      const g = d.clips.find((c) => c.trackId === TRACK_IDS.grade && c.type === "fx" && c.fx?.kind === "adjust");
+      if (look === "none") {
+        d.clips = d.clips.filter((c) => c !== g);
+        return;
+      }
+      if (g) {
+        g.fx!.look = look;
+        g.start = 0;
+        g.duration = r3(end);
+      } else d.clips.push(makeClip({ trackId: TRACK_IDS.grade, type: "fx", start: 0, duration: r3(end), fx: { kind: "adjust", intensity: 1, look }, label: "Grade" }));
+    });
+    S().notify("Applied to the whole reel (adjustment layer)");
+  },
+
+  addText(spec: Partial<TextSpec> = {}, duration = 2.5) {
+    const { project, time } = S();
+    if (!project) return;
+    const clip = makeClip({
+      trackId: TRACK_IDS.text,
+      type: "text",
+      start: r3(time),
+      duration,
+      fadeIn: 0,
+      text: { ...DEFAULT_TEXT, ...spec },
+      transform: { x: 0, y: spec.size && spec.size < 0.05 ? 0.3 : 0, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
+    });
+    S().update((d) => {
+      d.clips.push(clip);
+    });
+    S().select([clip.id]);
+    S().set({ inspectorTab: "clip" });
+  },
+
+  addBeatFx(kind: "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "strobe" | "letterbox") {
+    const { project, time } = S();
+    if (!project) return;
+    const dur = kind === "letterbox" ? 3 : kind === "strobe" ? 0.5 : 0.3;
+    const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(time), duration: dur, fx: { kind, intensity: 1, ...(kind === "letterbox" ? { letterbox: 1 } : {}) } });
+    S().update((d) => {
+      d.clips.push(clip);
+    });
+    S().select([clip.id]);
+  },
+
+  /** Insert a library asset onto a track at time t (overwrite). Images get 2 beats by default. */
+  insertAsset(asset: Asset, t: number, trackId?: string) {
+    const p = S().project;
+    if (!p) return;
+    const track = trackId ?? (asset.kind === "audio" ? TRACK_IDS.audio2 : TRACK_IDS.main);
+    const period = beatPeriod(p);
+    const dur = asset.kind === "image" ? r3(Math.max(1, period * 4)) : r3(Math.min(asset.duration ?? 5, asset.kind === "audio" ? 600 : 8));
+    const clip = makeClip({
+      trackId: track,
+      type: asset.kind === "audio" ? "audio" : "media",
+      assetId: asset.id,
+      start: r3(Math.max(0, t)),
+      duration: dur,
+      volume: asset.kind === "video" ? 0 : 1,
+      fit: "cover",
+      label: asset.name,
+    });
+    if (clip.type === "media") {
+      clip.motion = { preset: asset.kind === "image" ? "kenBurns" : "none", intensity: 0.6 };
+      clip.keyframes = clip.motion.preset === "none" ? {} : buildMotionKeyframes(clip.motion, { duration: dur, seed: clip.id });
+    }
+    S().update((d) => {
+      d.clips = moveClip([...(d.clips as Clip[]), clip], clip.id, clip.start) as typeof d.clips;
+      if (asset.kind !== "audio" && !d.media.some((m) => m.assetId === asset.id)) d.media.push({ assetId: asset.id, selected: true });
+    });
+    S().select([clip.id]);
+  },
+
+  addBeatAtPlayhead() {
+    const p = S().project;
+    if (!p) return;
+    const music = p.clips.find((c) => c.type === "audio" && c.assetId === p.audioAssetId);
+    const offset = music ? music.start - music.sourceIn : -(p.generation?.songStart ?? 0);
+    const songT = r3(S().time - offset);
+    S().update((d) => {
+      d.beats.push({ id: uid("beat"), time: songT, strength: 0.8, downbeat: false, locked: true, manual: true });
+      d.beats.sort((a, b) => a.time - b.time);
+    });
+    S().notify("Beat added (locked) — regenerate to cut on it");
+  },
+
+  deleteSelectedBeats() {
+    const ids = S().selectedBeats;
+    if (!ids.length) return false;
+    S().update((d) => {
+      d.beats = d.beats.filter((b) => !ids.includes(b.id));
+    });
+    S().set({ selectedBeats: [] });
+    return true;
+  },
+
+  toggleBeatLock() {
+    const ids = S().selectedBeats;
+    if (!ids.length) return;
+    S().update((d) => {
+      const lock = d.beats.some((b) => ids.includes(b.id) && !b.locked);
+      for (const b of d.beats) if (ids.includes(b.id)) b.locked = lock;
+    });
+  },
+
+  regenerateSelected() {
+    const ids = editableSelection().filter((c) => c.type === "media").map((c) => c.id);
+    if (!ids.length) return S().notify("Select clips to regenerate (locked clips are kept)");
+    S().generate({ mode: "clips", clipIds: ids, reroll: { media: true, motion: true, transition: true } });
+  },
+
+  regenerateRange() {
+    const { range, time } = S();
+    const p = S().project;
+    if (!p) return;
+    const r = range ?? (() => {
+      const sec = p.analysis?.sections;
+      const offset = p.generation?.songStart ?? 0;
+      const s = sec?.find((x) => time + offset >= x.start && time + offset < x.end);
+      return s ? ([s.start - offset, s.end - offset] as [number, number]) : null;
+    })();
+    if (!r) return S().notify("Click a section in the beat lane first");
+    S().generate({ mode: "section", range: r });
+  },
+
+  fitZoom(viewportPx: number) {
+    const p = S().project;
+    if (!p) return;
+    const end = Math.max(5, timelineEnd(p.clips) + 1);
+    S().set({ zoom: Math.max(8, Math.min(600, (viewportPx - 40) / end)) });
+  },
+};

@@ -1,0 +1,550 @@
+/**
+ * AI Reel Studio — core data model.
+ *
+ * Everything the editor, generator, preview and export worker share lives here.
+ * A Project is plain JSON: it can be saved, diffed, versioned and re-rendered
+ * deterministically.
+ */
+
+export const SCHEMA_VERSION = 1;
+
+/* ------------------------------------------------------------------ */
+/* Aspect ratios & formats                                             */
+/* ------------------------------------------------------------------ */
+
+export type AspectRatio = "9:16" | "16:9" | "1:1" | "4:5";
+
+export const ASPECT_RATIOS: Record<AspectRatio, { w: number; h: number; label: string }> = {
+  "9:16": { w: 9, h: 16, label: "Vertical 9:16" },
+  "16:9": { w: 16, h: 9, label: "Landscape 16:9" },
+  "1:1": { w: 1, h: 1, label: "Square 1:1" },
+  "4:5": { w: 4, h: 5, label: "Portrait 4:5" },
+};
+
+/** Output pixel size for a given aspect ratio and "short side" resolution (720/1080/1440). */
+export function frameSize(aspect: AspectRatio, shortSide: number): { width: number; height: number } {
+  const { w, h } = ASPECT_RATIOS[aspect];
+  const even = (n: number) => Math.round(n / 2) * 2;
+  if (w <= h) return { width: even(shortSide), height: even((shortSide * h) / w) };
+  return { width: even((shortSide * w) / h), height: even(shortSide) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Easing & keyframes                                                  */
+/* ------------------------------------------------------------------ */
+
+export type EasingName =
+  | "linear"
+  | "easeIn"
+  | "easeOut"
+  | "easeInOut"
+  | "sharp"
+  | "backOut"
+  | "backIn"
+  | "elastic"
+  | "bounce"
+  | "spring"
+  | "hold"
+  | "custom";
+
+export interface Keyframe {
+  id: string;
+  /** Seconds, relative to the clip start. */
+  t: number;
+  v: number;
+  /** Easing used to travel from this keyframe to the next one. */
+  easing: EasingName;
+  /** Cubic-bezier control points when easing === "custom". */
+  bezier?: [number, number, number, number];
+}
+
+/** Animatable clip properties. */
+export type AnimProp =
+  | "x" // horizontal offset, fraction of frame width (0 = centred)
+  | "y" // vertical offset, fraction of frame height
+  | "scaleX"
+  | "scaleY"
+  | "rotation" // degrees
+  | "rotateY" // degrees, 3D-style card rotation
+  | "opacity" // 0..1
+  | "blur" // px at 1080p reference
+  | "speed"; // playback speed multiplier (video)
+
+export const ANIM_PROPS: AnimProp[] = [
+  "x",
+  "y",
+  "scaleX",
+  "scaleY",
+  "rotation",
+  "rotateY",
+  "opacity",
+  "blur",
+  "speed",
+];
+
+export type Transform = Record<Exclude<AnimProp, "speed">, number>;
+
+export const DEFAULT_TRANSFORM: Transform = {
+  x: 0,
+  y: 0,
+  scaleX: 1,
+  scaleY: 1,
+  rotation: 0,
+  rotateY: 0,
+  opacity: 1,
+  blur: 0,
+};
+
+export type KeyframeMap = Partial<Record<AnimProp, Keyframe[]>>;
+
+/* ------------------------------------------------------------------ */
+/* Motion, transitions, effects, looks                                 */
+/* ------------------------------------------------------------------ */
+
+export type MotionPreset =
+  | "none"
+  | "zoomIn"
+  | "zoomOut"
+  | "rotateCW"
+  | "rotateCCW"
+  | "driftH"
+  | "driftV"
+  | "panLeft"
+  | "panRight"
+  | "panUp"
+  | "panDown"
+  | "centerZoom"
+  | "dynamicScale"
+  | "shake"
+  | "bounce"
+  | "tilt"
+  | "perspective"
+  | "rotate3D"
+  | "parallax"
+  | "elasticPop"
+  | "springIn"
+  | "kenBurns"
+  | "beatPulse";
+
+export interface MotionSpec {
+  preset: MotionPreset;
+  /** 0..1.5 — scales the amount of movement. */
+  intensity: number;
+  easing?: EasingName;
+  /** Optional focal point (0..1) the motion is aimed at. */
+  focusX?: number;
+  focusY?: number;
+}
+
+export type TransitionType =
+  | "cut"
+  | "crossfade"
+  | "fadeBlack"
+  | "fadeWhite"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomBlur"
+  | "spin"
+  | "swipeLeft"
+  | "swipeRight"
+  | "swipeUp"
+  | "swipeDown"
+  | "slideLeft"
+  | "slideRight"
+  | "pushLeft"
+  | "pushRight"
+  | "pushUp"
+  | "pushDown"
+  | "whipLeft"
+  | "whipRight"
+  | "flash"
+  | "glitch"
+  | "blur"
+  | "directionalBlur"
+  | "motion"
+  | "rotate"
+  | "flip3D"
+  | "iris";
+
+export interface TransitionSpec {
+  type: TransitionType;
+  /** Seconds. Centred on the cut: half before, half after. */
+  duration: number;
+  easing: EasingName;
+  intensity?: number;
+}
+
+export type LookId =
+  | "none"
+  | "tealOrange"
+  | "warm"
+  | "cool"
+  | "vintage"
+  | "bw"
+  | "noir"
+  | "vivid"
+  | "matte"
+  | "gold"
+  | "rose"
+  | "punch"
+  | "film";
+
+export interface ColorAdjust {
+  brightness: number; // -1..1
+  contrast: number; // -1..1
+  saturation: number; // -1..1
+  hue: number; // degrees
+  temperature: number; // -1 (cool) .. 1 (warm)
+  vignette: number; // 0..1
+  grain: number; // 0..1
+  fade: number; // 0..1 (lifted blacks)
+}
+
+export const DEFAULT_COLOR: ColorAdjust = {
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  hue: 0,
+  temperature: 0,
+  vignette: 0,
+  grain: 0,
+  fade: 0,
+};
+
+/** Per-clip effects. */
+export type ClipEffectType = "motionBlur" | "shake" | "rgbSplit" | "glow" | "pixelate";
+
+export interface ClipEffect {
+  id: string;
+  type: ClipEffectType;
+  enabled: boolean;
+  /** 0..1 */
+  amount: number;
+}
+
+/** Effects placed on the FX track (they affect everything below them). */
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe";
+
+export interface FxSpec {
+  kind: FxKind;
+  intensity: number; // 0..1.5
+  color?: string; // flash colour
+  look?: LookId; // for "adjust"
+  colorAdjust?: ColorAdjust; // for "adjust"
+  /** Cinematic bars for "adjust" layers, 0..1. */
+  letterbox?: number;
+}
+
+export type TextAnimation = "none" | "fade" | "pop" | "slideUp" | "typewriter" | "tracking" | "blurIn";
+
+export interface TextSpec {
+  content: string;
+  font: string;
+  /** Fraction of frame height. */
+  size: number;
+  color: string;
+  weight: number;
+  align: "left" | "center" | "right";
+  animation: TextAnimation;
+  background?: string | null;
+  shadow: boolean;
+  uppercase: boolean;
+  letterSpacing: number;
+}
+
+export type FitMode = "cover" | "contain" | "blur";
+
+/* ------------------------------------------------------------------ */
+/* Tracks & clips                                                      */
+/* ------------------------------------------------------------------ */
+
+export type TrackKind = "video" | "fx" | "text" | "audio";
+
+export interface Track {
+  id: string;
+  kind: TrackKind;
+  name: string;
+  locked: boolean;
+  muted: boolean;
+  solo: boolean;
+  hidden: boolean;
+}
+
+export type ClipType = "media" | "text" | "fx" | "audio";
+
+export interface GenerationMeta {
+  seed: string;
+  slot: number;
+  section?: string;
+  energy?: number;
+  reason?: string;
+}
+
+export interface Clip {
+  id: string;
+  trackId: string;
+  type: ClipType;
+  assetId?: string;
+  /** Timeline position (seconds). */
+  start: number;
+  duration: number;
+  /** Offset into the source media (seconds). */
+  sourceIn: number;
+  speed: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  fit: FitMode;
+  transform: Transform;
+  keyframes: KeyframeMap;
+  motion?: MotionSpec | null;
+  /** Transition from the previous clip on the same track into this one. */
+  transitionIn?: TransitionSpec | null;
+  color: ColorAdjust;
+  look: LookId;
+  effects: ClipEffect[];
+  text?: TextSpec;
+  fx?: FxSpec;
+  locked: boolean;
+  label?: string;
+  gen?: GenerationMeta;
+}
+
+/* ------------------------------------------------------------------ */
+/* Assets                                                              */
+/* ------------------------------------------------------------------ */
+
+export type AssetKind = "image" | "video" | "audio";
+
+export interface AssetScore {
+  sharpness: number; // 0..1
+  brightness: number; // 0..1
+  colorfulness: number; // 0..1
+  /** Focal point, 0..1 in source coordinates. */
+  focusX: number;
+  focusY: number;
+  overall: number; // 0..1
+  dominant: string; // hex colour
+}
+
+export interface Asset {
+  id: string;
+  kind: AssetKind;
+  name: string;
+  mime: string;
+  ext: string;
+  size: number;
+  createdAt: string;
+  folder: string | null;
+  order: number;
+  status: "processing" | "ready" | "error";
+  error?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  codec?: string;
+  rotation?: number;
+  /** Storage keys relative to the data directory. */
+  files: {
+    original: string;
+    /** Browser-friendly copy (downscaled image or H.264 proxy). */
+    preview?: string;
+    /** Upright, high-resolution still used by the export renderer. */
+    master?: string;
+    thumb?: string;
+    filmstrip?: string;
+    wav?: string;
+    waveform?: string;
+  };
+  filmstripFrames?: number;
+  score?: AssetScore;
+}
+
+/* ------------------------------------------------------------------ */
+/* Audio analysis                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface AnalysisBeat {
+  time: number;
+  strength: number;
+  isDownbeat: boolean;
+  bar: number;
+  beatInBar: number;
+  type: "strong" | "weak";
+}
+
+export interface AnalysisSection {
+  start: number;
+  end: number;
+  label: string;
+  energy: number;
+}
+
+export interface BeatAnalysis {
+  version: number;
+  duration: number;
+  sampleRate: number;
+  bpm: number;
+  bpmConfidence: number;
+  meter: number;
+  beats: AnalysisBeat[];
+  downbeats: number[];
+  onsets: { time: number; strength: number }[];
+  energy: { hop: number; values: number[] };
+  tempoCurve: { time: number; bpm: number }[];
+  tempoChanges: { time: number; fromBpm: number; toBpm: number }[];
+  sections: AnalysisSection[];
+  params: { sensitivity: number; manualBpm: number | null };
+  analyzedAt: string;
+}
+
+/** An editable beat marker (what the timeline and generator actually use). */
+export interface BeatMarker {
+  id: string;
+  time: number;
+  strength: number;
+  downbeat: boolean;
+  locked: boolean;
+  manual: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Styles, generation & export                                         */
+/* ------------------------------------------------------------------ */
+
+export type StyleId =
+  | "cinematic"
+  | "dynamic"
+  | "trending"
+  | "minimal"
+  | "luxury"
+  | "travel"
+  | "romantic"
+  | "fitness"
+  | "fashion"
+  | "documentary"
+  | "random";
+
+export type ReelLength = "full" | number;
+
+export interface StyleSettings {
+  presetId: StyleId | "auto";
+  seed: string;
+  reelLength: ReelLength;
+  /** Song start used when reelLength isn't "full"; null = choose automatically. */
+  songStart: number | null;
+  orderMode: "library" | "shuffle" | "smart";
+  /** User override for overall energy of the edit, 0.5..1.5. */
+  intensity: number;
+  beatFx: boolean;
+  title: string;
+}
+
+export interface GenerationInfo {
+  seed: string;
+  styleId: StyleId;
+  createdAt: string;
+  songStart: number;
+  songEnd: number;
+  signature: {
+    transitions: TransitionType[];
+    motions: MotionPreset[];
+    look: LookId;
+  };
+  cuts: number;
+}
+
+export type ExportQuality = "draft" | "standard" | "high" | "max";
+
+export interface ExportSettings {
+  preset: string;
+  resolution: 720 | 1080 | 1440;
+  fps: 30 | 60;
+  quality: ExportQuality;
+  /** kbps, overrides quality when set. */
+  bitrate: number | null;
+  aspectRatio: AspectRatio;
+  audioVolume: number;
+  fileName: string;
+}
+
+export interface ProjectVersion {
+  id: string;
+  name: string;
+  createdAt: string;
+  generation: GenerationInfo | null;
+  tracks: Track[];
+  clips: Clip[];
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  schemaVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  settings: {
+    aspectRatio: AspectRatio;
+    fps: 30 | 60;
+    background: string;
+    safeZones: boolean;
+  };
+  /** The music asset (also present as a clip on the music track). */
+  audioAssetId: string | null;
+  analysis: BeatAnalysis | null;
+  analysisStatus: "none" | "pending" | "done" | "error";
+  analysisError?: string;
+  analysisJobId?: string;
+  beatSettings: { sensitivity: number; manualBpm: number | null };
+  beats: BeatMarker[];
+  /** Ordered media bin. */
+  media: { assetId: string; selected: boolean }[];
+  tracks: Track[];
+  clips: Clip[];
+  style: StyleSettings;
+  generation: GenerationInfo | null;
+  exportSettings: ExportSettings;
+  versions: ProjectVersion[];
+  wizardStep: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  aspectRatio: AspectRatio;
+  duration: number;
+  clipCount: number;
+  thumb: string | null;
+  styleId: string | null;
+  bpm: number | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Jobs                                                                */
+/* ------------------------------------------------------------------ */
+
+export type JobType = "analyze" | "probe" | "render";
+export type JobStatus = "queued" | "running" | "done" | "error" | "canceled";
+
+export interface Job {
+  id: string;
+  type: JobType;
+  status: JobStatus;
+  progress: number; // 0..1
+  message: string;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  attempts: number;
+  error?: string;
+  /** Seconds remaining, if known. */
+  eta?: number | null;
+  projectId?: string;
+  assetId?: string;
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown>;
+}

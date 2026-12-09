@@ -1,0 +1,738 @@
+"use client";
+import {
+  AudioLines,
+  Check,
+  Clapperboard,
+  Dices,
+  Download,
+  FolderOpen,
+  History,
+  Images,
+  Music2,
+  Plus,
+  RefreshCw,
+  Replace,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Type,
+  Wand2,
+  X,
+} from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { cmd } from "@/lib/editor/commands";
+import { useEditor, type LeftTab } from "@/lib/editor/store";
+import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
+import { FX_KINDS } from "@/lib/engine/labels";
+import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
+import { newSeed } from "@/lib/engine/random";
+import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
+import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
+import type { ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
+import { transitionScene } from "@/lib/client/demo";
+import { AssetTile } from "@/components/library/AssetTile";
+import { DropZone } from "@/components/library/DropZone";
+import { ScenePreview } from "@/components/gallery/ScenePreview";
+import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
+import { LookGrid } from "./Inspector";
+
+const S = () => useEditor.getState();
+
+const TABS: { value: LeftTab; label: string; icon: typeof Images }[] = [
+  { value: "media", label: "Media", icon: Images },
+  { value: "music", label: "Music", icon: Music2 },
+  { value: "styles", label: "Style", icon: Wand2 },
+  { value: "transitions", label: "Transitions", icon: Clapperboard },
+  { value: "effects", label: "Effects", icon: Sparkles },
+  { value: "text", label: "Text", icon: Type },
+  { value: "versions", label: "Versions", icon: History },
+];
+
+export function LeftPanel() {
+  const tab = useEditor((s) => s.leftTab);
+  return (
+    <div className="flex h-full w-full shrink-0 border-r border-line bg-panel md:h-auto md:w-auto">
+      <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line py-2">
+        {TABS.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            onClick={() => S().set({ leftTab: value })}
+            className={cn(
+              "flex w-[52px] flex-col items-center gap-1 rounded-lg py-2 text-[9.5px] font-medium transition-colors",
+              tab === value ? "bg-accent-soft text-fg" : "text-muted hover:bg-panel-3 hover:text-fg",
+            )}
+          >
+            <Icon size={17} className={tab === value ? "text-accent-2" : undefined} />
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col md:w-[300px] md:flex-none">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {tab === "media" && <MediaTab />}
+          {tab === "music" && <MusicTab />}
+          {tab === "styles" && <StyleTab />}
+          {tab === "transitions" && <TransitionsTab />}
+          {tab === "effects" && <EffectsTab />}
+          {tab === "text" && <TextTab />}
+          {tab === "versions" && <VersionsTab />}
+        </div>
+        <UploadsBar />
+      </div>
+    </div>
+  );
+}
+
+function UploadsBar() {
+  const uploads = useEditor((s) => s.uploads);
+  if (!uploads.length) return null;
+  return (
+    <div className="space-y-1.5 border-t border-line p-3">
+      {uploads.map((u) => (
+        <div key={u.id} className="space-y-1">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="truncate">{u.name}</span>
+            {u.error ? <span className="shrink-0 text-bad">failed</span> : <span className="shrink-0 tabular-nums text-muted">{Math.round(u.progress * 100)}%</span>}
+            {!u.error && u.abort && (
+              <button onClick={u.abort} aria-label="Cancel upload" className="text-faint hover:text-fg">
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          {!u.error && <Progress value={u.progress} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Media                                                               */
+/* ------------------------------------------------------------------ */
+
+function MediaTab() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const [libOpen, setLibOpen] = useState(false);
+  const dragFrom = useRef<number | null>(null);
+  const items = project.media.map((m) => ({ ...m, asset: assets[m.assetId] })).filter((m) => m.asset);
+  const selectedCount = items.filter((m) => m.selected).length;
+  const used = useMemo(() => new Set(project.clips.map((c) => c.assetId)), [project.clips]);
+  // A single selected photo/video clip can have its content swapped by tapping a tile (no drag needed on touch).
+  const replaceTarget = useEditor((s) => {
+    if (s.selection.length !== 1) return null;
+    const c = s.project?.clips.find((x) => x.id === s.selection[0]);
+    return c && c.type === "media" && !c.locked ? c.id : null;
+  });
+
+  return (
+    <>
+      <Section title={`Project media · ${items.length}`} actions={<Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>Library</Button>}>
+        <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.all} compact title="Add photos & videos" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
+        {items.length > 0 && (
+          <div className="flex items-center justify-between text-[11px] text-muted">
+            <span>
+              {selectedCount === items.length ? "All used for generation" : `${selectedCount} of ${items.length} used for generation`}
+            </span>
+            <button
+              className="text-accent-2 hover:underline"
+              onClick={() =>
+                S().update((d) => {
+                  const all = d.media.every((m) => m.selected);
+                  d.media.forEach((m) => (m.selected = !all));
+                })
+              }
+            >
+              {selectedCount === items.length ? "Deselect all" : "Select all"}
+            </button>
+          </div>
+        )}
+        {items.length === 0 ? (
+          <Empty icon={<Images size={22} />} title="No media yet">
+            Drop photos and videos above. Drag them onto the timeline, or just hit Generate.
+          </Empty>
+        ) : (
+          <div className="grid grid-cols-3 gap-1.5">
+            {items.map((m, i) => (
+              <div
+                key={m.assetId}
+                onDragOver={(e) => dragFrom.current !== null && e.preventDefault()}
+                onDrop={(e) => {
+                  if (dragFrom.current === null) return;
+                  e.preventDefault();
+                  const from = dragFrom.current;
+                  dragFrom.current = null;
+                  S().update((d) => {
+                    const [x] = d.media.splice(from, 1);
+                    d.media.splice(i, 0, x);
+                  });
+                }}
+              >
+                <AssetTile
+                  asset={m.asset!}
+                  selected={m.selected}
+                  dim={!m.selected}
+                  draggable={m.asset!.status === "ready"}
+                  onDragStart={(e) => {
+                    dragFrom.current = i;
+                    e.dataTransfer.setData("application/x-reel-asset", m.assetId);
+                    e.dataTransfer.effectAllowed = "copyMove";
+                  }}
+                  onSelectToggle={() =>
+                    S().update((d) => {
+                      const x = d.media.find((y) => y.assetId === m.assetId);
+                      if (x) x.selected = !x.selected;
+                    })
+                  }
+                  badge={used.has(m.assetId) ? <span className="rounded bg-black/60 px-1 text-[9px] text-ok">used</span> : undefined}
+                  actions={
+                    <>
+                    {m.asset!.status === "ready" && (
+                      <button
+                        aria-label="Add to timeline at playhead"
+                        title="Add to timeline at playhead"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          cmd.insertAsset(m.asset!, S().time);
+                        }}
+                        className="rounded bg-black/70 p-0.5 text-white hover:bg-accent pointer-coarse:p-1.5"
+                      >
+                        <Plus size={11} />
+                      </button>
+                    )}
+                    {m.asset!.status === "ready" && replaceTarget && (
+                      <button
+                        aria-label="Replace selected clip with this"
+                        title="Replace the selected clip with this (keeps its beat slot)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          cmd.replaceMediaOf(replaceTarget, m.asset!);
+                        }}
+                        className="rounded bg-black/70 p-0.5 text-white hover:bg-accent pointer-coarse:p-1.5"
+                      >
+                        <Replace size={11} />
+                      </button>
+                    )}
+                    <button
+                      aria-label="Remove from project"
+                      title="Remove from project (stays in library)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        S().update((d) => void (d.media = d.media.filter((x) => x.assetId !== m.assetId)));
+                      }}
+                      className="rounded bg-black/70 p-0.5 text-white hover:bg-bad pointer-coarse:p-1.5"
+                    >
+                      <X size={11} />
+                    </button>
+                    </>
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {items.length > 1 && <p className="text-[10px] text-faint">Drag to reorder (used by “Library order”) or onto the timeline to place — or tap + to add at the playhead. Unselected items are skipped when generating.</p>}
+      </Section>
+      <LibraryPicker open={libOpen} onOpenChange={setLibOpen} kind="visual" />
+    </>
+  );
+}
+
+/** Pick existing library files into the project (or as music). */
+function LibraryPicker({ open, onOpenChange, kind }: { open: boolean; onOpenChange: (o: boolean) => void; kind: "visual" | "audio" }) {
+  const assets = useEditor((s) => s.assets);
+  const project = useEditor((s) => s.project)!;
+  const [picked, setPicked] = useState<string[]>([]);
+  const list = Object.values(assets)
+    .filter((a) => (kind === "audio" ? a.kind === "audio" : a.kind !== "audio") && a.status !== "error")
+    .sort((a, b) => a.order - b.order);
+  const inProject = new Set(project.media.map((m) => m.assetId));
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(o) => {
+        onOpenChange(o);
+        if (o) void S().refreshAssets();
+        setPicked([]);
+      }}
+      title={kind === "audio" ? "Choose music from your library" : "Add from your library"}
+      className="w-[min(760px,94vw)]"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!picked.length}
+            onClick={() => {
+              if (kind === "audio") S().setMusic(assets[picked[0]]);
+              else S().addMedia(picked);
+              onOpenChange(false);
+            }}
+          >
+            {kind === "audio" ? "Use this song" : `Add ${picked.length || ""}`}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2 p-4">
+        {list.length === 0 && <p className="col-span-full py-8 text-center text-sm text-muted">Your library is empty.</p>}
+        {list.map((a) => (
+          <AssetTile
+            key={a.id}
+            asset={a}
+            selected={picked.includes(a.id)}
+            dim={kind === "visual" && inProject.has(a.id)}
+            onClick={() => setPicked((p) => (kind === "audio" ? [a.id] : p.includes(a.id) ? p.filter((x) => x !== a.id) : [...p, a.id]))}
+            badge={kind === "visual" && inProject.has(a.id) ? <span className="rounded bg-black/60 px-1 text-[9px] text-muted">in project</span> : undefined}
+          />
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Music                                                               */
+/* ------------------------------------------------------------------ */
+
+const SECTION_COLORS: Record<string, string> = { intro: "#3b82f6", verse: "#64748b", chorus: "#a855f7", drop: "#f97316", bridge: "#14b8a6", breakdown: "#0ea5e9", outro: "#6366f1", silence: "#334155" };
+
+function MusicTab() {
+  const project = useEditor((s) => s.project)!;
+  const music = useEditor((s) => (project.audioAssetId ? s.assets[project.audioAssetId] : undefined));
+  const job = useEditor((s) => (project.analysisJobId ? s.jobs[project.analysisJobId] : undefined));
+  const [libOpen, setLibOpen] = useState(false);
+  const a = project.analysis;
+  const status = project.analysisStatus;
+
+  return (
+    <>
+      <Section title="Music">
+        {music ? (
+          <div className="flex items-center gap-3 rounded-lg border border-line bg-panel-2 p-2.5">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-audio/15 text-audio">
+              <AudioLines size={18} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{music.name}</p>
+              <p className="text-[11px] text-muted">{music.duration ? formatTime(music.duration) : music.status === "processing" ? "Processing…" : ""}</p>
+            </div>
+            <IconButton
+              size="sm"
+              label="Remove music"
+              onClick={() =>
+                S().update((d) => {
+                  d.audioAssetId = null;
+                  d.analysis = null;
+                  d.analysisStatus = "none";
+                  d.beats = [];
+                  d.clips = d.clips.filter((c) => !(c.type === "audio" && c.assetId === music.id));
+                })
+              }
+            >
+              <Trash2 size={13} />
+            </IconButton>
+          </div>
+        ) : null}
+        <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.audio} multiple={false} compact title={music ? "Replace music" : "Add a song"} hint={FORMATS.audio.label} />
+        <Button size="sm" variant="ghost" className="w-full" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>
+          Choose from library
+        </Button>
+      </Section>
+
+      {project.audioAssetId && (
+        <Section title="Beat analysis">
+          {status === "pending" && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs text-muted">
+                <Spinner className="h-3 w-3" /> {job?.message || "Waiting for the analyzer…"}
+              </div>
+              <Progress value={job?.progress ?? 0.02} />
+              {job && (
+                <Button size="sm" variant="ghost" onClick={() => void import("@/lib/client/api").then(({ api }) => api.cancelJob(job.id))}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          )}
+          {status === "error" && (
+            <div className="space-y-2 rounded-lg bg-bad/10 p-3 text-xs text-bad">
+              <p>{project.analysisError || "Analysis failed"}</p>
+              <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => void S().analyze()}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {status === "done" && a && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Stat k="BPM" v={a.bpm.toFixed(0)} sub={`${Math.round(a.bpmConfidence * 100)}% sure`} />
+                <Stat k="Beats" v={String(project.beats.length)} sub={`${a.meter}/4 time`} />
+                <Stat k="Sections" v={String(a.sections.length)} sub={a.tempoChanges.length ? `${a.tempoChanges.length} tempo chg` : "steady tempo"} />
+              </div>
+              <div className="flex h-5 overflow-hidden rounded">
+                {a.sections.map((s, i) => (
+                  <Tip key={i} label={`${s.label} · ${formatTime(s.start)}–${formatTime(s.end)} · energy ${Math.round(s.energy * 100)}%`}>
+                    <div className="h-full border-r border-bg/60 last:border-0" style={{ width: `${((s.end - s.start) / a.duration) * 100}%`, background: SECTION_COLORS[s.label] ?? "#555", opacity: 0.4 + s.energy * 0.6 }} />
+                  </Tip>
+                ))}
+              </div>
+              <p className="text-[11px] text-faint">Beats show above the timeline. Drag one to nudge it, double-click the lane to add one, Delete to remove. Moved or added beats are locked and always get a cut.</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full"
+                icon={<Download size={13} />}
+                onClick={() => {
+                  // The detected analysis plus the beat markers as currently edited.
+                  const data = { ...a, editedBeats: project.beats };
+                  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+                  const link = Object.assign(document.createElement("a"), { href: url, download: "analysis.json" });
+                  link.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                Download analysis.json
+              </Button>
+            </div>
+          )}
+          <Slider
+            label="Beat sensitivity"
+            value={project.beatSettings.sensitivity}
+            min={0}
+            max={1}
+            step={0.05}
+            format={(v) => (v < 0.35 ? "strict" : v > 0.65 ? "loose" : "balanced")}
+            onChange={(v) => S().update((d) => void (d.beatSettings.sensitivity = v), { history: false })}
+          />
+          <Field label="Manual BPM" hint="leave empty for auto">
+            <TextInput
+              type="number"
+              min={30}
+              max={300}
+              placeholder="Auto"
+              value={project.beatSettings.manualBpm ?? ""}
+              onChange={(e) => S().update((d) => void (d.beatSettings.manualBpm = e.target.value ? Number(e.target.value) : null), { history: false })}
+            />
+          </Field>
+          <Button size="sm" className="w-full" icon={<RefreshCw size={13} />} disabled={status === "pending"} onClick={() => void S().analyze()}>
+            Re-analyse with these settings
+          </Button>
+        </Section>
+      )}
+      <LibraryPicker open={libOpen} onOpenChange={setLibOpen} kind="audio" />
+    </>
+  );
+}
+
+function Stat({ k, v, sub }: { k: string; v: string; sub?: string }) {
+  return (
+    <div className="rounded-lg border border-line bg-panel-2 px-1 py-2">
+      <p className="text-lg font-bold leading-none">{v}</p>
+      <p className="mt-1 text-[10px] uppercase tracking-wide text-muted">{k}</p>
+      {sub && <p className="text-[9px] text-faint">{sub}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Style & generation                                                  */
+/* ------------------------------------------------------------------ */
+
+export const LENGTHS: { value: string; label: string }[] = [
+  { value: "10", label: "10s" },
+  { value: "15", label: "15s" },
+  { value: "30", label: "30s" },
+  { value: "45", label: "45s" },
+  { value: "60", label: "60s" },
+  { value: "full", label: "Full" },
+];
+
+export function StylePicker({ value, onChange, compact }: { value: StyleId | "auto"; onChange: (v: StyleId | "auto") => void; compact?: boolean }) {
+  const all: (StyleId | "auto")[] = ["auto", ...STYLE_IDS];
+  return (
+    <div className={cn("grid gap-1.5", compact ? "grid-cols-2" : "grid-cols-3")}>
+      {all.map((id) => {
+        const s = id === "auto" ? { name: "Auto", description: "Picks a style from the song’s tempo and energy", accent: "#7c5cff" } : STYLES[id];
+        return (
+          <Tip key={id} label={s.description}>
+            <button
+              type="button"
+              onClick={() => onChange(id)}
+              className={cn(
+                "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                value === id ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
+              )}
+            >
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.accent }} />
+              <span className="truncate font-medium">{s.name}</span>
+              {value === id && <Check size={12} className="ml-auto shrink-0 text-accent-2" />}
+            </button>
+          </Tip>
+        );
+      })}
+    </div>
+  );
+}
+
+function StyleTab() {
+  const project = useEditor((s) => s.project)!;
+  const generating = useEditor((s) => s.generating);
+  const st = project.style;
+  const set = (fn: (d: typeof project.style) => void) => S().update((d) => fn(d.style as typeof project.style));
+  const pending = project.analysisStatus === "pending";
+  return (
+    <>
+      <Section title="Style">
+        <StylePicker value={st.presetId} onChange={(v) => set((s) => void (s.presetId = v))} compact />
+      </Section>
+      <Section title="Edit settings">
+        <Field label="Reel length">
+          <Segmented
+            size="sm"
+            className="w-full"
+            value={String(st.reelLength)}
+            onChange={(v) => set((s) => void (s.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))}
+            options={LENGTHS}
+          />
+        </Field>
+        <Field label="Media order">
+          <Segmented
+            size="sm"
+            className="w-full"
+            value={st.orderMode}
+            onChange={(v) => set((s) => void (s.orderMode = v))}
+            options={[
+              { value: "smart", label: "Smart", title: "Best shots on the drops, variety elsewhere" },
+              { value: "library", label: "As ordered", title: "Keep the order of the media bin" },
+              { value: "shuffle", label: "Shuffle" },
+            ]}
+          />
+        </Field>
+        <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
+        <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
+        <Field label="Title (optional)">
+          <TextInput value={st.title} placeholder="e.g. Summer in Lisbon" onChange={(e) => set((s) => void (s.title = e.target.value))} />
+        </Field>
+        <Field label="Seed" hint="same seed = same edit">
+          <div className="flex gap-1.5">
+            <TextInput value={st.seed} onChange={(e) => set((s) => void (s.seed = e.target.value || newSeed()))} className="font-mono" />
+            <IconButton label="New random seed" onClick={() => set((s) => void (s.seed = newSeed()))}>
+              <Dices size={15} />
+            </IconButton>
+          </div>
+        </Field>
+      </Section>
+      <Section>
+        <Button
+          variant="primary"
+          size="lg"
+          className="w-full"
+          disabled={generating || pending}
+          icon={generating ? <Spinner /> : <Wand2 size={17} />}
+          onClick={() => {
+            if (project.clips.some((c) => c.gen) && project.clips.length) S().saveVersion(`Before regenerate · ${new Date().toLocaleTimeString()}`);
+            S().generate({ mode: "full" });
+          }}
+        >
+          {pending ? "Waiting for beat analysis…" : project.clips.length ? "Regenerate with this seed" : "Generate my reel"}
+        </Button>
+        {project.clips.length > 0 && (
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              size="sm"
+              icon={<Dices size={13} />}
+              disabled={generating || pending}
+              onClick={() => {
+                S().saveVersion(`Before new variation · ${new Date().toLocaleTimeString()}`);
+                S().generate({ mode: "full", seed: newSeed() });
+              }}
+            >
+              New variation
+            </Button>
+            <Button size="sm" icon={<History size={13} />} disabled={generating || pending} onClick={() => S().makeAlternatives(3)}>
+              3 alternatives
+            </Button>
+          </div>
+        )}
+        <p className="text-[11px] text-faint">Locked clips are always kept. Your previous edit is saved in Versions first.</p>
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Transitions / effects / text                                         */
+/* ------------------------------------------------------------------ */
+
+function TransitionsTab() {
+  const selCount = useEditor((s) => s.selection.length);
+  return (
+    <Section title="Transitions">
+      <p className="-mt-1 text-[11px] text-muted">{selCount ? `Click to apply to the ${selCount} selected clip${selCount > 1 ? "s" : ""}.` : "Select clips on the timeline, then click a transition. Hover to preview."}</p>
+      <div className="grid grid-cols-3 gap-2">
+        {TRANSITION_TYPES.filter((t) => t !== "cut").map((t) => (
+          <button key={t} type="button" onClick={() => cmd.setTransition(t)} className="group text-left">
+            <ScenePreview id={`lp-tr-${t}`} build={() => transitionScene(t, 0.9)} width={84} height={112} still={1.2} className="ring-1 ring-line transition group-hover:ring-accent" />
+            <p className="mt-1 truncate text-[10px] text-muted group-hover:text-fg">{TRANSITIONS[t].label}</p>
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2 pt-1">
+        <Button size="sm" onClick={() => cmd.setTransition("cut")} disabled={!selCount}>
+          Hard cut
+        </Button>
+        <Button size="sm" icon={<Dices size={13} />} onClick={() => cmd.randomizeTransitions(selCount === 0)}>
+          {selCount ? "Randomize selected" : "Randomize all"}
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
+function EffectsTab() {
+  const selCount = useEditor((s) => s.selection.length);
+  return (
+    <>
+      <Section title="Motion">
+        <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Select clips first."}</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          {MOTION_PRESETS.map((m) => (
+            <Tip key={m} label={MOTIONS[m].description}>
+              <button
+                type="button"
+                disabled={!selCount}
+                onClick={() => cmd.applyMotion(m)}
+                className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted transition-colors hover:border-line-2 hover:text-fg disabled:opacity-40"
+              >
+                {MOTIONS[m].label}
+              </button>
+            </Tip>
+          ))}
+        </div>
+      </Section>
+      <Section title="Colour look">
+        <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Nothing selected: applies to the whole reel."}</p>
+        <LookGrid value="" onPick={(l) => cmd.applyLook(l)} />
+      </Section>
+      <Section title="Beat effects at playhead">
+        <div className="grid grid-cols-2 gap-1.5">
+          {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "strobe", "letterbox"] as const).map((k) => (
+            <Tip key={k} label={FX_KINDS[k].description}>
+              <button type="button" onClick={() => cmd.addBeatFx(k)} className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted hover:border-fx/60 hover:text-fg">
+                + {FX_KINDS[k].label}
+              </button>
+            </Tip>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+const TEXT_PRESETS: { name: string; spec: Partial<TextSpec>; duration: number }[] = [
+  { name: "Bold title", spec: { content: "YOUR TITLE", font: "Anton", size: 0.09, weight: 400, uppercase: true, animation: "pop", letterSpacing: 0.02 }, duration: 2.5 },
+  { name: "Cinematic", spec: { content: "A STORY", font: "Playfair Display", size: 0.055, weight: 500, uppercase: true, animation: "tracking", letterSpacing: 0.3 }, duration: 3 },
+  { name: "Clean caption", spec: { content: "Caption text", font: "Inter", size: 0.035, weight: 600, animation: "fade", background: "#000000aa", shadow: false }, duration: 2.5 },
+  { name: "Handwritten", spec: { content: "with love", font: "Dancing Script", size: 0.07, weight: 700, animation: "blurIn" }, duration: 2.5 },
+  { name: "Typewriter", spec: { content: "day one.", font: "Montserrat", size: 0.045, weight: 700, animation: "typewriter" }, duration: 3 },
+  { name: "Headline", spec: { content: "BIG NEWS", font: "Bebas Neue", size: 0.1, weight: 400, uppercase: true, animation: "slideUp", letterSpacing: 0.04 }, duration: 2 },
+];
+
+function TextTab() {
+  const project = useEditor((s) => s.project)!;
+  const texts = project.clips.filter((c) => c.type === "text").sort((a, b) => a.start - b.start);
+  return (
+    <>
+      <Section title="Add text at playhead">
+        <div className="grid grid-cols-2 gap-2">
+          {TEXT_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() => cmd.addText(p.spec, p.duration)}
+              className="flex h-16 flex-col items-center justify-center rounded-lg border border-line bg-panel-2 px-2 transition-colors hover:border-accent/60"
+            >
+              <span className="truncate text-sm text-fg" style={{ fontFamily: p.spec.font, fontWeight: p.spec.weight, letterSpacing: `${(p.spec.letterSpacing ?? 0) * 0.5}em`, textTransform: p.spec.uppercase ? "uppercase" : undefined }}>
+                {p.name}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section title={`Text on timeline · ${texts.length}`}>
+        {texts.length === 0 && <p className="text-xs text-faint">No text yet.</p>}
+        {texts.map((c) => (
+          <button
+            key={c.id}
+            onClick={() => {
+              S().select([c.id]);
+              S().setTime(c.start + 0.01);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-panel-3"
+          >
+            <Type size={12} className="text-text" />
+            <span className="flex-1 truncate">{c.text?.content}</span>
+            <span className="tabular-nums text-faint">{formatTime(c.start)}</span>
+          </button>
+        ))}
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Versions                                                            */
+/* ------------------------------------------------------------------ */
+
+function VersionsTab() {
+  const project = useEditor((s) => s.project)!;
+  const generating = useEditor((s) => s.generating);
+  return (
+    <>
+      <Section title="Versions & alternatives">
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" icon={<History size={13} />} disabled={!project.clips.length} onClick={() => S().saveVersion()}>
+            Save current
+          </Button>
+          <Button size="sm" icon={generating ? <Spinner className="h-3 w-3" /> : <Dices size={13} />} disabled={generating || project.analysisStatus === "pending"} onClick={() => S().makeAlternatives(3)}>
+            3 alternatives
+          </Button>
+        </div>
+        <p className="text-[11px] text-faint">Alternatives use fresh seeds with the same style, music and media. Restoring a version replaces the timeline (undo with Ctrl+Z).</p>
+      </Section>
+      <Section title={`Saved · ${project.versions.length}`}>
+        {project.versions.length === 0 && <p className="text-xs text-faint">Nothing saved yet.</p>}
+        <div className="space-y-1.5">
+          {project.versions.map((v) => {
+            const current = project.generation && v.generation && v.generation.seed === project.generation.seed && v.clips.length === project.clips.length;
+            return (
+              <div key={v.id} className={cn("rounded-lg border p-2.5", current ? "border-accent/60 bg-accent-soft" : "border-line bg-panel-2")}>
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium">{v.name}</p>
+                    <p className="text-[10px] text-faint">
+                      {new Date(v.createdAt).toLocaleString()} · {v.clips.filter((c) => c.type === "media").length} shots
+                    </p>
+                  </div>
+                  {current && <Badge className="bg-accent/20 text-accent-2">current</Badge>}
+                </div>
+                <div className="mt-2 flex gap-1.5">
+                  <Button size="sm" icon={<RotateCcw size={12} />} onClick={() => S().restoreVersion(v.id)}>
+                    Restore
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => S().deleteVersion(v.id)}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Section>
+    </>
+  );
+}
+

@@ -1,0 +1,6 @@
+librosa==0.11.0
+numpy==2.2.6
+scipy==1.15.3
+soundfile==0.13.1
+numba==0.61.2
+pytest==8.4.1

@@ -1,0 +1,34 @@
+import type { ClipEffectType, FxKind, TextAnimation } from "./types";
+
+export const FX_KINDS: Record<FxKind, { label: string; description: string; beat: boolean }> = {
+  flash: { label: "Flash", description: "White (or coloured) flash on the hit", beat: true },
+  zoomPunch: { label: "Zoom punch", description: "Quick zoom kick on the beat", beat: true },
+  shake: { label: "Camera shake", description: "Short burst of handheld shake", beat: true },
+  rgbSplit: { label: "RGB split", description: "Chromatic glitch offset", beat: true },
+  blurPulse: { label: "Blur pulse", description: "Soft blur that clears on the beat", beat: true },
+  strobe: { label: "Strobe", description: "Rapid flicker for drops", beat: true },
+  letterbox: { label: "Letterbox", description: "Cinematic bars slide in", beat: false },
+  adjust: { label: "Adjustment layer", description: "Colour look applied to everything below", beat: false },
+};
+
+export const FX_KIND_IDS = Object.keys(FX_KINDS) as FxKind[];
+
+export const CLIP_EFFECTS: Record<ClipEffectType, { label: string; description: string }> = {
+  motionBlur: { label: "Motion blur", description: "Smears fast camera moves like a real shutter" },
+  shake: { label: "Shake", description: "Continuous handheld jitter" },
+  rgbSplit: { label: "RGB split", description: "Chromatic aberration" },
+  glow: { label: "Glow", description: "Dreamy bloom on highlights" },
+  pixelate: { label: "Pixelate", description: "Retro mosaic" },
+};
+
+export const CLIP_EFFECT_IDS = Object.keys(CLIP_EFFECTS) as ClipEffectType[];
+
+export const TEXT_ANIMATIONS: Record<TextAnimation, string> = {
+  none: "None",
+  fade: "Fade",
+  pop: "Pop",
+  slideUp: "Slide up",
+  typewriter: "Typewriter",
+  tracking: "Tracking in",
+  blurIn: "Blur in",
+};

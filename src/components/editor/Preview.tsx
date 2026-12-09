@@ -1,0 +1,394 @@
+"use client";
+import { Expand, Loader2, Magnet, Pause, Play, Repeat, Shrink, SkipBack, SkipForward, StepBack, StepForward, Volume2, VolumeX, Wand2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
+import { usePrefs } from "@/lib/client/prefs";
+import { renderFrame } from "@/lib/engine/compositor";
+import { formatTime } from "@/lib/engine/formats";
+import { upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
+import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
+import { ASPECT_RATIOS, frameSize, type AspectRatio, type Clip } from "@/lib/engine/types";
+import { useEditor } from "@/lib/editor/store";
+import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
+
+const ASPECTS = Object.keys(ASPECT_RATIOS) as AspectRatio[];
+
+export function Preview() {
+  const project = useEditor((s) => s.project);
+  const assets = useEditor((s) => s.assets);
+  const playing = useEditor((s) => s.playing);
+  const loop = useEditor((s) => s.loop);
+  const previewScale = usePrefs((s) => s.previewScale);
+  const setPrefs = usePrefs((s) => s.set);
+  const safeZones = usePrefs((s) => s.safeZones);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [loadingMedia, setLoadingMedia] = useState(false);
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [media] = useState(() => new PreviewMedia());
+  const dirty = useRef(true);
+
+  useEffect(() => {
+    media.configure({ onChange: () => (dirty.current = true) });
+    return () => media.dispose();
+  }, [media]);
+
+  useEffect(() => {
+    media.configure({ assets });
+    dirty.current = true;
+  }, [assets, media]);
+
+  useEffect(() => {
+    media.configure({ volume: muted ? 0 : volume });
+  }, [volume, muted, media]);
+
+  const playbackSpeed = useEditor((s) => s.playbackSpeed);
+  useEffect(() => {
+    media.configure({ rate: playbackSpeed });
+  }, [playbackSpeed, media]);
+
+  // Fit the stage into the available space.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const aspect = project?.settings.aspectRatio ?? "9:16";
+  const { w: aw, h: ah } = ASPECT_RATIOS[aspect];
+  const scale = Math.min(box.w / aw, box.h / ah);
+  const stageW = Math.max(0, Math.floor(aw * scale));
+  const stageH = Math.max(0, Math.floor(ah * scale));
+  const { width: RW, height: RH } = frameSize(aspect, previewScale);
+
+  useEffect(() => {
+    dirty.current = true;
+  }, [project, RW, RH]);
+
+  // Render / playback loop.
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let lastTime = -1;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const st = useEditor.getState();
+      const p = st.project;
+      const canvas = canvasRef.current;
+      if (!p || !canvas) return;
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      let t = st.time;
+      const end = timelineEnd(p.clips);
+      if (st.playing) {
+        t += dt * st.playbackSpeed;
+        if (t >= end) {
+          if (st.loop && end > 0) t = 0;
+          else {
+            t = end;
+            useEditor.setState({ playing: false });
+          }
+        }
+        useEditor.setState({ time: t });
+      }
+      media.sync(p, t, useEditor.getState().playing);
+      if (!st.playing && !dirty.current && t === lastTime) return;
+      dirty.current = false;
+      lastTime = t;
+      if (canvas.width !== RW || canvas.height !== RH) {
+        canvas.width = RW;
+        canvas.height = RH;
+      }
+      try {
+        renderFrame(wrapCanvas(canvas), p, Math.min(t, Math.max(0, end - 1e-4)), media.env(RW, RH));
+      } catch (e) {
+        console.error("render failed", e);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [RW, RH, media]);
+
+  useEffect(() => {
+    if (!playing) media.pauseAll();
+  }, [playing, media]);
+
+  // Spinner while visible media is still loading (first frames).
+  useEffect(() => {
+    const t = setInterval(() => {
+      const p = useEditor.getState().project;
+      if (!p) return;
+      const time = useEditor.getState().time;
+      const pending = p.clips.some((c) => c.type === "media" && c.assetId && time >= c.start && time < c.start + c.duration && assets[c.assetId]?.status === "processing");
+      setLoadingMedia(pending);
+    }, 500);
+    return () => clearInterval(t);
+  }, [assets]);
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void stageRef.current?.closest<HTMLElement>("[data-preview-root]")?.requestFullscreen();
+  };
+
+  /* Drag on the canvas to reposition the selected clip (writes a keyframe if the clip is animated). */
+  const drag = useRef<{ clip: Clip; x0: number; y0: number; bx: number; by: number; lt: number } | null>(null);
+  const onPointerDown = useCallback((e: React.PointerEvent) => {
+    const st = useEditor.getState();
+    const p = st.project;
+    if (!p || st.playing) return;
+    const clip = p.clips.find((c) => st.selection.includes(c.id) && (c.type === "media" || c.type === "text") && st.time >= c.start && st.time < c.start + c.duration);
+    if (!clip || clip.locked) return;
+    const lt = st.time - clip.start;
+    drag.current = { clip, x0: e.clientX, y0: e.clientY, bx: valueAt(clip, "x", lt), by: valueAt(clip, "y", lt), lt };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    st.begin();
+  }, []);
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const d = drag.current;
+      if (!d) return;
+      const nx = Math.round((d.bx + (e.clientX - d.x0) / stageW) * 1000) / 1000;
+      const ny = Math.round((d.by + (e.clientY - d.y0) / stageH) * 1000) / 1000;
+      useEditor.getState().update((draft) => {
+        const c = draft.clips.find((x) => x.id === d.clip.id);
+        if (!c) return;
+        for (const [prop, v] of [["x", nx], ["y", ny]] as const) {
+          if (c.keyframes[prop]?.length) c.keyframes = upsertKeyframe(c.keyframes, prop, { t: Math.round(d.lt * 1000) / 1000, v, easing: "easeInOut" });
+          else c.transform[prop] = v;
+        }
+      });
+    },
+    [stageW, stageH],
+  );
+  const onPointerUp = useCallback(() => {
+    if (!drag.current) return;
+    drag.current = null;
+    useEditor.getState().commit();
+  }, []);
+
+  if (!project) return null;
+  const empty = !project.clips.some((c) => c.type === "media");
+
+  return (
+    <div data-preview-root className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-bg", fullscreen && "bg-black")}>
+      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line px-2 py-1.5 sm:px-3">
+        <Segmented
+          size="sm"
+          value={aspect}
+          onChange={(v) =>
+            useEditor.getState().update((d) => {
+              d.settings.aspectRatio = v;
+              d.exportSettings.aspectRatio = v;
+            })
+          }
+          options={ASPECTS.map((a) => ({ value: a, label: a, title: ASPECT_RATIOS[a].label }))}
+        />
+        <div className="flex items-center gap-1.5">
+          <Tip label="Show areas covered by app buttons and captions">
+            <Button size="sm" variant={safeZones ? "secondary" : "ghost"} onClick={() => setPrefs({ safeZones: !safeZones })}>
+              <span className="hidden sm:inline">Safe zones</span>
+              <span className="sm:hidden">Safe</span>
+            </Button>
+          </Tip>
+          <Select
+            className="h-7 w-20 text-xs sm:w-24"
+            value={previewScale}
+            onChange={(v) => setPrefs({ previewScale: v })}
+            options={[
+              { value: 360, label: "360p" },
+              { value: 540, label: "540p" },
+              { value: 720, label: "720p" },
+              { value: 1080, label: "1080p" },
+            ]}
+          />
+        </div>
+      </div>
+
+      <div ref={wrapRef} className="relative min-h-0 flex-1 p-2 md:p-4">
+        <div className="absolute inset-2 flex items-center justify-center md:inset-4">
+          <div ref={stageRef} className="relative overflow-hidden rounded-md bg-black shadow-2xl ring-1 ring-line" style={{ width: stageW, height: stageH }}>
+            <canvas
+              ref={canvasRef}
+              className="block h-full w-full touch-none"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              onDoubleClick={() => useEditor.getState().setPlaying(!useEditor.getState().playing)}
+            />
+            {safeZones && <SafeZones aspect={aspect} />}
+            {loadingMedia && (
+              <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-2 py-1 text-[11px] text-white/80">
+                <Loader2 size={12} className="animate-spin" /> Processing media…
+              </div>
+            )}
+            {empty && <EmptyStage />}
+          </div>
+        </div>
+      </div>
+
+      <Transport volume={volume} setVolume={setVolume} muted={muted} setMuted={setMuted} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} loop={loop} />
+    </div>
+  );
+}
+
+function EmptyStage() {
+  const project = useEditor((s) => s.project)!;
+  const generating = useEditor((s) => s.generating);
+  const hasMedia = project.media.length > 0;
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-panel-2 to-bg p-6 text-center">
+      <Wand2 size={28} className="text-accent-2" />
+      <p className="text-sm font-medium">{hasMedia ? "Ready when you are" : "Your reel appears here"}</p>
+      <p className="max-w-[220px] text-xs text-muted">
+        {hasMedia ? "Generate a beat-synced edit from your media and music." : "Add music and photos or videos on the left, or use the guided setup."}
+      </p>
+      {hasMedia ? (
+        <Button variant="primary" size="sm" disabled={generating || project.analysisStatus === "pending"} onClick={() => useEditor.getState().generate({ mode: "full" })} icon={<Wand2 size={14} />}>
+          {project.analysisStatus === "pending" ? "Analysing music…" : "Generate my reel"}
+        </Button>
+      ) : (
+        <Button size="sm" onClick={() => useEditor.getState().set({ wizardOpen: true })}>
+          Open guided setup
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function SafeZones({ aspect }: { aspect: AspectRatio }) {
+  const vertical = aspect === "9:16";
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      <div className="absolute inset-x-0 top-0 border-b border-dashed border-white/40 bg-black/30" style={{ height: vertical ? "13%" : "8%" }}>
+        <span className="absolute bottom-1 left-2 text-[9px] text-white/70">Header</span>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 border-t border-dashed border-white/40 bg-black/30" style={{ height: vertical ? "21%" : "12%" }}>
+        <span className="absolute left-2 top-1 text-[9px] text-white/70">Caption & buttons</span>
+      </div>
+      {vertical && <div className="absolute bottom-[21%] right-0 top-[40%] w-[14%] border-l border-dashed border-white/40 bg-black/25" />}
+      <div className="absolute inset-[6%] rounded border border-dashed border-accent/40" />
+    </div>
+  );
+}
+
+function Transport({
+  volume,
+  setVolume,
+  muted,
+  setMuted,
+  fullscreen,
+  toggleFullscreen,
+  loop,
+}: {
+  volume: number;
+  setVolume: (v: number) => void;
+  muted: boolean;
+  setMuted: (v: boolean) => void;
+  fullscreen: boolean;
+  toggleFullscreen: () => void;
+  loop: boolean;
+}) {
+  const playing = useEditor((s) => s.playing);
+  const speed = useEditor((s) => s.playbackSpeed);
+  const time = useEditor((s) => s.time);
+  const snapping = useEditor((s) => s.snapping);
+  const project = useEditor((s) => s.project)!;
+  const end = timelineEnd(project.clips);
+  const fps = project.settings.fps;
+  const st = useEditor.getState;
+
+  const jumpBeat = (dir: 1 | -1) => {
+    const beats = timelineBeats(project).map((b) => b.t);
+    const t = st().time;
+    const next = dir > 0 ? beats.find((b) => b > t + 1e-3) : [...beats].reverse().find((b) => b < t - 1e-3);
+    if (next !== undefined) st().setTime(next);
+  };
+
+  return (
+    <div className="flex items-center gap-2 border-t border-line bg-panel px-2 py-1.5 sm:gap-3 sm:px-3 sm:py-2">
+      <div className="flex items-center gap-0.5">
+        <IconButton label="Go to start (Home)" onClick={() => st().setTime(0)}>
+          <SkipBack size={16} />
+        </IconButton>
+        <IconButton label="Previous frame (←)" onClick={() => st().setTime(st().time - 1 / fps)}>
+          <StepBack size={16} />
+        </IconButton>
+        <button
+          type="button"
+          aria-label={playing ? "Pause" : "Play"}
+          title={playing ? "Pause (Space)" : "Play (Space)"}
+          onClick={() => st().setPlaying(!playing)}
+          className="mx-1 grid h-9 w-9 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105"
+        >
+          {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" className="ml-0.5" />}
+        </button>
+        <IconButton label="Next frame (→)" onClick={() => st().setTime(st().time + 1 / fps)}>
+          <StepForward size={16} />
+        </IconButton>
+        <IconButton label="Go to end (End)" onClick={() => st().setTime(end)}>
+          <SkipForward size={16} />
+        </IconButton>
+      </div>
+      <div className="hidden items-center gap-0.5 sm:flex">
+        <IconButton label="Previous beat (↑)" size="sm" onClick={() => jumpBeat(-1)}>
+          <span className="text-[10px] font-bold">‹♪</span>
+        </IconButton>
+        <IconButton label="Next beat (↓)" size="sm" onClick={() => jumpBeat(1)}>
+          <span className="text-[10px] font-bold">♪›</span>
+        </IconButton>
+      </div>
+      <div className="font-mono text-xs tabular-nums">
+        <span className="text-fg">{formatTime(time, true, fps)}</span>
+        <span className="text-faint"> / {formatTime(end, true, fps)}</span>
+      </div>
+      <div className="ml-auto flex items-center gap-1">
+        <Select
+          className="hidden h-7 w-[68px] text-xs sm:block"
+          value={speed}
+          onChange={(v) => st().set({ playbackSpeed: v })}
+          aria-label="Playback speed"
+          options={[0.25, 0.5, 0.75, 1, 1.5, 2].map((v) => ({ value: v, label: `${v}×` }))}
+        />
+        <IconButton label="Loop playback" active={loop} onClick={() => st().set({ loop: !loop })}>
+          <Repeat size={15} />
+        </IconButton>
+        <IconButton label="Snap to beats" className="hidden sm:inline-flex" active={snapping} onClick={() => st().set({ snapping: !st().snapping })}>
+          <Magnet size={15} />
+        </IconButton>
+        <IconButton label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(!muted)}>
+          {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+        </IconButton>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={muted ? 0 : volume}
+          aria-label="Preview volume"
+          onChange={(e) => {
+            setVolume(Number(e.target.value));
+            setMuted(false);
+          }}
+          className="hidden w-20 sm:block"
+        />
+        <IconButton label={fullscreen ? "Exit full screen" : "Full screen preview (F)"} onClick={toggleFullscreen}>
+          {fullscreen ? <Shrink size={15} /> : <Expand size={15} />}
+        </IconButton>
+      </div>
+    </div>
+  );
+}

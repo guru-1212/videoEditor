@@ -1,0 +1,57 @@
+{
+  "name": "ai-reel-studio",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "concurrently -k -n web,worker -c magenta,cyan \"next dev\" \"tsx worker/index.ts\"",
+    "dev:web": "next dev",
+    "worker": "tsx worker/index.ts",
+    "build": "next build",
+    "start": "concurrently -k -n web,worker -c magenta,cyan \"next start\" \"tsx worker/index.ts\"",
+    "start:web": "next start",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:py": "node scripts/pytest.mjs",
+    "test:all": "npm run typecheck && npm run test && npm run test:py",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint",
+    "samples": "tsx scripts/make-samples.ts samples",
+    "demo": "tsx scripts/demo-reel.ts",
+    "e2e": "node scripts/e2e.mjs",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "clsx": "^2.1.1",
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
+    "immer": "^11.2.14",
+    "lucide-react": "^1.89.0",
+    "nanoid": "^6.0.2",
+    "next": "16.5.1",
+    "radix-ui": "^1.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tsx": "^4.23.15",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/ffprobe-static": "^2.0.3",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "playwright-core": "^1.65.2",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

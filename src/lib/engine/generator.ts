@@ -1,0 +1,882 @@
+/**
+ * The automatic editing engine ("Generate My Reel").
+ *
+ * Pipeline:
+ *   1. choose the song window (smart trim to the reel length)
+ *   2. plan cut points on real beat timestamps, driven by section energy and style pace
+ *   3. assign media to slots (best shots on the drop, no back-to-back repeats)
+ *   4. choose transitions per cut (music intensity + style + visual continuity)
+ *   5. choose motion per clip (energy, image orientation, focal point) → keyframes
+ *   6. place beat-reactive FX, colour grade, optional title and the music clip
+ *
+ * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
+ * independent streams keep regenerating one aspect from disturbing the others.
+ */
+import { buildMotionKeyframes, MOTIONS } from "./motion";
+import {
+  beatPeriodAt,
+  energyAt,
+  makeClip,
+  meanEnergy,
+  syntheticBeats,
+  TRACK_IDS,
+  uid,
+} from "./project";
+import { Rng } from "./random";
+import { autoStyle, resolveStyle, type StylePreset } from "./styles";
+import { TRANSITIONS } from "./transitions";
+import type {
+  Asset,
+  BeatMarker,
+  Clip,
+  ClipEffect,
+  FitMode,
+  FxKind,
+  GenerationInfo,
+  LookId,
+  MotionPreset,
+  Project,
+  StyleId,
+  TransitionSpec,
+  TransitionType,
+} from "./types";
+import { ASPECT_RATIOS, DEFAULT_COLOR } from "./types";
+
+export interface GenerateOptions {
+  seed: string;
+  styleId: StyleId | "auto";
+  mode: "full" | "section" | "clips";
+  /** Timeline range for mode "section". */
+  range?: [number, number];
+  /** Clip ids for mode "clips". */
+  clipIds?: string[];
+  reroll?: { media: boolean; motion: boolean; transition: boolean };
+}
+
+export interface GenerateResult {
+  clips: Clip[];
+  generation: GenerationInfo;
+  warnings: string[];
+}
+
+interface TBeat {
+  t: number;
+  strength: number;
+  downbeat: boolean;
+  locked: boolean;
+}
+
+interface TSection {
+  start: number;
+  end: number;
+  label: string;
+  energy: number;
+}
+
+interface Slot {
+  index: number;
+  start: number;
+  end: number;
+  energy: number;
+  section: TSection | null;
+  sectionStart: boolean;
+}
+
+interface Ctx {
+  project: Project;
+  assets: Record<string, Asset>;
+  style: StylePreset;
+  styleId: StyleId;
+  seed: string;
+  songStart: number;
+  songEnd: number;
+  duration: number;
+  beats: TBeat[];
+  sections: TSection[];
+  frameAR: number;
+  pool: Asset[];
+  intensity: number;
+  sigTransitions: TransitionType[];
+  sigMotions: MotionPreset[];
+  look: LookId;
+  energyLo: number;
+  energyHi: number;
+}
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/* ------------------------------------------------------------------ */
+/* Context                                                             */
+/* ------------------------------------------------------------------ */
+
+function percentile(values: number[], p: number): number {
+  if (!values.length) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.floor((s.length - 1) * p)))];
+}
+
+export function mediaPool(project: Project, assets: Record<string, Asset>): Asset[] {
+  const usable = project.media
+    .map((m) => ({ m, a: assets[m.assetId] }))
+    .filter(({ a }) => a && a.status === "ready" && (a.kind === "image" || a.kind === "video"));
+  const selected = usable.filter(({ m }) => m.selected);
+  return (selected.length ? selected : usable).map(({ a }) => a!);
+}
+
+/** Pick the best window of the song for the requested reel length. */
+export function chooseSongWindow(project: Project): { start: number; end: number } {
+  const a = project.analysis;
+  if (!a) return { start: 0, end: 0 };
+  const D = a.duration;
+  const len = project.style.reelLength === "full" ? D : Math.min(project.style.reelLength, D);
+  const beats = project.beats;
+  const snapEnd = (s: number, e: number) => {
+    const before = beats.filter((b) => b.time <= e + 0.05 && b.time > s + len * 0.8);
+    const last = before[before.length - 1];
+    return last && e - last.time < 0.6 ? last.time : e;
+  };
+  if (project.style.songStart != null) {
+    const s = clamp(project.style.songStart, 0, Math.max(0, D - 1));
+    return { start: s, end: snapEnd(s, Math.min(D, s + len)) };
+  }
+  if (len >= D - 0.5) return { start: 0, end: D };
+
+  const downs = beats.filter((b) => b.downbeat).map((b) => b.time);
+  const cands = (downs.length ? downs : beats.map((b) => b.time)).filter((t) => t + len <= D + 0.01);
+  if (!cands.length) return { start: 0, end: Math.min(D, len) };
+  const sectionStarts = a.sections.slice(1).map((s) => s);
+  let best = cands[0];
+  let bestScore = -Infinity;
+  for (const s of cands) {
+    let score = meanEnergy(a, s, s + len);
+    const drop = sectionStarts.find((sec) => sec.start >= s + len * 0.08 && sec.start <= s + len * 0.45 && sec.energy >= 0.6);
+    if (drop) score += 0.25;
+    if (sectionStarts.some((sec) => Math.abs(sec.start - s) < 0.3)) score += 0.12;
+    score -= Math.max(0, 0.3 - meanEnergy(a, s, s + 2)) * 1.2;
+    if (s < 0.5) score += 0.03; // slight preference for natural song starts
+    if (score > bestScore) {
+      bestScore = score;
+      best = s;
+    }
+  }
+  return { start: best, end: snapEnd(best, best + len) };
+}
+
+function buildContext(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): { ctx: Ctx; warnings: string[] } {
+  const warnings: string[] = [];
+  const pool = mediaPool(project, assets);
+  if (!pool.length) throw new Error("Add at least one image or video to generate a reel.");
+
+  const a = project.analysis;
+  const hasMusic = !!(project.audioAssetId && a && a.duration > 0);
+  if (project.audioAssetId && !a) throw new Error("The music is still being analysed. Try again in a moment.");
+
+  let songStart = 0;
+  let songEnd: number;
+  let markers: BeatMarker[];
+  if (hasMusic) {
+    // Keep the existing window when only part of the edit is regenerated.
+    if (opts.mode !== "full" && project.generation) {
+      songStart = project.generation.songStart;
+      songEnd = project.generation.songEnd;
+    } else {
+      const w = chooseSongWindow(project);
+      songStart = w.start;
+      songEnd = w.end;
+    }
+    markers = project.beats.length ? project.beats : syntheticBeats(a!.duration, a!.bpm || 120);
+    if (!project.beats.length) warnings.push("No beats were detected; using an even grid.");
+  } else {
+    const len = typeof project.style.reelLength === "number" ? project.style.reelLength : Math.round(clamp(pool.length * 1.8, 6, 60));
+    songEnd = len;
+    markers = syntheticBeats(len, 120);
+    warnings.push("No music: using a 120 BPM grid.");
+  }
+  const duration = r3(songEnd - songStart);
+
+  const beats: TBeat[] = markers
+    .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
+    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked }));
+
+  const sections: TSection[] = (a?.sections ?? [])
+    .filter((s) => s.end > songStart && s.start < songEnd)
+    .map((s) => ({ start: Math.max(0, s.start - songStart), end: Math.min(duration, s.end - songStart), label: s.label, energy: s.energy }));
+
+  const values = a?.energy.values ?? [];
+  const bpm = a?.bpm ?? 120;
+  const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
+  const styleId: StyleId = opts.styleId === "auto" ? autoStyle(bpm, meanE, opts.seed) : opts.styleId;
+  const style = resolveStyle(styleId, opts.seed);
+
+  // Visual signature: a small palette of transitions/motions this reel favours.
+  const sig = new Rng(`${opts.seed}::signature`);
+  const takeWeighted = <T extends string>(w: Partial<Record<T, number>>, n: number): T[] => {
+    const out: T[] = [];
+    for (let i = 0; i < n; i++) {
+      const k = sig.weighted(w, out);
+      if (!k || out.includes(k)) break;
+      out.push(k);
+    }
+    return out;
+  };
+  const { w: fw, h: fh } = ASPECT_RATIOS[project.settings.aspectRatio];
+  const ctx: Ctx = {
+    project,
+    assets,
+    style,
+    styleId,
+    seed: opts.seed,
+    songStart,
+    songEnd,
+    duration,
+    beats,
+    sections,
+    frameAR: fw / fh,
+    pool,
+    intensity: clamp(project.style.intensity ?? 1, 0.4, 1.6),
+    sigTransitions: takeWeighted(style.transitions, sig.int(2, 4)),
+    sigMotions: takeWeighted(style.motions, sig.int(3, 5)),
+    look: (sig.weighted(style.looks) as LookId | null) ?? "none",
+    energyLo: percentile(values, 0.1),
+    energyHi: Math.max(percentile(values, 0.95), percentile(values, 0.1) + 0.05),
+  };
+  return { ctx, warnings };
+}
+
+/** Energy at a timeline time, rescaled to the song's own dynamic range (0..1). */
+function E(ctx: Ctx, t0: number, t1?: number): number {
+  const a = ctx.project.analysis;
+  if (!a) return 0.6;
+  const raw = t1 == null ? energyAt(a, t0 + ctx.songStart) : meanEnergy(a, t0 + ctx.songStart, t1 + ctx.songStart);
+  return clamp((raw - ctx.energyLo) / (ctx.energyHi - ctx.energyLo), 0, 1);
+}
+
+function beatPeriod(ctx: Ctx, t: number): number {
+  return beatPeriodAt(ctx.beats.map((b) => ({ time: b.t })), t, 0.5);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cut planning                                                        */
+/* ------------------------------------------------------------------ */
+
+/** Plan cut points in [gapStart, gapEnd]. Returns boundaries including both ends. */
+export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): number[] {
+  const { style } = ctx;
+  const minLen = Math.max(0.28, style.pace.min * 0.9);
+  const cuts = [r3(gapStart)];
+  if (gapEnd - gapStart < minLen * 1.2) return [r3(gapStart), r3(gapEnd)];
+
+  const forced = [
+    ...ctx.sections.map((s) => s.start),
+    ...ctx.beats.filter((b) => b.locked).map((b) => b.t),
+  ]
+    .map((t) => {
+      // Snap section boundaries to the nearest beat.
+      let best = t;
+      let bd = Math.max(0.3, beatPeriod(ctx, t) * 0.6);
+      for (const b of ctx.beats) {
+        if (Math.abs(b.t - t) <= bd) {
+          bd = Math.abs(b.t - t);
+          best = b.t;
+        }
+      }
+      return best;
+    })
+    .filter((t) => t > gapStart + minLen * 0.8 && t < gapEnd - minLen * 0.8)
+    .sort((a, b) => a - b);
+
+  let pos = gapStart;
+  for (let guard = 0; guard < 4000 && gapEnd - pos > minLen * 1.2; guard++) {
+    const e = E(ctx, pos, Math.min(gapEnd, pos + 2));
+    let target = style.pace.target * (1 - style.energyResponse * (e - 0.5) * 1.3);
+    target = clamp(target / ctx.intensity, style.pace.min, style.pace.max) * rng.range(0.85, 1.15);
+    const maxLen = Math.max(style.pace.max, target * 1.6);
+    const nextForced = forced.find((f) => f > pos + minLen * 0.6);
+    const lo = pos + minLen;
+    let hi = Math.min(pos + maxLen, gapEnd);
+    const forcedInReach = nextForced != null && nextForced <= pos + maxLen * 1.15;
+    if (forcedInReach) hi = Math.min(hi, nextForced!);
+
+    const cands: { t: number; strength: number; downbeat: boolean; boost: number }[] = ctx.beats
+      .filter((b) => b.t >= lo - 1e-6 && b.t <= hi + 1e-6 && b.t < gapEnd - 1e-6)
+      .map((b) => ({ t: b.t, strength: b.strength, downbeat: b.downbeat, boost: b.locked ? 25 : 1 }));
+    if (forcedInReach && !cands.some((c) => Math.abs(c.t - nextForced!) < 1e-3)) {
+      cands.push({ t: nextForced!, strength: 1, downbeat: true, boost: 25 });
+    } else if (forcedInReach) {
+      for (const c of cands) if (Math.abs(c.t - nextForced!) < 1e-3) c.boost = 25;
+    }
+
+    let next: number;
+    if (!cands.length) {
+      next = Math.min(gapEnd, pos + target);
+    } else {
+      const scores = cands.map((c) => {
+        const d = c.t - pos;
+        const fit = Math.exp(-Math.pow((d - target) / (target * 0.45), 2)) + 0.02;
+        const q = 1 + style.beatSync * ((c.downbeat ? 1.5 : 0) + c.strength * 1.2);
+        return Math.pow(fit * q, 1 + style.beatSync * 1.5) * c.boost;
+      });
+      next = cands[rng.weightedIndex(scores)].t;
+    }
+    if (gapEnd - next < minLen * 0.75) next = gapEnd;
+    if (next <= pos + 1e-3) next = Math.min(gapEnd, pos + target);
+    cuts.push(r3(next));
+    pos = next;
+  }
+  const last = cuts[cuts.length - 1];
+  if (Math.abs(last - gapEnd) > 1e-3) {
+    if (gapEnd - last < minLen * 0.6 && cuts.length > 1) cuts[cuts.length - 1] = r3(gapEnd);
+    else cuts.push(r3(gapEnd));
+  }
+  return cuts;
+}
+
+function slotsFromCuts(ctx: Ctx, cuts: number[], indexOffset = 0): Slot[] {
+  const slots: Slot[] = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const start = cuts[i];
+    const end = cuts[i + 1];
+    const section = ctx.sections.find((s) => start >= s.start - 0.15 && start < s.end) ?? null;
+    slots.push({
+      index: indexOffset + i,
+      start,
+      end,
+      energy: E(ctx, start, end),
+      section,
+      sectionStart: ctx.sections.some((s) => s.start > 0.05 && Math.abs(s.start - start) < 0.15),
+    });
+  }
+  return slots;
+}
+
+/* ------------------------------------------------------------------ */
+/* Media assignment                                                    */
+/* ------------------------------------------------------------------ */
+
+function assetAR(a: Asset): number {
+  const w = a.width ?? 1;
+  const h = a.height ?? 1;
+  const rot = Math.abs(a.rotation ?? 0) % 180 === 90;
+  return rot ? h / w : w / h;
+}
+
+function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string; after?: string } = {}): Asset[] {
+  let pool = ctx.pool.slice();
+  const mode = ctx.project.style.orderMode;
+  if (mode === "shuffle") pool = rng.shuffle(pool);
+  const n = slots.length;
+  const score = (a: Asset) => a.score?.overall ?? 0.5;
+
+  let seq: Asset[] = [];
+  if (pool.length >= n) {
+    if (pool.length > n) {
+      if (mode === "shuffle") pool = pool.slice(0, n);
+      else {
+        // Keep the best n, preserving library order.
+        const keep = new Set([...pool].sort((x, y) => score(y) - score(x)).slice(0, n).map((a) => a.id));
+        pool = pool.filter((a) => keep.has(a.id));
+      }
+    }
+    seq = pool.slice(0, n);
+  } else {
+    // Fewer assets than slots: cycle, reshuffling each pass and never repeating back to back.
+    let pass = pool.slice();
+    while (seq.length < n) {
+      for (const a of pass) {
+        if (seq.length >= n) break;
+        seq.push(a);
+      }
+      pass = rng.shuffle(pool);
+      if (pool.length > 1 && pass[0].id === seq[seq.length - 1].id) pass.push(pass.shift()!);
+    }
+  }
+
+  // Smart: put the strongest shots on high-energy moments (drops, chorus starts).
+  if (mode === "smart" && n >= 4 && ctx.pool.some((a) => a.score)) {
+    const heroSlots = slots
+      .map((s, i) => ({ i, w: s.energy + (s.sectionStart ? 0.5 : 0) }))
+      .sort((x, y) => y.w - x.w)
+      .slice(0, Math.max(1, Math.round(n * 0.2)))
+      .map((x) => x.i);
+    const ranked = seq.map((a, i) => ({ a, i })).sort((x, y) => score(y.a) - score(x.a));
+    heroSlots.forEach((slotIdx, k) => {
+      const src = ranked[k]?.i;
+      if (src == null || src === slotIdx) return;
+      [seq[slotIdx], seq[src]] = [seq[src], seq[slotIdx]];
+    });
+  }
+
+  // Fix adjacent duplicates (including neighbours outside the regenerated range).
+  for (let i = 0; i < seq.length; i++) {
+    const prev = i === 0 ? avoid.before : seq[i - 1].id;
+    const next = i === seq.length - 1 ? avoid.after : undefined;
+    if (seq[i].id === prev || seq[i].id === next) {
+      const alt = ctx.pool.filter((a) => a.id !== prev && a.id !== next && a.id !== seq[i + 1]?.id);
+      if (alt.length) seq[i] = rng.pick(alt);
+    }
+  }
+  return seq;
+}
+
+/* ------------------------------------------------------------------ */
+/* Transitions                                                         */
+/* ------------------------------------------------------------------ */
+
+function chooseTransition(
+  ctx: Ctx,
+  rng: Rng,
+  prev: { slot: Slot; motion?: MotionPreset; transition?: TransitionType | null; halfIn: number } | null,
+  slot: Slot,
+): TransitionSpec | null {
+  const { style } = ctx;
+  if (!prev) {
+    // Gentle fade-in from black for calm styles.
+    if (style.transitionRate >= 0.55 && slot.energy < 0.6 && rng.chance(0.6)) {
+      return { type: "crossfade", duration: r3(clamp(beatPeriod(ctx, 0) * 1.5, 0.3, Math.min(1.2, (slot.end - slot.start) * 0.8))), easing: "easeOut" };
+    }
+    return null;
+  }
+  const prevDur = prev.slot.end - prev.slot.start;
+  const dur = slot.end - slot.start;
+  const minDur = Math.min(prevDur, dur);
+  let p = style.transitionRate * (slot.sectionStart ? 1.7 : 1) * (minDur < 0.45 ? 0.35 : 1);
+  if (Object.keys(style.transitions).length === 0) p = 0;
+  if (!rng.chance(Math.min(0.95, p))) return null;
+
+  const energyJump = slot.energy - prev.slot.energy;
+  const e = Math.max(slot.energy, E(ctx, Math.max(0, slot.start - 0.3), slot.start + 0.3));
+  const prevDir = prev.motion ? MOTIONS[prev.motion]?.direction : undefined;
+  const weights: Partial<Record<TransitionType, number>> = {};
+  for (const [k, w0] of Object.entries(style.transitions) as [TransitionType, number][]) {
+    const info = TRANSITIONS[k];
+    let w = w0 * (ctx.sigTransitions.includes(k) ? 3 : 0.35);
+    w *= Math.max(0.1, 1.25 - Math.abs(info.energy - e) * 0.9);
+    if (slot.sectionStart) w *= energyJump > 0.15 ? 1 + info.energy * 2 : energyJump < -0.15 ? 1 + (1 - info.energy) * 2 : 1;
+    if (k === prev.transition) w *= 0.15;
+    if (prevDir && info.direction === prevDir) w *= 2.2;
+    weights[k] = w;
+  }
+  const type = rng.weighted(weights);
+  if (!type || type === "cut") return null;
+  const info = TRANSITIONS[type];
+  let d = info.beats * beatPeriod(ctx, slot.start) * style.transitionLength * rng.range(0.85, 1.15);
+  const half = Math.min(d / 2, dur * 0.45, prevDur - prev.halfIn - 0.04);
+  d = half * 2;
+  if (d < 0.12) return null;
+  return { type, duration: r3(d), easing: info.easing, intensity: r3(clamp(0.7 + e * 0.5, 0.6, 1.2)) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion                                                              */
+/* ------------------------------------------------------------------ */
+
+const QUICK: MotionPreset[] = ["centerZoom", "zoomIn", "beatPulse", "elasticPop", "shake", "none", "dynamicScale", "zoomOut"];
+const ROTATING: MotionPreset[] = ["rotateCW", "rotateCCW", "tilt", "perspective", "rotate3D"];
+
+function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode, prev: MotionPreset | undefined): MotionPreset {
+  const { style } = ctx;
+  const dur = slot.end - slot.start;
+  const isVideo = asset.kind === "video";
+  const ar = assetAR(asset);
+  const wider = ar > ctx.frameAR * 1.3;
+  const taller = ar < ctx.frameAR / 1.3;
+  const weights: Partial<Record<MotionPreset, number>> = {};
+  const levels = { low: 0.2, mid: 0.55, high: 0.9 };
+  for (const [m, w0] of Object.entries(style.motions) as [MotionPreset, number][]) {
+    const info = MOTIONS[m];
+    if (!info) continue;
+    let w = w0 * (ctx.sigMotions.includes(m) ? 2.5 : 0.5);
+    if (isVideo && !info.video) w = 0;
+    w *= Math.max(0.15, 1.2 - Math.abs(levels[info.energy] - slot.energy) * 0.9);
+    if (m === prev) w *= 0.1;
+    if (dur < 0.6 && !QUICK.includes(m)) w *= 0.15;
+    if (dur > 3 && (m === "beatPulse" || m === "shake")) w *= 0.4;
+    if (ROTATING.includes(m)) w *= style.rotationIntensity > 0 ? 0.5 + style.rotationIntensity : 0;
+    if (fit === "cover" && wider) w *= m === "panLeft" || m === "panRight" || m === "driftH" ? 2.5 : m === "panUp" || m === "panDown" ? 0.4 : 1;
+    if (fit === "cover" && taller) w *= m === "panUp" || m === "panDown" || m === "driftV" ? 2.5 : m === "panLeft" || m === "panRight" ? 0.4 : 1;
+    if (fit === "blur") w *= m === "kenBurns" || m === "zoomIn" || m === "zoomOut" ? 1.5 : m.startsWith("pan") ? 0.5 : 1;
+    if ((prev === "panLeft" && m === "panRight") || (prev === "panRight" && m === "panLeft")) w *= 1.5;
+    weights[m] = w;
+  }
+  return rng.weighted(weights) ?? (isVideo ? "zoomIn" : "kenBurns");
+}
+
+/* ------------------------------------------------------------------ */
+/* Clip construction                                                   */
+/* ------------------------------------------------------------------ */
+
+interface Built {
+  clip: Clip;
+  motion: MotionPreset;
+}
+
+function fitFor(ctx: Ctx, rng: Rng, asset: Asset): FitMode {
+  const ar = assetAR(asset);
+  const mismatch = Math.max(ar / ctx.frameAR, ctx.frameAR / ar);
+  if (mismatch > 1.5 && rng.chance(ctx.style.blurFill)) return "blur";
+  return "cover";
+}
+
+const videoCursor = new Map<string, number>();
+
+function videoTiming(ctx: Ctx, rng: Rng, asset: Asset, dur: number): { sourceIn: number; speed: number } {
+  const V = asset.duration ?? 0;
+  let speed = r3(rng.range(ctx.style.videoSpeed[0], ctx.style.videoSpeed[1]));
+  if (V <= 0) return { sourceIn: 0, speed };
+  let need = dur * speed;
+  if (need > V) {
+    speed = r3(Math.max(0.5, V / dur));
+    need = dur * speed;
+    return { sourceIn: 0, speed };
+  }
+  const key = `${ctx.seed}:${asset.id}`;
+  let cursor = videoCursor.get(key);
+  if (cursor == null || cursor + need > V) cursor = rng.range(0, Math.max(0, Math.min(V * 0.3, V - need)));
+  videoCursor.set(key, cursor + need);
+  return { sourceIn: r3(cursor), speed };
+}
+
+function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, nextHalf: number) {
+  const halfIn = clip.transitionIn ? clip.transitionIn.duration / 2 : 0;
+  const span = clip.duration + halfIn + nextHalf;
+  const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+  const isZoom = preset.includes("oom") || preset === "kenBurns" || preset === "beatPulse" || preset === "dynamicScale";
+  const intensity = r3(
+    clamp(
+      ctx.style.motionIntensity * (0.8 + 0.4 * E(ctx, clip.start, clip.start + clip.duration)) * ctx.intensity * rng.range(0.85, 1.15) * (isZoom ? ctx.style.zoomIntensity : 1),
+      0.2,
+      1.6,
+    ),
+  );
+  const easing = rng.pick(ctx.style.motionEasing);
+  const beats = ctx.beats.filter((b) => b.t > clip.start - halfIn && b.t < clip.start + clip.duration + nextHalf).map((b) => b.t - (clip.start - halfIn));
+  const spec = {
+    preset,
+    intensity,
+    easing: preset === "zoomIn" || preset === "zoomOut" || preset.startsWith("pan") ? easing : undefined,
+    focusX: asset?.score?.focusX,
+    focusY: asset?.score?.focusY,
+  };
+  const kfs = buildMotionKeyframes(spec, { duration: span, beats, seed: `${ctx.seed}:${clip.id}` });
+  // Shift so the motion also runs through the transition handles.
+  if (halfIn > 0) for (const list of Object.values(kfs)) for (const k of list ?? []) k.t = r3(k.t - halfIn);
+  clip.motion = spec;
+  clip.keyframes = kfs;
+}
+
+function clipEffects(ctx: Ctx, rng: Rng, energy: number): ClipEffect[] {
+  const out: ClipEffect[] = [];
+  for (const [type, p] of Object.entries(ctx.style.clipEffects) as [ClipEffect["type"], number][]) {
+    if (rng.chance(p * (type === "motionBlur" ? 0.5 + energy : 1))) {
+      out.push({ id: uid("fx"), type, enabled: true, amount: r3(type === "motionBlur" ? 0.5 + energy * 0.4 : rng.range(0.3, 0.7)) });
+    }
+  }
+  return out;
+}
+
+function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: Clip | null; next: Clip | null }): Built[] {
+  const assets = assignMedia(ctx, slots, rng.fork("media"), { before: neighbours.prev?.assetId, after: neighbours.next?.assetId });
+  const tRng = rng.fork("transitions");
+  const mRng = rng.fork("motion");
+  const built: Built[] = [];
+  let prevInfo: Parameters<typeof chooseTransition>[2] = neighbours.prev
+    ? {
+        slot: { index: -1, start: neighbours.prev.start, end: neighbours.prev.start + neighbours.prev.duration, energy: E(ctx, neighbours.prev.start, neighbours.prev.start + neighbours.prev.duration), section: null, sectionStart: false },
+        motion: neighbours.prev.motion?.preset,
+        transition: neighbours.prev.transitionIn?.type ?? null,
+        halfIn: neighbours.prev.transitionIn ? neighbours.prev.transitionIn.duration / 2 : 0,
+      }
+    : null;
+
+  slots.forEach((slot, i) => {
+    const asset = assets[i];
+    const dur = r3(slot.end - slot.start);
+    const fit = fitFor(ctx, mRng, asset);
+    const timing = asset.kind === "video" ? videoTiming(ctx, mRng, asset, dur) : { sourceIn: 0, speed: 1 };
+    const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot);
+    const motion = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
+    const clip = makeClip({
+      trackId: TRACK_IDS.main,
+      type: "media",
+      assetId: asset.id,
+      start: slot.start,
+      duration: dur,
+      sourceIn: timing.sourceIn,
+      speed: timing.speed,
+      volume: 0,
+      fit,
+      transitionIn,
+      color: { ...DEFAULT_COLOR },
+      look: "none",
+      effects: clipEffects(ctx, mRng, slot.energy),
+      label: asset.name,
+      gen: { seed: ctx.seed, slot: slot.index, section: slot.section?.label, energy: r3(slot.energy), reason: slot.sectionStart ? "section change" : undefined },
+    });
+    built.push({ clip, motion });
+    prevInfo = { slot, motion, transition: transitionIn?.type ?? null, halfIn: transitionIn ? transitionIn.duration / 2 : 0 };
+  });
+
+  // Keyframes need to know the next clip's transition (motion runs through both handles).
+  built.forEach((b, i) => {
+    const next = built[i + 1]?.clip ?? neighbours.next;
+    const nextHalf = next?.transitionIn && Math.abs(next.start - (b.clip.start + b.clip.duration)) < 0.05 ? next.transitionIn.duration / 2 : 0;
+    motionKeyframes(ctx, b.clip, b.motion, mRng.fork(`kf${i}`), nextHalf);
+  });
+  return built;
+}
+
+/* ------------------------------------------------------------------ */
+/* Beat FX, grade, title, music                                        */
+/* ------------------------------------------------------------------ */
+
+function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
+  const kinds = Object.entries(ctx.style.beatFx).filter(([, p]) => (p ?? 0) > 0) as [FxKind, number][];
+  if (!ctx.project.style.beatFx || !kinds.length) return [];
+  const out: Clip[] = [];
+  const busy = (a: number, b: number) => [...existing, ...out].some((c) => a < c.start + c.duration && b > c.start);
+  const transitionAt = (t: number) => main.find((c) => c.transitionIn && Math.abs(c.start - t) < 0.12 && ["flash", "glitch", "zoomBlur", "fadeWhite"].includes(c.transitionIn.type));
+
+  const place = (t: number, kind: FxKind, energy: number, strong: boolean) => {
+    const period = beatPeriod(ctx, t);
+    const len: Record<FxKind, number> = {
+      flash: clamp(period * 0.45, 0.12, 0.3),
+      zoomPunch: clamp(period * 0.6, 0.15, 0.45),
+      shake: clamp(period * 0.7, 0.2, 0.5),
+      rgbSplit: clamp(period * 0.4, 0.12, 0.3),
+      blurPulse: clamp(period * 0.5, 0.15, 0.4),
+      strobe: clamp(period * 1, 0.3, 0.8),
+      adjust: 0,
+      letterbox: 0,
+    };
+    const d = r3(len[kind]);
+    if (t + d > ctx.duration || busy(t, t + d)) return false;
+    if (kind === "flash" && transitionAt(t)) return false;
+    out.push(
+      makeClip({
+        trackId: TRACK_IDS.fx,
+        type: "fx",
+        start: r3(t),
+        duration: d,
+        fx: { kind, intensity: r3(clamp((0.55 + energy * 0.45) * (strong ? 1 : 0.8) * rng.range(0.85, 1.1), 0.3, 1.3)), color: "#ffffff" },
+        label: kind,
+        gen: { seed: ctx.seed, slot: -1, energy: r3(energy) },
+      }),
+    );
+    return true;
+  };
+
+  // Guaranteed hit at the first big drop.
+  const drop = ctx.sections.find((s) => s.start > 0.5 && s.start >= from && s.start < to && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"));
+  if (drop && kinds.some(([k]) => k === "flash" || k === "zoomPunch")) {
+    place(drop.start, kinds.some(([k]) => k === "zoomPunch") ? "zoomPunch" : "flash", 1, true);
+  }
+
+  for (const b of ctx.beats) {
+    if (b.t < from || b.t >= to || b.t < 0.2) continue;
+    if (!b.downbeat && b.strength < 0.65) continue;
+    const e = E(ctx, b.t);
+    if (e < 0.45) continue;
+    for (const [kind, p] of rng.shuffle(kinds)) {
+      if (rng.chance(p * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
+        if (place(b.t, kind, e, b.downbeat)) break;
+      }
+    }
+  }
+  return out;
+}
+
+function gradeClip(ctx: Ctx, rng: Rng): Clip | null {
+  const letter = ctx.style.letterbox > 0 && rng.chance(ctx.style.letterbox * (ctx.frameAR < 1 ? 0.5 : 1));
+  if (ctx.look === "none" && !letter) return null;
+  return makeClip({
+    trackId: TRACK_IDS.grade,
+    type: "fx",
+    start: 0,
+    duration: ctx.duration,
+    fx: { kind: "adjust", intensity: 1, look: ctx.look, colorAdjust: { ...DEFAULT_COLOR }, letterbox: letter ? 1 : 0 },
+    label: `Look: ${ctx.look}`,
+    gen: { seed: ctx.seed, slot: -1 },
+  });
+}
+
+function titleClip(ctx: Ctx): Clip | null {
+  const text = ctx.project.style.title?.trim();
+  if (!text) return null;
+  const target = Math.min(3, ctx.duration * 0.4);
+  const end = ctx.beats.reduce((best, b) => (Math.abs(b.t - target) < Math.abs(best - target) ? b.t : best), target);
+  const t = ctx.style.title;
+  return makeClip({
+    trackId: TRACK_IDS.text,
+    type: "text",
+    start: 0,
+    duration: r3(Math.max(1, end)),
+    text: {
+      content: text,
+      font: t.font,
+      size: ctx.frameAR < 1 ? 0.055 : 0.08,
+      color: "#ffffff",
+      weight: t.weight,
+      align: "center",
+      animation: t.animation,
+      background: null,
+      shadow: true,
+      uppercase: t.uppercase,
+      letterSpacing: t.letterSpacing,
+    },
+    label: "Title",
+    gen: { seed: ctx.seed, slot: -1 },
+  });
+}
+
+function musicClip(ctx: Ctx): Clip | null {
+  const id = ctx.project.audioAssetId;
+  if (!id || !ctx.project.analysis) return null;
+  const songDur = ctx.project.analysis.duration;
+  return makeClip({
+    trackId: TRACK_IDS.music,
+    type: "audio",
+    assetId: id,
+    start: 0,
+    duration: ctx.duration,
+    sourceIn: r3(ctx.songStart),
+    volume: 1,
+    fadeIn: ctx.songStart > 0.5 ? 0.2 : 0,
+    fadeOut: ctx.songEnd < songDur - 0.5 ? r3(Math.min(1.5, ctx.duration * 0.1)) : 0,
+    label: ctx.assets[id]?.name ?? "Music",
+    gen: { seed: ctx.seed, slot: -1 },
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Public entry point                                                  */
+/* ------------------------------------------------------------------ */
+
+const isGenerated = (c: Clip) => !!c.gen;
+
+export function generateReel(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
+  videoCursor.clear();
+  const { ctx, warnings } = buildContext(project, assets, opts);
+  const rng = new Rng(`${opts.seed}::${opts.mode}`);
+  const main = project.clips.filter((c) => c.trackId === TRACK_IDS.main).sort((a, b) => a.start - b.start);
+  let clips: Clip[];
+
+  if (opts.mode === "full") {
+    const locked = main.filter((c) => c.locked);
+    // Plan around locked clips: each gap between them is generated independently.
+    const gaps: [number, number][] = [];
+    let cursor = 0;
+    for (const c of locked) {
+      if (c.start - cursor > 0.2) gaps.push([cursor, c.start]);
+      cursor = Math.max(cursor, c.start + c.duration);
+    }
+    if (ctx.duration - cursor > 0.2) gaps.push([cursor, ctx.duration]);
+
+    const newMain: Clip[] = [];
+    let slotOffset = 0;
+    gaps.forEach(([a, b], gi) => {
+      const cuts = planCuts(ctx, a, b, rng.fork(`cuts${gi}`));
+      const slots = slotsFromCuts(ctx, cuts, slotOffset);
+      slotOffset += slots.length;
+      const prev = locked.filter((c) => c.start + c.duration <= a + 0.01).pop() ?? null;
+      const next = locked.find((c) => c.start >= b - 0.01) ?? null;
+      newMain.push(...buildMainClips(ctx, slots, rng.fork(`gap${gi}`), { prev, next }).map((x) => x.clip));
+    });
+
+    // Keep the user's own clips and anything locked; replace previously generated extras.
+    const keepOther = project.clips.filter((c) => c.trackId !== TRACK_IDS.main && (c.locked || !isGenerated(c)));
+    const hasKept = (track: string) => keepOther.some((c) => c.trackId === track);
+    const allMain = [...locked, ...newMain].sort((a, b) => a.start - b.start);
+    const fx = beatFx(ctx, rng.fork("beatfx"), allMain, 0, ctx.duration, keepOther.filter((c) => c.trackId === TRACK_IDS.fx));
+    const extras: Clip[] = [];
+    const grade = gradeClip(ctx, rng.fork("grade"));
+    if (grade && !hasKept(TRACK_IDS.grade)) extras.push(grade);
+    const title = titleClip(ctx);
+    if (title && !keepOther.some((c) => c.trackId === TRACK_IDS.text && c.locked)) extras.push(title);
+    const music = musicClip(ctx);
+    if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
+    clips = [...keepOther, ...allMain, ...fx, ...extras];
+  } else if (opts.mode === "section") {
+    const [ra, rb] = opts.range ?? [0, ctx.duration];
+    const affected = main.filter((c) => !c.locked && c.start < rb && c.start + c.duration > ra);
+    if (!affected.length) throw new Error("No unlocked clips in the selected range.");
+    // Contiguous runs of affected clips form the gaps to regenerate.
+    const runs: Clip[][] = [];
+    for (const c of affected) {
+      const run = runs[runs.length - 1];
+      if (run && Math.abs(run[run.length - 1].start + run[run.length - 1].duration - c.start) < 0.05) run.push(c);
+      else runs.push([c]);
+    }
+    const removed = new Set(affected.map((c) => c.id));
+    const kept = main.filter((c) => !removed.has(c.id));
+    const fresh: Clip[] = [];
+    runs.forEach((run, ri) => {
+      const a = run[0].start;
+      const b = run[run.length - 1].start + run[run.length - 1].duration;
+      const cuts = planCuts(ctx, a, b, rng.fork(`cuts${ri}`));
+      const slots = slotsFromCuts(ctx, cuts, 1000 + ri * 100);
+      const prev = kept.filter((c) => c.start + c.duration <= a + 0.01).pop() ?? null;
+      const next = kept.find((c) => c.start >= b - 0.01) ?? null;
+      fresh.push(...buildMainClips(ctx, slots, rng.fork(`run${ri}`), { prev, next }).map((x) => x.clip));
+    });
+    const lo = Math.min(...affected.map((c) => c.start));
+    const hi = Math.max(...affected.map((c) => c.start + c.duration));
+    const others = project.clips.filter((c) => c.trackId !== TRACK_IDS.main);
+    const fxKeep = others.filter((c) => !(c.trackId === TRACK_IDS.fx && isGenerated(c) && !c.locked && c.start >= lo && c.start < hi));
+    const allMain = [...kept, ...fresh].sort((x, y) => x.start - y.start);
+    const fx = beatFx(ctx, rng.fork("beatfx"), allMain, lo, hi, fxKeep.filter((c) => c.trackId === TRACK_IDS.fx));
+    clips = [...fxKeep, ...allMain, ...fx];
+  } else {
+    // Regenerate specific clips in place: same timing, new media/motion/transition.
+    const ids = new Set(opts.clipIds ?? []);
+    const reroll = opts.reroll ?? { media: true, motion: true, transition: true };
+    const targets = main.filter((c) => ids.has(c.id) && !c.locked);
+    if (!targets.length) throw new Error("Select one or more unlocked clips on the main track.");
+    const replaced = new Map<string, Clip>();
+    targets.forEach((c, k) => {
+      const crng = rng.fork(`clip${k}`);
+      const idx = main.indexOf(c);
+      const prev = idx > 0 ? (replaced.get(main[idx - 1].id) ?? main[idx - 1]) : null;
+      const next = main[idx + 1] ?? null;
+      const slot: Slot = { index: c.gen?.slot ?? idx, start: c.start, end: c.start + c.duration, energy: E(ctx, c.start, c.start + c.duration), section: null, sectionStart: false };
+      let asset = c.assetId ? assets[c.assetId] : undefined;
+      if (reroll.media || !asset) {
+        const choices = ctx.pool.filter((a) => a.id !== c.assetId && a.id !== prev?.assetId && a.id !== next?.assetId);
+        asset = choices.length ? crng.pick(choices) : crng.pick(ctx.pool);
+      }
+      const fit = reroll.media ? fitFor(ctx, crng, asset) : c.fit;
+      const timing = asset.kind === "video" ? (reroll.media ? videoTiming(ctx, crng, asset, c.duration) : { sourceIn: c.sourceIn, speed: c.speed }) : { sourceIn: 0, speed: 1 };
+      const prevSlot: Slot | null = prev ? { index: -1, start: prev.start, end: prev.start + prev.duration, energy: E(ctx, prev.start, prev.start + prev.duration), section: null, sectionStart: false } : null;
+      const transitionIn = reroll.transition
+        ? chooseTransition(ctx, crng, prevSlot && prev ? { slot: prevSlot, motion: prev.motion?.preset, transition: prev.transitionIn?.type ?? null, halfIn: prev.transitionIn ? prev.transitionIn.duration / 2 : 0 } : null, slot)
+        : c.transitionIn ?? null;
+      const preset = reroll.motion ? chooseMotion(ctx, crng, slot, asset, fit, c.motion?.preset) : (c.motion?.preset ?? "none");
+      const nc: Clip = {
+        ...c,
+        assetId: asset.id,
+        label: asset.name,
+        fit,
+        sourceIn: timing.sourceIn,
+        speed: timing.speed,
+        transitionIn,
+        effects: reroll.motion ? clipEffects(ctx, crng, slot.energy) : c.effects,
+        gen: { ...(c.gen ?? { slot: idx }), seed: ctx.seed, energy: r3(slot.energy) },
+      };
+      const nextHalf = next?.transitionIn && Math.abs(next.start - (c.start + c.duration)) < 0.05 ? next.transitionIn.duration / 2 : 0;
+      if (reroll.motion || reroll.transition || reroll.media) motionKeyframes(ctx, nc, preset, crng.fork("kf"), nextHalf);
+      replaced.set(c.id, nc);
+    });
+    clips = project.clips.map((c) => replaced.get(c.id) ?? c);
+  }
+
+  const generation: GenerationInfo = {
+    seed: opts.seed,
+    styleId: ctx.styleId,
+    createdAt: new Date().toISOString(),
+    songStart: ctx.songStart,
+    songEnd: ctx.songEnd,
+    signature: { transitions: ctx.sigTransitions, motions: ctx.sigMotions, look: ctx.look },
+    cuts: clips.filter((c) => c.trackId === TRACK_IDS.main).length,
+  };
+  return { clips, generation, warnings };
+}

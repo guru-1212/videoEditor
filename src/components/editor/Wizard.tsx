@@ -1,0 +1,483 @@
+"use client";
+import { ArrowLeft, ArrowRight, AudioLines, Check, Download, Film, FolderOpen, ImagePlus, Loader2, Music4, PartyPopper, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
+import { Dialog as D } from "radix-ui";
+import { useEffect, useState } from "react";
+import { styleScene } from "@/lib/client/demo";
+import { useEditor } from "@/lib/editor/store";
+import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
+import { newSeed } from "@/lib/engine/random";
+import { STYLES } from "@/lib/engine/styles";
+import { ASPECT_RATIOS, type AspectRatio, type ReelLength } from "@/lib/engine/types";
+import { AssetTile } from "@/components/library/AssetTile";
+import { DropZone } from "@/components/library/DropZone";
+import { ScenePreview } from "@/components/gallery/ScenePreview";
+import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } from "@/components/ui";
+import { LENGTHS, StylePicker } from "./LeftPanel";
+
+const S = () => useEditor.getState();
+
+const STEPS = ["Name", "Music", "Beats", "Media", "Style", "Details", "Generate", "Done"] as const;
+
+export function Wizard() {
+  const open = useEditor((s) => s.wizardOpen);
+  const project = useEditor((s) => s.project)!;
+  const step = Math.min(STEPS.length - 1, Math.max(0, project.wizardStep));
+  const setStep = (n: number) => S().update((d) => void (d.wizardStep = Math.max(0, Math.min(STEPS.length - 1, n))), { history: false });
+  const close = () => S().set({ wizardOpen: false });
+
+  return (
+    <D.Root open={open} onOpenChange={(o) => !o && close()}>
+      <D.Portal>
+        <D.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md" />
+        <D.Content
+          onKeyDown={(e) => e.stopPropagation()}
+          className="fixed left-1/2 top-1/2 z-50 flex h-[min(720px,92dvh)] w-[min(880px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line-2 bg-panel shadow-2xl outline-none"
+        >
+          <D.Title className="sr-only">Guided setup</D.Title>
+          <D.Description className="sr-only">Create your reel step by step</D.Description>
+          <div className="flex items-center gap-3 border-b border-line px-5 py-3">
+            <Sparkles size={16} className="text-accent-2" />
+            <span className="hidden text-sm font-semibold sm:inline">Create your reel</span>
+            <ol className="mx-auto flex items-center gap-1">
+              {STEPS.map((s, i) => (
+                <li key={s} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => i <= step && setStep(i)}
+                    className={cn(
+                      "flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors",
+                      i === step ? "bg-accent text-white" : i < step ? "bg-accent-soft text-accent-2 hover:bg-accent/30" : "bg-panel-3 text-faint",
+                    )}
+                  >
+                    {i < step ? <Check size={10} strokeWidth={3} /> : <span>{i + 1}</span>}
+                    <span className="hidden md:inline">{s}</span>
+                  </button>
+                  {i < STEPS.length - 1 && <span className={cn("hidden h-px w-2 sm:block", i < step ? "bg-accent/60" : "bg-line-2")} />}
+                </li>
+              ))}
+            </ol>
+            <D.Close className="rounded-md p-1 text-muted hover:bg-panel-3 hover:text-fg" aria-label="Close guided setup">
+              <X size={17} />
+            </D.Close>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
+            {step === 0 && <StepName />}
+            {step === 1 && <StepMusic onSkip={() => setStep(3)} />}
+            {step === 2 && <StepBeats />}
+            {step === 3 && <StepMedia />}
+            {step === 4 && <StepStyle />}
+            {step === 5 && <StepDetails />}
+            {step === 6 && <StepGenerate onDone={() => setStep(7)} />}
+            {step === 7 && <StepDone onClose={close} onRedo={() => setStep(6)} />}
+          </div>
+          <Footer step={step} setStep={setStep} close={close} />
+        </D.Content>
+      </D.Portal>
+    </D.Root>
+  );
+}
+
+function Footer({ step, setStep, close }: { step: number; setStep: (n: number) => void; close: () => void }) {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const readyMedia = project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
+  const processing = project.media.some((m) => assets[m.assetId]?.status === "processing");
+  let canNext = true;
+  let hint = "";
+  if (step === 2 && project.audioAssetId && project.analysisStatus === "pending") {
+    canNext = false;
+    hint = "Analysing the music…";
+  }
+  if (step === 3 && readyMedia === 0) {
+    canNext = false;
+    hint = processing ? "Processing your files…" : "Add at least one photo or video";
+  }
+  if (step >= 6) return null;
+  const next = () => {
+    if (step === 1 && !project.audioAssetId) return setStep(3);
+    setStep(step + 1);
+  };
+  return (
+    <div className="flex items-center gap-3 border-t border-line px-6 py-3">
+      {step > 0 ? (
+        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => setStep(step === 3 && !project.audioAssetId ? 1 : step - 1)}>
+          Back
+        </Button>
+      ) : (
+        <Button variant="ghost" onClick={close}>
+          Skip — I’ll edit manually
+        </Button>
+      )}
+      <span className="ml-auto text-xs text-muted">{hint}</span>
+      <Button variant="primary" disabled={!canNext} onClick={next}>
+        {step === 5 ? "Generate" : "Next"} <ArrowRight size={15} />
+      </Button>
+    </div>
+  );
+}
+
+function Hero({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) {
+  return (
+    <div className="mb-6">
+      <div className="mb-3 grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent-2">{icon}</div>
+      <h2 className="text-xl font-bold tracking-tight">{title}</h2>
+      <p className="mt-1 max-w-xl text-sm text-muted">{text}</p>
+    </div>
+  );
+}
+
+function StepName() {
+  const project = useEditor((s) => s.project)!;
+  return (
+    <>
+      <Hero icon={<Film size={20} />} title="Let’s make a reel" text="Give it a name and pick where it’s going. You can change everything later." />
+      <div className="max-w-md space-y-5">
+        <Field label="Project name">
+          <TextInput autoFocus value={project.name} onChange={(e) => S().update((d) => void (d.name = e.target.value), { history: false })} className="h-10 text-base" />
+        </Field>
+        <Field label="Format">
+          <div className="grid grid-cols-4 gap-2">
+            {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((a) => {
+              const { w, h } = ASPECT_RATIOS[a];
+              return (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() =>
+                    S().update((d) => {
+                      d.settings.aspectRatio = a;
+                      d.exportSettings.aspectRatio = a;
+                    })
+                  }
+                  className={cn(
+                    "flex flex-col items-center gap-2 rounded-xl border p-3 transition-colors",
+                    project.settings.aspectRatio === a ? "border-accent bg-accent-soft" : "border-line bg-panel-2 hover:border-line-2",
+                  )}
+                >
+                  <span className="rounded-sm border-2 border-current text-muted" style={{ width: (w / Math.max(w, h)) * 34, height: (h / Math.max(w, h)) * 34 }} />
+                  <span className="text-xs font-semibold">{a}</span>
+                  <span className="text-[10px] text-faint">{a === "9:16" ? "Reels / TikTok" : a === "4:5" ? "Feed" : a === "1:1" ? "Square" : "YouTube"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      </div>
+    </>
+  );
+}
+
+function StepMusic({ onSkip }: { onSkip: () => void }) {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const music = project.audioAssetId ? assets[project.audioAssetId] : undefined;
+  const library = Object.values(assets).filter((a) => a.kind === "audio" && a.status !== "error");
+  const [showLib, setShowLib] = useState(false);
+  return (
+    <>
+      <Hero icon={<Music4 size={20} />} title="Add your music" text="The edit is built around the song: cuts land on beats, energy drives the pace, and the drop gets your best shots." />
+      {music && (
+        <div className="mb-4 flex items-center gap-3 rounded-xl border border-audio/40 bg-audio/10 p-3">
+          <AudioLines size={20} className="text-audio" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{music.name}</p>
+            <p className="text-xs text-muted">{music.duration ? formatTime(music.duration) : "Processing…"}</p>
+          </div>
+          <Check size={18} className="text-ok" />
+        </div>
+      )}
+      <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.audio} multiple={false} title={music ? "Use a different song" : "Drop a song here or click to browse"} hint={FORMATS.audio.label} />
+      <div className="mt-3 flex items-center gap-3">
+        {library.length > 0 && (
+          <Button variant="ghost" size="sm" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>
+            {showLib ? "Hide library" : `Pick from library (${library.length})`}
+          </Button>
+        )}
+        <button type="button" onClick={onSkip} className="ml-auto text-xs text-muted hover:text-fg hover:underline">
+          No music — use a steady 120 BPM grid
+        </button>
+      </div>
+      {showLib && (
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-2">
+          {library.map((a) => (
+            <AssetTile key={a.id} asset={a} selected={a.id === project.audioAssetId} onClick={() => a.id !== project.audioAssetId && S().setMusic(a)} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function StepBeats() {
+  const project = useEditor((s) => s.project)!;
+  const job = useEditor((s) => (project.analysisJobId ? s.jobs[project.analysisJobId] : undefined));
+  const a = project.analysis;
+  const status = project.analysisStatus;
+  const COLORS: Record<string, string> = { intro: "#3b82f6", verse: "#64748b", chorus: "#a855f7", drop: "#f97316", bridge: "#14b8a6", breakdown: "#0ea5e9", outro: "#6366f1", silence: "#334155" };
+  return (
+    <>
+      <Hero icon={<AudioLines size={20} />} title="Listening to your song" text="Detecting tempo, every beat and downbeat, the energy curve and song sections — locally on your machine." />
+      {status === "pending" && (
+        <div className="max-w-lg space-y-3">
+          <div className="flex items-center gap-2 text-sm">
+            <Loader2 size={16} className="animate-spin text-accent-2" /> {job?.message || "Starting the analyzer…"}
+          </div>
+          <Progress value={job?.progress ?? 0.03} />
+          <p className="text-xs text-faint">The first analysis after starting the app can take ~20 s while the analyzer warms up.</p>
+        </div>
+      )}
+      {status === "error" && (
+        <div className="max-w-lg space-y-3 rounded-xl bg-bad/10 p-4 text-sm text-bad">
+          <p>{project.analysisError}</p>
+          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => void S().analyze()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {status === "none" && project.audioAssetId && (
+        <Button icon={<RefreshCw size={14} />} onClick={() => void S().analyze()}>
+          Analyse beats
+        </Button>
+      )}
+      {status === "done" && a && (
+        <div className="space-y-5">
+          <div className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              ["Tempo", `${Math.round(a.bpm)} BPM`],
+              ["Beats", String(project.beats.length)],
+              ["Downbeats", String(a.downbeats.length)],
+              ["Sections", String(a.sections.length)],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-xl border border-line bg-panel-2 p-3">
+                <p className="text-xl font-bold">{v}</p>
+                <p className="text-xs text-muted">{k}</p>
+              </div>
+            ))}
+          </div>
+          <div className="max-w-2xl">
+            <div className="relative h-20 overflow-hidden rounded-xl border border-line bg-[#0e0e13]">
+              <svg viewBox={`0 0 ${a.energy.values.length} 100`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+                <path d={`M0,100 ${a.energy.values.map((v, i) => `L${i},${100 - v * 90}`).join(" ")} L${a.energy.values.length},100 Z`} fill="#f5c54222" stroke="#f5c542" strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
+              </svg>
+              {project.beats.filter((b) => b.downbeat).map((b) => (
+                <span key={b.id} className="absolute bottom-0 h-3 w-px bg-beat/60" style={{ left: `${(b.time / a.duration) * 100}%` }} />
+              ))}
+            </div>
+            <div className="mt-1.5 flex h-6 overflow-hidden rounded-md">
+              {a.sections.map((s, i) => (
+                <div key={i} className="flex items-center justify-center border-r border-bg text-[9px] font-semibold uppercase text-white/85" style={{ width: `${((s.end - s.start) / a.duration) * 100}%`, background: COLORS[s.label] ?? "#555" }}>
+                  {(s.end - s.start) / a.duration > 0.07 ? s.label : ""}
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-muted">Looks off? Adjust sensitivity or set the BPM in the Music panel later — the edit regenerates in a click.</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function StepMedia() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const uploads = useEditor((s) => s.uploads);
+  const items = project.media.map((m) => assets[m.assetId]).filter(Boolean);
+  const library = Object.values(assets).filter((a) => a.kind !== "audio" && a.status === "ready" && !project.media.some((m) => m.assetId === a.id));
+  const [showLib, setShowLib] = useState(false);
+  return (
+    <>
+      <Hero icon={<ImagePlus size={20} />} title="Add photos & videos" text="Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop." />
+      <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.media} title="Drop photos and videos here or click to browse" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
+      {uploads.length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          {uploads.map((u) => (
+            <div key={u.id} className="flex items-center gap-3 text-xs">
+              <span className="w-48 truncate">{u.name}</span>
+              {u.error ? <span className="text-bad">{u.error}</span> : <Progress value={u.progress} className="flex-1" />}
+            </div>
+          ))}
+        </div>
+      )}
+      {library.length > 0 && (
+        <Button variant="ghost" size="sm" className="mt-3" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>
+          {showLib ? "Hide library" : `Add from library (${library.length})`}
+        </Button>
+      )}
+      {showLib && (
+        <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2 rounded-xl border border-line p-2">
+          {library.map((a) => (
+            <AssetTile key={a.id} asset={a} onClick={() => S().addMedia([a.id])} />
+          ))}
+        </div>
+      )}
+      {items.length > 0 && (
+        <>
+          <p className="mb-2 mt-5 text-xs font-medium text-muted">In this reel · {items.length}</p>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2">
+            {items.map((a) => (
+              <AssetTile key={a!.id} asset={a!} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function StepStyle() {
+  const project = useEditor((s) => s.project)!;
+  const id = project.style.presetId;
+  const preview = id === "auto" ? "dynamic" : id;
+  return (
+    <>
+      <Hero icon={<Wand2 size={20} />} title="Pick a style" text="Styles set the pacing, camera motion, transitions, colour and beat effects. Auto chooses from the song’s tempo and energy." />
+      <div className="flex gap-6">
+        <div className="flex-1">
+          <StylePicker value={id} onChange={(v) => S().update((d) => void (d.style.presetId = v))} />
+        </div>
+        <div className="shrink-0 text-center">
+          <ScenePreview id={`wiz-${preview}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : STYLES[preview].name)} width={150} height={266} autoplay />
+          <p className="mt-2 text-[11px] text-muted">{id === "auto" ? "Auto picks per song" : STYLES[preview].description}</p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function StepDetails() {
+  const project = useEditor((s) => s.project)!;
+  const st = project.style;
+  const a = project.analysis;
+  return (
+    <>
+      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be, and does it need a title? For shorter reels, the most energetic part of the song is chosen automatically." />
+      <div className="max-w-lg space-y-5">
+        <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
+          <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
+        </Field>
+        <Field label="Title text (optional)">
+          <TextInput value={st.title} placeholder="e.g. Summer ’26" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
+        </Field>
+        <Field label="Media order">
+          <Segmented
+            className="w-full"
+            value={st.orderMode}
+            onChange={(v) => S().update((d) => void (d.style.orderMode = v))}
+            options={[
+              { value: "smart", label: "Smart (best on drops)" },
+              { value: "library", label: "As I ordered them" },
+              { value: "shuffle", label: "Shuffle" },
+            ]}
+          />
+        </Field>
+        <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
+      </div>
+    </>
+  );
+}
+
+function StepGenerate({ onDone }: { onDone: () => void }) {
+  const project = useEditor((s) => s.project)!;
+  const [phase, setPhase] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const phases = ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
+  useEffect(() => {
+    if (project.analysisStatus === "pending") return;
+    let i = 0;
+    const t = setInterval(() => {
+      i++;
+      setPhase(i);
+      if (i >= phases.length) {
+        clearInterval(t);
+        if (project.clips.some((c) => c.gen)) S().saveVersion(`Before guided generate · ${new Date().toLocaleTimeString()}`);
+        if (S().generate({ mode: "full", seed: project.clips.length ? newSeed() : project.style.seed })) onDone();
+        else setFailed(true);
+      }
+    }, 420);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.analysisStatus]);
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-6 py-10 text-center">
+      {failed ? (
+        <>
+          <p className="text-sm text-bad">Generation failed — see the message in the corner. Check that media finished processing.</p>
+          <Button onClick={() => S().update((d) => void (d.wizardStep = 3), { history: false })}>Back to media</Button>
+        </>
+      ) : project.analysisStatus === "pending" ? (
+        <>
+          <Spinner className="h-8 w-8 text-accent-2" />
+          <p className="text-sm text-muted">Waiting for beat analysis to finish…</p>
+        </>
+      ) : (
+        <>
+          <div className="relative grid h-20 w-20 place-items-center">
+            <span className="absolute inset-0 animate-ping rounded-full bg-accent/25" />
+            <span className="grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-accent to-[#ff5c9a] text-white shadow-xl shadow-accent/30">
+              <Wand2 size={26} />
+            </span>
+          </div>
+          <div className="space-y-2">
+            {phases.map((p, i) => (
+              <p key={p} className={cn("flex items-center justify-center gap-2 text-sm transition-colors", i < phase ? "text-fg" : i === phase ? "text-accent-2" : "text-faint")}>
+                {i < phase ? <Check size={14} className="text-ok" /> : i === phase ? <Loader2 size={14} className="animate-spin" /> : <span className="w-3.5" />}
+                {p}
+              </p>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void }) {
+  const project = useEditor((s) => s.project)!;
+  const gen = project.generation;
+  const shots = project.clips.filter((c) => c.type === "media").length;
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-5 py-6 text-center">
+      <PartyPopper size={40} className="text-beat" />
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
+        <p className="mt-1 text-sm text-muted">
+          {shots} shots · {gen ? `${STYLES[gen.styleId]?.name ?? gen.styleId} style · seed ${gen.seed}` : ""}
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-center gap-3">
+        <Button
+          variant="primary"
+          size="lg"
+          icon={<Film size={17} />}
+          onClick={() => {
+            onClose();
+            S().setTime(0);
+            S().setPlaying(true);
+          }}
+        >
+          Watch it
+        </Button>
+        <Button size="lg" icon={<RefreshCw size={16} />} onClick={onRedo}>
+          Try another version
+        </Button>
+        <Button
+          size="lg"
+          variant="outline"
+          icon={<Download size={16} />}
+          onClick={() => {
+            onClose();
+            S().set({ exportOpen: true });
+          }}
+        >
+          Export
+        </Button>
+      </div>
+      <ul className="mt-2 max-w-md space-y-1.5 text-left text-xs text-muted">
+        <li>• Everything is editable: drag clips, trim, swap shots, change any transition or keyframe.</li>
+        <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>
+        <li>• Every previous edit is kept in Versions.</li>
+      </ul>
+    </div>
+  );
+}

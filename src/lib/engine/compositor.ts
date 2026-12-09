@@ -1,0 +1,601 @@
+/**
+ * The compositor draws one frame of a project at time t.
+ *
+ * It is the single source of truth for what a reel looks like: the browser preview and the
+ * export worker both call `renderFrame`, so exports match the preview exactly.
+ */
+import { drawSurface, resetCtx, rgbSplit, SurfacePool as SurfacePoolCtor, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
+import { ease } from "./easing";
+import { fontStack } from "./fonts";
+import { sourceTimeAt, transformAt } from "./keyframes";
+import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
+import { Rng } from "./random";
+import { renderTransition } from "./transitions";
+import type { Asset, Clip, Project, TextSpec, Track, Transform } from "./types";
+
+export interface FrameSource {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+export interface RenderEnv {
+  pool: SurfacePool;
+  factory: SurfaceFactory;
+  assets: Record<string, Asset | undefined>;
+  /** Returns the decoded frame of an asset at a source time (seconds), or null if not ready. */
+  getFrame(clip: Clip, asset: Asset, sourceTime: number): FrameSource | null;
+  noise?: Surface | null;
+  /** Lower sample counts for live preview. */
+  quality: "preview" | "export";
+  /** Low-resolution scratch surfaces for cheap blurs (created on demand). */
+  small?: SurfacePool;
+}
+
+/** A 1/div-resolution scratch surface: blurring small and scaling up is far cheaper than a full-res blur. */
+function smallSurface(env: RenderEnv, W: number, H: number, div = 8): Surface {
+  const w = Math.max(2, Math.ceil(W / div));
+  const h = Math.max(2, Math.ceil(H / div));
+  if (!env.small || env.small.width !== w || env.small.height !== h) env.small = new SurfacePoolCtor(env.factory, w, h);
+  return env.small.acquire();
+}
+
+export type RenderableProject = Pick<Project, "tracks" | "clips" | "settings">;
+
+const rad = (d: number) => (d * Math.PI) / 180;
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/* ------------------------------------------------------------------ */
+/* Indexing                                                            */
+/* ------------------------------------------------------------------ */
+
+const indexCache = new WeakMap<Clip[], Map<string, Clip[]>>();
+
+export function clipsByTrack(clips: Clip[]): Map<string, Clip[]> {
+  let idx = indexCache.get(clips);
+  if (!idx) {
+    idx = new Map();
+    for (const c of clips) {
+      let list = idx.get(c.trackId);
+      if (!list) idx.set(c.trackId, (list = []));
+      list.push(c);
+    }
+    for (const list of idx.values()) list.sort((a, b) => a.start - b.start);
+    indexCache.set(clips, idx);
+  }
+  return idx;
+}
+
+export function projectDuration(p: Pick<Project, "clips">): number {
+  let end = 0;
+  for (const c of p.clips) end = Math.max(end, c.start + c.duration);
+  return end;
+}
+
+/** Visual tracks in render order (bottom first), honouring hide and solo. */
+export function renderTracks(tracks: Track[]): Track[] {
+  const visual = tracks.filter((t) => t.kind !== "audio");
+  const solo = visual.some((t) => t.solo);
+  return visual.filter((t) => !t.hidden && (!solo || t.solo)).reverse();
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame rendering                                                     */
+/* ------------------------------------------------------------------ */
+
+export function renderFrame(target: Surface, project: RenderableProject, t: number, env: RenderEnv) {
+  const { ctx, width: W, height: H } = target;
+  resetCtx(ctx);
+  ctx.fillStyle = project.settings.background || "#000";
+  ctx.fillRect(0, 0, W, H);
+
+  const byTrack = clipsByTrack(project.clips);
+  const frame = Math.floor(t * 30 + 1e-6);
+
+  for (const track of renderTracks(project.tracks)) {
+    const list = byTrack.get(track.id);
+    if (!list?.length) continue;
+    if (track.kind === "video") renderVideoTrack(target, list, t, env, frame);
+    else if (track.kind === "fx") {
+      for (const c of list) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame);
+    } else if (track.kind === "text") {
+      for (const c of list) if (t >= c.start && t < c.start + c.duration) drawText(ctx, c, t - c.start, W, H);
+    }
+  }
+  env.pool.releaseAll();
+  env.small?.releaseAll();
+}
+
+function renderVideoTrack(target: Surface, list: Clip[], t: number, env: RenderEnv, frame: number) {
+  const { ctx, width: W, height: H } = target;
+
+  // 1) Transition windows take priority.
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    const tr = b.transitionIn;
+    if (!tr || tr.type === "cut" || tr.duration <= 0) continue;
+    const half = tr.duration / 2;
+    if (t < b.start - half || t >= b.start + half) continue;
+    const prev = i > 0 && Math.abs(list[i - 1].start + list[i - 1].duration - b.start) < 0.05 ? list[i - 1] : null;
+    const layerA = prev ? clipLayer(prev, t, env, frame, W, H) : null;
+    const layerB = clipLayer(b, t, env, frame, W, H);
+    const raw = (t - (b.start - half)) / tr.duration;
+    renderTransition(tr.type, {
+      ctx,
+      a: layerA,
+      b: layerB,
+      p: ease(tr.easing, raw),
+      W,
+      H,
+      intensity: tr.intensity ?? 1,
+      pool: env.pool,
+      frame,
+    });
+    return;
+  }
+
+  // 2) Plain clip at t. Simple clips draw straight onto the frame (no intermediate layer).
+  for (const c of list) {
+    if (t >= c.start && t < c.start + c.duration) {
+      const asset = c.assetId ? env.assets[c.assetId] : undefined;
+      if (c.type === "media" && asset && !c.effects.some((e) => e.enabled && e.amount > 0) && isNeutral(c.look, c.color)) {
+        drawMediaSample(ctx, c, asset, t - c.start, env, W, H, 1, frame);
+        return;
+      }
+      const layer = clipLayer(c, t, env, frame, W, H);
+      if (layer) drawSurface(ctx, layer);
+      return;
+    }
+    if (c.start > t) return;
+  }
+}
+
+/** Draw a clip (with its transform, colour and effects) into a fresh full-frame layer. */
+export function clipLayer(clip: Clip, t: number, env: RenderEnv, frame: number, W: number, H: number): Surface | null {
+  if (clip.type !== "media") return null;
+  const layer = env.pool.acquire();
+  const lt = t - clip.start;
+  const asset = clip.assetId ? env.assets[clip.assetId] : undefined;
+  if (!asset) {
+    drawMissing(layer.ctx, W, H);
+    return layer;
+  }
+
+  const blurFx = clip.effects.find((e) => e.enabled && e.type === "motionBlur");
+  const samples = blurFx ? (env.quality === "export" ? 1 + Math.round(blurFx.amount * 6) : 1 + Math.round(blurFx.amount * 2)) : 1;
+  const shutter = blurFx ? (blurFx.amount * 1.2) / 30 : 0;
+  for (let s = 0; s < samples; s++) {
+    const st = samples === 1 ? lt : lt - shutter * (s / (samples - 1));
+    drawMediaSample(layer.ctx, clip, asset, st, env, W, H, s === 0 ? 1 : 1 / (s + 1), frame);
+  }
+
+  // Colour overlays (temperature, split tone, fade, vignette, grain) only touch drawn pixels.
+  const adj = combinedAdjust(clip.look, clip.color);
+  if (!isNeutral(clip.look, clip.color)) applyColorOverlays(layer, clip.look, adj, env, frame);
+
+  // Clip effects
+  for (const fx of clip.effects) {
+    if (!fx.enabled || fx.amount <= 0) continue;
+    if (fx.type === "rgbSplit") {
+      const copy = env.pool.acquire();
+      copy.ctx.drawImage(layer.canvas, 0, 0);
+      const tA = env.pool.acquire();
+      const tB = env.pool.acquire();
+      layer.ctx.clearRect(0, 0, W, H);
+      rgbSplit(layer.ctx, copy, W * 0.008 * fx.amount * (1 + 0.5 * Math.sin(lt * 9)), tA, tB);
+      layer.ctx.globalCompositeOperation = "destination-in";
+      layer.ctx.drawImage(copy.canvas, 0, 0);
+      layer.ctx.globalCompositeOperation = "source-over";
+    } else if (fx.type === "glow") {
+      const sm = smallSurface(env, W, H, 4);
+      sm.ctx.filter = `blur(${(Math.min(sm.width, sm.height) * 0.02).toFixed(1)}px) brightness(1.2)`;
+      sm.ctx.drawImage(layer.canvas, 0, 0, sm.width, sm.height);
+      sm.ctx.filter = "none";
+      layer.ctx.save();
+      layer.ctx.globalCompositeOperation = "screen";
+      layer.ctx.globalAlpha = 0.55 * fx.amount;
+      layer.ctx.drawImage(sm.canvas, 0, 0, W, H);
+      layer.ctx.restore();
+    } else if (fx.type === "pixelate") {
+      const size = Math.max(2, Math.round(fx.amount * 28 * (Math.min(W, H) / 1080)));
+      const sw = Math.max(1, Math.round(W / size));
+      const sh = Math.max(1, Math.round(H / size));
+      const small = env.pool.acquire();
+      small.ctx.drawImage(layer.canvas, 0, 0, sw, sh);
+      layer.ctx.clearRect(0, 0, W, H);
+      layer.ctx.imageSmoothingEnabled = false;
+      layer.ctx.drawImage(small.canvas, 0, 0, sw, sh, 0, 0, W, H);
+      layer.ctx.imageSmoothingEnabled = true;
+    }
+  }
+  return layer;
+}
+
+function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: RenderEnv, W: number, H: number, alpha: number, frame: number) {
+  const dur = asset.duration ?? 0;
+  let srcT = sourceTimeAt(clip, lt);
+  if (asset.kind === "video" && dur > 0) srcT = clamp(srcT, 0, Math.max(0, dur - 0.04));
+  const src = env.getFrame(clip, asset, srcT);
+  if (!src) return;
+
+  const tr: Transform = transformAt(clip, lt);
+  const shakeFx = clip.effects.find((e) => e.enabled && e.type === "shake");
+  if (shakeFx) {
+    const r = new Rng(`${clip.id}-shake-${Math.floor((clip.start + lt) * 24)}`);
+    tr.x += r.range(-1, 1) * 0.012 * shakeFx.amount;
+    tr.y += r.range(-1, 1) * 0.012 * shakeFx.amount;
+    tr.rotation += r.range(-1, 1) * 0.8 * shakeFx.amount;
+  }
+
+  const sw = src.width || 1;
+  const sh = src.height || 1;
+  const cover = Math.max(W / sw, H / sh);
+  const contain = Math.min(W / sw, H / sh);
+  const adj = combinedAdjust(clip.look, clip.color);
+  const colorF = colorFilter(clip.look, adj);
+  const blurPx = Math.max(0, tr.blur) * (Math.min(W, H) / 1080);
+
+  ctx.save();
+  ctx.globalAlpha = alpha * clamp(tr.opacity, 0, 1);
+
+  if (clip.fit === "blur") {
+    // Blurred, darkened, cover-scaled background (moves less than the foreground = parallax).
+    // Drawn on a 1/8-size surface and scaled up: same look, a fraction of the cost.
+    const sm = smallSurface(env, W, H, 8);
+    const k = sm.width / W;
+    const sc = sm.ctx;
+    sc.save();
+    sc.translate(sm.width / 2 - tr.x * sm.width * 0.4, sm.height / 2 - tr.y * sm.height * 0.4);
+    const s = cover * k * 1.15 * (1 + (Math.max(tr.scaleX, tr.scaleY) - 1) * 0.3);
+    sc.scale(s, s);
+    sc.filter = `blur(${Math.max(1, Math.min(sm.width, sm.height) * 0.03).toFixed(1)}px) brightness(0.62) ${colorF}`.trim();
+    sc.drawImage(src.image, -sw / 2, -sh / 2, sw, sh);
+    sc.restore();
+    ctx.drawImage(sm.canvas, 0, 0, sm.width, sm.height, -W * 0.02, -H * 0.02, W * 1.04, H * 1.04);
+  }
+
+  const fit = clip.fit === "cover" ? cover : contain;
+  let rotCover = 1;
+  if (clip.fit === "cover" && Math.abs(tr.rotation) > 0.01) {
+    // Scale up just enough that a rotated frame never shows empty corners.
+    const a = Math.abs(rad(tr.rotation)) % Math.PI;
+    const ratio = Math.max(W, H) / Math.min(W, H);
+    rotCover = Math.abs(Math.cos(a)) + ratio * Math.abs(Math.sin(a));
+    rotCover = Math.min(rotCover, 2.5);
+  }
+
+  ctx.translate(W / 2 + tr.x * W, H / 2 + tr.y * H);
+  if (tr.rotation) ctx.rotate(rad(tr.rotation));
+  if (tr.rotateY) {
+    const r = rad(tr.rotateY);
+    const c = Math.cos(r);
+    // 3D-style: horizontal foreshortening plus a slight shear for perspective.
+    ctx.transform(1, Math.sin(r) * 0.12, 0, 1, 0, 0);
+    ctx.scale(Math.abs(c) < 0.02 ? 0.02 * Math.sign(c || 1) : c, 1);
+  }
+  ctx.scale(tr.scaleX * fit * rotCover, tr.scaleY * fit * rotCover);
+  const filters = [colorF, blurPx > 0.3 ? `blur(${(blurPx / (fit * Math.max(0.05, Math.abs(tr.scaleX)))).toFixed(2)}px)` : ""].filter(Boolean).join(" ");
+  if (filters) ctx.filter = filters;
+  ctx.drawImage(src.image, -sw / 2, -sh / 2, sw, sh);
+  ctx.restore();
+  void frame;
+}
+
+function applyColorOverlays(
+  layer: Surface,
+  look: Clip["look"],
+  adj: ReturnType<typeof combinedAdjust>,
+  env: RenderEnv,
+  frame: number,
+  preserveAlpha = true,
+) {
+  const { ctx, width: W, height: H } = layer;
+  // Blend modes below would also paint transparent pixels; keep a mask to restore alpha.
+  const mask = preserveAlpha ? snapshot(layer, env) : null;
+  ctx.save();
+  if (Math.abs(adj.temperature) > 0.01) {
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.globalAlpha = Math.min(0.6, Math.abs(adj.temperature) * 0.55);
+    ctx.fillStyle = adj.temperature > 0 ? "#ff9a3c" : "#3c8cff";
+    ctx.fillRect(0, 0, W, H);
+  }
+  for (const o of LOOKS[look ?? "none"]?.overlays ?? []) {
+    ctx.globalCompositeOperation = o.blend;
+    ctx.globalAlpha = o.alpha;
+    ctx.fillStyle = o.color;
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (adj.fade > 0.01) {
+    ctx.globalCompositeOperation = "lighten";
+    ctx.globalAlpha = 1;
+    const v = Math.round(adj.fade * 55);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+  if (mask) {
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(mask.canvas, 0, 0);
+    ctx.restore();
+  }
+  if (adj.vignette > 0.01) vignette(ctx, W, H, adj.vignette);
+  if (adj.grain > 0.01 && env.noise) {
+    ctx.save();
+    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = adj.grain * 0.45;
+    const pat = ctx.createPattern(env.noise.canvas, "repeat");
+    if (pat) {
+      const r = new Rng(`grain-${frame}`);
+      ctx.translate(-r.range(0, 128), -r.range(0, 128));
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, W + 128, H + 128);
+    }
+    ctx.restore();
+  }
+}
+
+function drawMissing(ctx: Ctx, W: number, H: number) {
+  ctx.save();
+  ctx.fillStyle = "#2a1215";
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(255,80,80,0.25)";
+  ctx.lineWidth = Math.max(2, W / 120);
+  for (let x = -H; x < W; x += W / 8) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + H, H);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#ff8080";
+  ctx.font = `600 ${Math.round(H * 0.03)}px ${fontStack("Inter")}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("Missing media", W / 2, H / 2);
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ */
+/* FX track                                                            */
+/* ------------------------------------------------------------------ */
+
+function snapshot(target: Surface, env: RenderEnv): Surface {
+  const copy = env.pool.acquire();
+  copy.ctx.drawImage(target.canvas, 0, 0);
+  return copy;
+}
+
+export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, frame: number) {
+  const fx = clip.fx;
+  if (!fx) return;
+  const { ctx, width: W, height: H } = target;
+  const lt = t - clip.start;
+  const q = clamp(lt / Math.max(0.001, clip.duration), 0, 1);
+  const decay = Math.pow(1 - q, 2);
+  const k = fx.intensity;
+  ctx.save();
+  resetCtx(ctx);
+  switch (fx.kind) {
+    case "flash": {
+      ctx.globalAlpha = clamp(k * decay, 0, 1);
+      ctx.fillStyle = fx.color ?? "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
+    case "zoomPunch": {
+      const copy = snapshot(target, env);
+      drawSurface(ctx, copy, { scale: 1 + 0.14 * k * decay });
+      break;
+    }
+    case "shake": {
+      const copy = snapshot(target, env);
+      const r = new Rng(`${clip.id}-${frame}`);
+      drawSurface(ctx, copy, {
+        x: r.range(-1, 1) * W * 0.03 * k * decay,
+        y: r.range(-1, 1) * H * 0.02 * k * decay,
+        rotation: rad(r.range(-1.5, 1.5) * k * decay),
+        scale: 1 + 0.08 * k,
+      });
+      break;
+    }
+    case "rgbSplit": {
+      const copy = snapshot(target, env);
+      const tA = env.pool.acquire();
+      const tB = env.pool.acquire();
+      rgbSplit(ctx, copy, W * 0.014 * k * decay + 1, tA, tB);
+      break;
+    }
+    case "blurPulse": {
+      const copy = snapshot(target, env);
+      const r = Math.min(W, H) * 0.02 * k * decay;
+      if (r > 0.3) drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale: 1.02 });
+      break;
+    }
+    case "adjust": {
+      const adj = combinedAdjust(fx.look, fx.colorAdjust);
+      const f = colorFilter(fx.look, adj);
+      const copy = snapshot(target, env);
+      if (f) {
+        ctx.clearRect(0, 0, W, H);
+        drawSurface(ctx, copy, { filter: f });
+      }
+      applyColorOverlays(target, fx.look ?? "none", adj, env, frame, false);
+      if (fx.letterbox && fx.letterbox > 0) {
+        resetCtx(ctx);
+        const h = H * 0.09 * fx.letterbox;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, W, h);
+        ctx.fillRect(0, H - h, W, h);
+      }
+      break;
+    }
+    case "letterbox": {
+      const inP = ease("easeOut", clamp(lt / 0.5, 0, 1));
+      const outP = ease("easeIn", clamp((clip.duration - lt) / 0.5, 0, 1));
+      const h = H * 0.1 * k * Math.min(inP, outP);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, h);
+      ctx.fillRect(0, H - h, W, h);
+      break;
+    }
+    case "strobe": {
+      if (Math.floor(lt * 14) % 2 === 1) {
+        ctx.globalAlpha = 0.55 * k;
+        ctx.fillStyle = fx.color ?? "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+      }
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ */
+/* Text                                                                */
+/* ------------------------------------------------------------------ */
+
+export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number) {
+  const spec = clip.text;
+  if (!spec || !spec.content) return;
+  const tr = transformAt(clip, lt);
+  const inP = clamp(lt / 0.45, 0, 1);
+  const outP = clamp((clip.duration - lt) / 0.3, 0, 1);
+  let alpha = tr.opacity * Math.min(1, outP * 1.2);
+  let scale = 1;
+  let dy = 0;
+  let blur = 0;
+  let spacing = spec.letterSpacing;
+  let content = spec.uppercase ? spec.content.toUpperCase() : spec.content;
+
+  switch (spec.animation) {
+    case "fade":
+      alpha *= ease("easeOut", inP);
+      break;
+    case "pop":
+      scale = 0.4 + 0.6 * ease("backOut", inP);
+      alpha *= Math.min(1, inP * 3);
+      break;
+    case "slideUp":
+      dy = (1 - ease("easeOut", inP)) * H * 0.05;
+      alpha *= ease("easeOut", inP);
+      break;
+    case "typewriter": {
+      const chars = Math.ceil(content.length * clamp(lt / Math.max(0.3, Math.min(1.5, content.length * 0.05)), 0, 1));
+      content = content.slice(0, chars);
+      break;
+    }
+    case "tracking":
+      spacing = spec.letterSpacing + (1 - ease("easeOut", inP)) * 0.5;
+      alpha *= ease("easeOut", inP);
+      break;
+    case "blurIn":
+      blur = (1 - ease("easeOut", inP)) * 20;
+      alpha *= ease("easeOut", inP);
+      break;
+  }
+  if (alpha <= 0.001 || !content) return;
+
+  const size = Math.max(6, spec.size * H);
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.translate(W / 2 + tr.x * W, H / 2 + tr.y * H + dy);
+  if (tr.rotation) ctx.rotate(rad(tr.rotation));
+  ctx.scale(scale * tr.scaleX, scale * tr.scaleY);
+  if (blur > 0.3) ctx.filter = `blur(${((blur * Math.min(W, H)) / 1080).toFixed(1)}px)`;
+  ctx.font = `${spec.weight} ${size.toFixed(1)}px ${fontStack(spec.font)}`;
+  ctx.textBaseline = "middle";
+  const lines = content.split("\n");
+  const lh = size * 1.15;
+  const spacingPx = spacing * size;
+  const widths = lines.map((l) => measure(ctx, l, spacingPx));
+  const maxW = Math.max(...widths);
+  const totalH = lh * lines.length;
+
+  if (spec.background) {
+    const pad = size * 0.35;
+    ctx.fillStyle = spec.background;
+    const bx = spec.align === "left" ? -pad : spec.align === "right" ? -maxW - pad : -maxW / 2 - pad;
+    roundRect(ctx, bx, -totalH / 2 - pad * 0.6, maxW + pad * 2, totalH + pad * 1.2, size * 0.2);
+    ctx.fill();
+  }
+  if (spec.shadow) {
+    ctx.shadowColor = "rgba(0,0,0,0.55)";
+    ctx.shadowBlur = size * 0.18;
+    ctx.shadowOffsetY = size * 0.04;
+  }
+  ctx.fillStyle = spec.color;
+  lines.forEach((line, i) => {
+    const y = -totalH / 2 + lh * (i + 0.5);
+    const w = widths[i];
+    const x0 = spec.align === "left" ? 0 : spec.align === "right" ? -w : -w / 2;
+    drawSpaced(ctx, line, x0, y, spacingPx);
+  });
+  ctx.restore();
+}
+
+function measure(ctx: Ctx, text: string, spacing: number): number {
+  if (!spacing) return ctx.measureText(text).width;
+  let w = 0;
+  for (const ch of text) w += ctx.measureText(ch).width + spacing;
+  return Math.max(0, w - spacing);
+}
+
+function drawSpaced(ctx: Ctx, text: string, x: number, y: number, spacing: number) {
+  ctx.textAlign = "left";
+  if (!spacing) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  let cx = x;
+  for (const ch of text) {
+    ctx.fillText(ch, cx, y);
+    cx += ctx.measureText(ch).width + spacing;
+  }
+}
+
+function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+export const DEFAULT_TEXT: TextSpec = {
+  content: "Your title",
+  font: "Inter",
+  size: 0.06,
+  color: "#ffffff",
+  weight: 800,
+  align: "center",
+  animation: "pop",
+  background: null,
+  shadow: true,
+  uppercase: false,
+  letterSpacing: 0,
+};
+
+/**
+ * Media clips that are visible at time t (including transition handles), with their local
+ * time. Used to pre-load/seek video sources before drawing a frame.
+ */
+export function visibleMediaAt(project: RenderableProject, t: number): { clip: Clip; lt: number }[] {
+  const out: { clip: Clip; lt: number }[] = [];
+  const byTrack = clipsByTrack(project.clips);
+  for (const track of renderTracks(project.tracks)) {
+    if (track.kind !== "video") continue;
+    const list = byTrack.get(track.id) ?? [];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const halfIn = c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn.duration / 2 : 0;
+      const next = list[i + 1];
+      const halfOut =
+        next?.transitionIn && next.transitionIn.type !== "cut" && Math.abs(next.start - (c.start + c.duration)) < 0.05 ? next.transitionIn.duration / 2 : 0;
+      if (t >= c.start - halfIn && t < c.start + c.duration + halfOut) out.push({ clip: c, lt: t - c.start });
+      if (c.start - halfIn > t) break;
+    }
+  }
+  return out;
+}
