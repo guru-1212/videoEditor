@@ -82,6 +82,7 @@ export interface UploadHandle {
 
 /** Files above this go up in pieces: hosts and tunnels often reject big request bodies (HTTP 413). */
 export const CHUNK_BYTES = 8 * 1024 * 1024;
+const MIN_CHUNK_BYTES = 1024 * 1024;
 
 /** One XHR with upload progress (fetch can't report upload progress). Resolves with the parsed JSON. */
 function send<T>(url: string, body: Blob | null, headers: Record<string, string>, onProgress: (loaded: number) => void, track: (x: XMLHttpRequest) => void): Promise<T> {
@@ -119,22 +120,30 @@ export function uploadFile(file: File, opts: { folder?: string | null; replaceId
   const total = Math.max(1, file.size);
 
   const run = async (): Promise<Asset> => {
-    if (file.size <= CHUNK_BYTES) {
+    if (file.size <= MIN_CHUNK_BYTES) {
       const r = await send<{ asset?: Asset }>(url, file, headers, (l) => opts.onProgress?.(l / total), track);
       if (!r.asset) throw new ApiError("Upload failed: no asset returned", 0);
       return r.asset;
     }
     const uploadId = `up_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-    for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
-      const piece = file.slice(offset, Math.min(file.size, offset + CHUNK_BYTES));
+    let size = CHUNK_BYTES;
+    for (let offset = 0; offset < file.size; ) {
+      const end = Math.min(file.size, offset + size);
+      const piece = file.slice(offset, end);
       for (let attempt = 1; ; attempt++) {
         if (aborted) throw new ApiError("Upload cancelled", 0);
         try {
           await send(`/api/assets/chunks`, piece, { "x-upload-id": uploadId, "x-offset": String(offset), "content-type": "application/octet-stream" }, (l) => opts.onProgress?.((offset + l) / total), track);
+          offset = end;
           break;
         } catch (e) {
           const status = e instanceof ApiError ? e.status : 0;
-          // Retry network hiccups and server errors; a 4xx won't get better by retrying.
+          // Something in between still says "too large": use smaller pieces (down to 1 MB).
+          if (status === 413 && size > MIN_CHUNK_BYTES) {
+            size = Math.max(MIN_CHUNK_BYTES, Math.floor(size / 2));
+            break;
+          }
+          // Retry network hiccups and server errors; other 4xx won't get better by retrying.
           if (aborted || attempt >= 4 || (status >= 400 && status < 500)) throw e;
           await new Promise((r) => setTimeout(r, 800 * attempt));
         }
