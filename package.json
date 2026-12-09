@@ -8,6 +8,8 @@
     "dev:web": "next dev",
     "worker": "tsx worker/index.ts",
     "build": "next build",
+    "postbuild": "node scripts/ensure-build.mjs --mark",
+    "prestart": "node scripts/ensure-build.mjs",
     "start": "concurrently -k -n web,worker -c magenta,cyan \"next start\" \"tsx worker/index.ts\"",
     "start:web": "next start",
     "test": "vitest run",
