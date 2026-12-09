@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: analyzer/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1
+      - run: npm ci
+      - run: npm run setup
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:py
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t reel-studio .
+      - name: Start it and check it answers
+        run: |
+          docker run -d --name app -p 7860:7860 -e APP_PASSWORD=ci-secret reel-studio
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7860/api/health || true)
+            [ "$code" = "401" ] && break
+            sleep 2
+          done
+          echo "no password -> $code (want 401)"
+          [ "$code" = "401" ]
+          curl -fsS -u "x:ci-secret" http://127.0.0.1:7860/api/health
+      - name: Container logs
+        if: always()
+        run: docker logs app || true
