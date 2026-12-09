@@ -99,7 +99,27 @@ describe("media processing", () => {
       expect(a.fps).toBeCloseTo(30, 0);
       expect(a.hasAudio).toBe(true);
       expect(a.files.filmstrip).toBeTruthy();
+      // Best-moment analysis covers the whole video.
+      expect(a.highlights?.hop).toBeGreaterThan(0);
+      expect(a.highlights!.score.length).toBeGreaterThanOrEqual(Math.floor(a.duration! / a.highlights!.hop) - 1);
+      for (const v of a.highlights!.score) expect(v).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("backfills best moments for videos that were uploaded before the feature", async () => {
+    const v = Object.values(assets).find((a) => a.kind === "video")!;
+    await store.saveAsset({ ...v, highlights: undefined });
+    const job = await store.createJob("probe", { assetId: v.id, payload: { assetId: v.id, highlightsOnly: true } });
+    const { runProbe } = await import("../../worker/jobs/probe");
+    const { ctx, flush, dispose } = await fakeCtx(job);
+    await runProbe(ctx);
+    await flush();
+    dispose();
+    const after = (await store.getAsset(v.id))!;
+    expect(after.status).toBe("ready");
+    expect(after.highlights!.score.length).toBe(v.highlights!.score.length);
+    expect(after.files).toEqual(v.files); // nothing else was redone
+    assets[v.id] = after;
   });
 
   it("probes audio and rejects corrupt files with a clear error", async () => {
@@ -160,6 +180,9 @@ describe("generate + export", () => {
       .map((x) => ({ assetId: x.id, selected: false }));
     project.style.reelLength = 12;
     project.style.title = "Summer";
+    // Exercise template text (caption box + exit animation) in the real renderer.
+    project.style.textTemplate = "letMeGuess";
+    project.style.templateText = { reveal: "summer is back" };
     const res = generateReel(project, { ...assets }, { seed: "it-seed", styleId: "trending", mode: "full" });
     project.clips = res.clips;
     project.generation = res.generation;

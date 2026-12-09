@@ -1,11 +1,12 @@
 "use client";
-import { Gauge, Sparkles, Wand2 } from "lucide-react";
+import { Flame, Gauge, Sparkles, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createReel } from "@/lib/client/actions";
 import { styleScene } from "@/lib/client/demo";
 import { LOOKS } from "@/lib/engine/looks";
 import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
+import { TEXT_TEMPLATES } from "@/lib/engine/text-templates";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { LookId, StyleId, TransitionType } from "@/lib/engine/types";
 import { Badge, Button, Spinner } from "@/components/ui";
@@ -21,10 +22,10 @@ function paceLabel(target: number) {
 export default function TemplatesPage() {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
-  const use = async (styleId: StyleId | "auto") => {
-    setBusy(styleId);
+  const use = async (styleId: StyleId | "auto", textTemplate?: string) => {
+    setBusy(textTemplate ? `tpl:${textTemplate}` : styleId);
     try {
-      router.push(await createReel({ styleId }));
+      router.push(await createReel({ styleId, textTemplate }));
     } catch (e) {
       alert((e as Error).message);
       setBusy(null);
@@ -85,6 +86,43 @@ export default function TemplatesPage() {
             </div>
           );
         })}
+      </div>
+
+      <div className="mb-4 mt-10">
+        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+          <Type size={18} /> Text templates
+        </h2>
+        <p className="text-sm text-muted">Popular on-screen text formats. The text is timed to the music — it changes on the drop and lands on the beats. You type the words; the style below is only a suggestion.</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {TEXT_TEMPLATES.filter((t) => t.id !== "none").map((t) => (
+          <div key={t.id} className="flex gap-4 rounded-xl border border-line bg-panel p-3 transition-colors hover:border-line-2">
+            <ScenePreview id={`tpl-text-${t.id}`} build={() => styleScene(t.suggestedStyle, `tpl-text-${t.id}`, 10, "", t.id)} width={126} height={224} still={1.2} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex items-center gap-2">
+                <h3 className="font-semibold">{t.name}</h3>
+                {t.trending && (
+                  <Badge className="bg-orange-500/15 text-orange-300">
+                    <Flame size={10} className="mr-0.5 inline" />
+                    trending
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-muted">{t.description}</p>
+              <p className="mt-2 text-[11px] text-faint">Suggested style: {STYLES[t.suggestedStyle].name}</p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-auto self-start"
+                disabled={!!busy}
+                icon={busy === `tpl:${t.id}` ? <Spinner className="h-3 w-3" /> : <Sparkles size={13} />}
+                onClick={() => use(t.suggestedStyle, t.id)}
+              >
+                Use {t.name}
+              </Button>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -10,7 +10,7 @@
 import "./env";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { cancelFile, dirs, ensureDirs, listJobs, saveJob, writeHeartbeat } from "../src/lib/server/store";
+import { cancelFile, createJob, dirs, ensureDirs, listAssets, listJobs, saveJob, writeHeartbeat } from "../src/lib/server/store";
 import { FFMPEG } from "../src/lib/server/ffmpeg";
 import type { Job, JobType } from "../src/lib/engine/types";
 import { CancelError, createContext } from "./context";
@@ -114,6 +114,15 @@ async function cleanup() {
   }
 }
 
+/** Queue best-moment detection for videos uploaded before it existed (once per video). */
+async function backfillHighlights() {
+  const pending = new Set((await listJobs({ type: "probe", status: ["queued", "running"] })).map((j) => j.assetId));
+  for (const a of await listAssets()) {
+    if (a.kind !== "video" || a.status !== "ready" || a.highlights || pending.has(a.id)) continue;
+    await createJob("probe", { assetId: a.id, payload: { assetId: a.id, highlightsOnly: true }, message: "Waiting to find the best moments" });
+  }
+}
+
 async function main() {
   await ensureDirs();
   console.log(`[worker] started (pid ${process.pid})`);
@@ -121,6 +130,7 @@ async function main() {
   console.log(`[worker] python: ${pythonPath()}`);
   await recoverInterrupted();
   await cleanup().catch(() => undefined);
+  await backfillHighlights().catch((e) => console.error("[worker] highlight backfill failed", e));
   analyzer.warm(); // import librosa now so the first analysis starts instantly
 
   const beat = async () => {

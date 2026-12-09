@@ -125,7 +125,7 @@ export function TopBar() {
           items={[
             { label: hasClips ? "Regenerate entire edit" : "Generate my reel", hint: "Same seed — reproducible", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
             { label: "New variation", hint: "Fresh seed, same style", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
-            { label: "3 alternatives to compare", icon: <History size={14} />, onSelect: () => S().makeAlternatives(3) },
+            { label: "Compare 3 styles", icon: <History size={14} />, onSelect: () => S().makeAlternatives(3) },
             { separator: true, label: "" },
             { label: "Regenerate selected clips", shortcut: "R", icon: <RefreshCw size={14} />, onSelect: cmd.regenerateSelected, disabled: !hasSel },
             { label: range ? "Regenerate selected section" : "Regenerate section at playhead", icon: <Shuffle size={14} />, onSelect: cmd.regenerateRange, disabled: !hasClips },

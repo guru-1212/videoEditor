@@ -80,30 +80,78 @@ export interface UploadHandle {
   abort: () => void;
 }
 
-/** Upload one file as a raw body with progress (fetch can't report upload progress). */
-export function uploadFile(file: File, opts: { folder?: string | null; replaceId?: string; onProgress?: (fraction: number) => void } = {}): UploadHandle {
-  const xhr = new XMLHttpRequest();
-  const promise = new Promise<Asset>((resolve, reject) => {
-    xhr.open("POST", opts.replaceId ? `/api/assets/${opts.replaceId}/replace` : "/api/assets");
-    xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name));
-    if (opts.folder) xhr.setRequestHeader("x-folder", encodeURIComponent(opts.folder));
-    xhr.setRequestHeader("content-type", file.type || "application/octet-stream");
-    xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress?.(e.loaded / e.total);
+/** Files above this go up in pieces: hosts and tunnels often reject big request bodies (HTTP 413). */
+export const CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** One XHR with upload progress (fetch can't report upload progress). Resolves with the parsed JSON. */
+function send<T>(url: string, body: Blob | null, headers: Record<string, string>, onProgress: (loaded: number) => void, track: (x: XMLHttpRequest) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    track(xhr);
+    xhr.open("POST", url);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
     xhr.onload = () => {
-      let data: { asset?: Asset; error?: string } = {};
+      let data: T & { error?: string } = {} as T & { error?: string };
       try {
         data = JSON.parse(xhr.responseText);
       } catch {
-        /* ignore */
+        /* not JSON: a proxy in front of the app answered */
       }
-      if (xhr.status >= 200 && xhr.status < 300 && data.asset) resolve(data.asset);
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else if (xhr.status === 413) reject(new ApiError(data.error || "Upload rejected as too large by the server or a proxy in front of it (HTTP 413)", 413));
       else reject(new ApiError(data.error || `Upload failed (${xhr.status})`, xhr.status));
     };
     xhr.onerror = () => reject(new ApiError("Upload failed: network error", 0));
     xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
-    xhr.send(file);
+    xhr.send(body);
   });
-  return { promise, abort: () => xhr.abort() };
+}
+
+/** Upload one file with progress; large files are sent in 8 MB pieces, each retried if it fails. */
+export function uploadFile(file: File, opts: { folder?: string | null; replaceId?: string; onProgress?: (fraction: number) => void } = {}): UploadHandle {
+  let current: XMLHttpRequest | null = null;
+  let aborted = false;
+  const track = (x: XMLHttpRequest) => (current = x);
+  const url = opts.replaceId ? `/api/assets/${opts.replaceId}/replace` : "/api/assets";
+  const headers: Record<string, string> = { "x-file-name": encodeURIComponent(file.name), "content-type": file.type || "application/octet-stream" };
+  if (opts.folder) headers["x-folder"] = encodeURIComponent(opts.folder);
+  const total = Math.max(1, file.size);
+
+  const run = async (): Promise<Asset> => {
+    if (file.size <= CHUNK_BYTES) {
+      const r = await send<{ asset?: Asset }>(url, file, headers, (l) => opts.onProgress?.(l / total), track);
+      if (!r.asset) throw new ApiError("Upload failed: no asset returned", 0);
+      return r.asset;
+    }
+    const uploadId = `up_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
+      const piece = file.slice(offset, Math.min(file.size, offset + CHUNK_BYTES));
+      for (let attempt = 1; ; attempt++) {
+        if (aborted) throw new ApiError("Upload cancelled", 0);
+        try {
+          await send(`/api/assets/chunks`, piece, { "x-upload-id": uploadId, "x-offset": String(offset), "content-type": "application/octet-stream" }, (l) => opts.onProgress?.((offset + l) / total), track);
+          break;
+        } catch (e) {
+          const status = e instanceof ApiError ? e.status : 0;
+          // Retry network hiccups and server errors; a 4xx won't get better by retrying.
+          if (aborted || attempt >= 4 || (status >= 400 && status < 500)) throw e;
+          await new Promise((r) => setTimeout(r, 800 * attempt));
+        }
+      }
+    }
+    const r = await send<{ asset?: Asset }>(url, null, { ...headers, "x-upload-id": uploadId, "x-total-size": String(file.size) }, () => undefined, track);
+    if (!r.asset) throw new ApiError("Upload failed: no asset returned", 0);
+    opts.onProgress?.(1);
+    return r.asset;
+  };
+  return {
+    promise: run(),
+    abort: () => {
+      aborted = true;
+      current?.abort();
+    },
+  };
 }
 
 /** Poll a job until it finishes. Resolves with the final job (done/error/canceled). */

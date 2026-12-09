@@ -31,6 +31,8 @@ export interface StylePreset {
   letterbox: number; // 0..1 cinematic bars
   videoSpeed: [number, number];
   title: { font: string; animation: TextAnimation; weight: number; uppercase: boolean; letterSpacing: number };
+  /** Play each video in one piece (no beat cuts inside it); the beat drives effects instead. */
+  continuous?: boolean;
 }
 
 const P = (p: StylePreset) => p;
@@ -276,6 +278,31 @@ export const STYLES: Record<StyleId, StylePreset> = {
     videoSpeed: [1, 1],
     title: { font: "Inter", animation: "fade", weight: 600, uppercase: false, letterSpacing: 0.02 },
   }),
+  oneTake: P({
+    id: "oneTake",
+    name: "One take (uncut)",
+    description: "Each video plays in one piece — no chopping. Shakes, zoom punches and flashes hit on the beat; videos change only on a downbeat.",
+    accent: "#4fd1c5",
+    pace: { min: 2, target: 30, max: 600 },
+    energyResponse: 0,
+    beatSync: 1,
+    transitionRate: 0.9,
+    transitions: { zoomBlur: 2, flash: 2, crossfade: 1.5, whipLeft: 1, whipRight: 1, glitch: 0.6 },
+    transitionLength: 1,
+    motionIntensity: 0.8,
+    zoomIntensity: 0.9,
+    rotationIntensity: 0,
+    motions: { beatPulse: 4, zoomIn: 1, kenBurns: 1.5 },
+    motionEasing: ["easeOut", "easeInOut"],
+    beatFx: { zoomPunch: 0.4, shake: 0.3, flash: 0.12, rgbSplit: 0.1 },
+    looks: { vivid: 2, punch: 1, none: 2 },
+    clipEffects: {},
+    blurFill: 0.6,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    continuous: true,
+  }),
   random: P({
     id: "random",
     name: "Random Creative",
@@ -359,6 +386,27 @@ export function resolveStyle(id: StyleId, seed: string): StylePreset {
     motionIntensity: j(s.motionIntensity),
     transitionLength: j(s.transitionLength),
   };
+}
+
+/**
+ * Styles that suit this music, best first, all different: used to offer a few styles to compare.
+ * The first one is what Auto would choose.
+ */
+export function styleCandidates(bpm: number, meanEnergy: number, seed: string): StyleId[] {
+  const rng = new Rng(`${seed}::candidates`);
+  const fits: StyleId[] = !bpm
+    ? ["trending", "cinematic", "travel"]
+    : bpm >= 135 || (bpm >= 120 && meanEnergy > 0.62)
+      ? ["dynamic", "fitness", "trending"]
+      : bpm >= 108
+        ? ["trending", "travel", "fashion"]
+        : bpm < 85
+          ? ["cinematic", "romantic", "luxury"]
+          : ["travel", "luxury", "cinematic", "trending"];
+  // One take is a deliberate choice (it changes what the edit is), never offered unasked.
+  const rest = rng.shuffle(STYLE_IDS.filter((s) => s !== "random" && s !== "oneTake" && !fits.includes(s)));
+  const order = [autoStyle(bpm, meanEnergy, seed), ...rng.shuffle(fits), ...rest];
+  return order.filter((s, i) => order.indexOf(s) === i);
 }
 
 /** "Auto": pick a style from the music's tempo and energy. */

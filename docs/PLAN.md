@@ -132,10 +132,20 @@ Browser (Next.js + React)                  Local server (same machine / one cont
 9. **Ship**: README, `.env.example`, commits on `feature/ai-reel-studio`, push, free deployment
    instructions (Docker image for Hugging Face Spaces / Render free tier)
 
+## Automation round (December 2026)
+
+- [x] Best moments from videos: per-moment scores + shot-change detection at upload
+      (`src/lib/engine/highlights.ts`), backfill for older videos, used by the generator
+- [x] Colour matching between clips (brightness, saturation, white balance)
+- [x] Text templates timed to the drop and beats (`src/lib/engine/text-templates.ts`)
+- [x] Text entry animations (14) and exit animations (7); automatic line wrapping
+- [x] Compare 3 styles with a variant switcher; One take (uncut) style, only when chosen
+- [x] Chunked uploads (8 MB pieces) so proxies with body limits don't return HTTP 413
+
 ## Free deployment note
 
 Vercel's free tier cannot run FFmpeg/Python jobs or keep uploaded files. The free path is the
-single Docker image in `Dockerfile` (web + worker + Python analyzer) on Hugging Face Spaces
-(Docker SDK, 2 vCPU / 16 GB, HTTPS) or any VM with Docker (e.g. Oracle Cloud Always Free, which
-also keeps files). Set `APP_PASSWORD` on any public URL. See the README for the exact steps.
+single Docker image in `Dockerfile` (web + worker + Python analyzer). Hugging Face now charges
+for Docker Spaces; GitHub Codespaces (`.devcontainer/`) works for testing, and any VM with
+Docker (e.g. Oracle Cloud Always Free, which also keeps files) for a permanent URL. Set `APP_PASSWORD` on any public URL. See the README for the exact steps.
 Running locally stays the fastest and has no limits.

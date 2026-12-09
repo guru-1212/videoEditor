@@ -9,9 +9,13 @@ Free and private: everything runs on your own machine (or your own free server).
 ## Features
 
 - **Music analysis** (librosa): BPM, beats, downbeats, strong/weak beats, energy curve, sections (intro/verse/chorus/drop…), tempo changes, waveform. Edit, add, move or lock beats; download `analysis.json`.
-- **Generator**: cuts on the beat, best shots on the drop, motion and transitions chosen by the music's intensity and the style. 11 styles + Auto. Same seed → same edit; regenerate the whole edit, a section, or selected clips; make alternatives to compare.
-- **Editor**: preview player with frame-step, beat jumps, loop and playback speed; multitrack timeline (titles, beat FX, colour grade, overlay, main, music, extra audio) with move, trim, split, duplicate, ripple delete, swap, snapping, lock/mute/solo; keyframes with easing; 21 transitions; motion presets; colour looks; text titles; beat-reactive FX; undo/redo; autosave and crash recovery.
-- **Media library** with folders, upload progress, thumbnails, filmstrips, quality scoring and replace.
+- **Generator**: cuts on the beat, best shots on the drop, motion and transitions chosen by the music's intensity and the style. 12 styles + Auto, including **One take (uncut)**, where each video plays in one piece and the beat drives shakes, zoom punches and flashes instead of cuts. Same seed → same edit; regenerate the whole edit, a section, or selected clips.
+- **Best moments from videos**: every uploaded video is scanned for sharp, well-lit, lively moments and for shot changes inside it. The generator cuts from those moments, never across a shot change, doesn't reuse a part, and keeps a single video in story order. Loud parts of the song get moving shots, quiet parts calmer ones.
+- **Colour matching**: clips from different phones and light are evened out (brightness, saturation, white balance) so the reel looks like one edit.
+- **Text templates**: 12 popular on-screen text formats (POV, Let me guess, Wait for it, Small text zoom, Words on the beat, Photo dump, How it started / going, Expectation vs reality, 3-2-1 drop, Travel diary, Year recap, Hook + rate it). You type the words; the text is timed to the drop and the beats.
+- **Compare 3 styles**: three edits in different styles that suit the song, with a one-tap switcher above the preview.
+- **Editor**: preview player with frame-step, beat jumps, loop and playback speed; multitrack timeline (titles, beat FX, colour grade, overlay, main, music, extra audio) with move, trim, split, duplicate, ripple delete, swap, snapping, lock/mute/solo; keyframes with easing; 21 transitions; motion presets; colour looks; text with 14 entry animations (pop, bounce, word by word, letter wave, glitch, small text zoom…) and 7 exit animations; beat-reactive FX; undo/redo; autosave and crash recovery.
+- **Media library** with folders, upload progress, thumbnails, filmstrips, quality scoring and replace. Big files upload in 8 MB pieces, so hosts and tunnels that limit request size don't reject them.
 - **Export**: 720p / 1080p / 1440p, 30 / 60 fps, 9:16 · 16:9 · 1:1 · 4:5, H.264 + AAC, presets for Reels / TikTok / Shorts / YouTube, progress, ETA and cancel. Every file is checked with ffprobe before it's offered for download.
 - **Works on phones**: a touch layout for Chrome on Android phones and tablets (see [On your phone](#on-your-phone)).
 - **Guided setup**: an 8-step wizard for first-timers.
@@ -157,3 +161,5 @@ Browser (Next.js UI) ──HTTP──▶ Next.js API routes ──▶ data/ (JSO
 - **Export says "Ran out of memory"**: close other heavy apps or export at a lower resolution. `RENDER_WORKERS=1` uses the least memory.
 - **A company web filter shows a warning page for `localhost`**: open <http://127.0.0.1:3000> instead, or ask IT to allow it.
 - **Phone can't open the app over Wi-Fi**: both devices must be on the same network. Use `npm run build && npm start`, and allow Node.js through the firewall.
+- **"Upload failed (413)"**: a proxy in front of the app rejected a large request. Uploads over 8 MB are sent in pieces since this version; update (`git pull`) and restart the app.
+- **Older videos don't use "best moments"**: the worker analyses videos uploaded before the feature when it starts; restart the app once (`npm start`) and reload the editor.

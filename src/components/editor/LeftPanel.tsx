@@ -35,6 +35,7 @@ import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
 import { LookGrid } from "./Inspector";
+import { TextTemplatePicker } from "./TextTemplatePicker";
 
 const S = () => useEditor.getState();
 
@@ -488,6 +489,15 @@ function StyleTab() {
       <Section title="Style">
         <StylePicker value={st.presetId} onChange={(v) => set((s) => void (s.presetId = v))} compact />
       </Section>
+      <Section title="Text template">
+        <TextTemplatePicker
+          compact
+          value={st.textTemplate ?? "none"}
+          values={st.templateText ?? {}}
+          onChange={(id) => set((s) => void (s.textTemplate = id))}
+          onText={(k, v) => set((s) => void (s.templateText = { ...(s.templateText ?? {}), [k]: v }))}
+        />
+      </Section>
       <Section title="Edit settings">
         <Field label="Reel length">
           <Segmented
@@ -513,9 +523,13 @@ function StyleTab() {
         </Field>
         <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
         <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
-        <Field label="Title (optional)">
-          <TextInput value={st.title} placeholder="e.g. Summer in Lisbon" onChange={(e) => set((s) => void (s.title = e.target.value))} />
-        </Field>
+        <Toggle label="Best moments from videos (skips dull or shaky parts)" checked={st.smartMoments !== false} onChange={(v) => set((s) => void (s.smartMoments = v))} />
+        <Toggle label="Match colour and brightness between clips" checked={st.autoColor !== false} onChange={(v) => set((s) => void (s.autoColor = v))} />
+        {(st.textTemplate ?? "none") === "none" && (
+          <Field label="Title (optional)">
+            <TextInput value={st.title} placeholder="e.g. Summer in Lisbon" onChange={(e) => set((s) => void (s.title = e.target.value))} />
+          </Field>
+        )}
         <Field label="Seed" hint="same seed = same edit">
           <div className="flex gap-1.5">
             <TextInput value={st.seed} onChange={(e) => set((s) => void (s.seed = e.target.value || newSeed()))} className="font-mono" />
@@ -553,7 +567,7 @@ function StyleTab() {
               New variation
             </Button>
             <Button size="sm" icon={<History size={13} />} disabled={generating || pending} onClick={() => S().makeAlternatives(3)}>
-              3 alternatives
+              Compare 3 styles
             </Button>
           </div>
         )}
@@ -639,6 +653,10 @@ const TEXT_PRESETS: { name: string; spec: Partial<TextSpec>; duration: number }[
   { name: "Handwritten", spec: { content: "with love", font: "Dancing Script", size: 0.07, weight: 700, animation: "blurIn" }, duration: 2.5 },
   { name: "Typewriter", spec: { content: "day one.", font: "Montserrat", size: 0.045, weight: 700, animation: "typewriter" }, duration: 3 },
   { name: "Headline", spec: { content: "BIG NEWS", font: "Bebas Neue", size: 0.1, weight: 400, uppercase: true, animation: "slideUp", letterSpacing: 0.04 }, duration: 2 },
+  { name: "Word by word", spec: { content: "one word at a time", font: "Montserrat", size: 0.05, weight: 900, animation: "wordByWord", animationOut: "none" }, duration: 2.5 },
+  { name: "Letter wave", spec: { content: "good vibes", font: "Inter", size: 0.06, weight: 900, animation: "wave", animationOut: "slideUp" }, duration: 2.5 },
+  { name: "Glitch", spec: { content: "GLITCH", font: "Anton", size: 0.09, weight: 400, uppercase: true, animation: "glitch", animationOut: "blurOut" }, duration: 2 },
+  { name: "Bounce caption", spec: { content: "no way!", font: "Inter", size: 0.04, weight: 800, color: "#111111", background: "#ffffff", shadow: false, animation: "bounce", animationOut: "shrink" }, duration: 2.5 },
 ];
 
 function TextTab() {
@@ -698,10 +716,10 @@ function VersionsTab() {
             Save current
           </Button>
           <Button size="sm" icon={generating ? <Spinner className="h-3 w-3" /> : <Dices size={13} />} disabled={generating || project.analysisStatus === "pending"} onClick={() => S().makeAlternatives(3)}>
-            3 alternatives
+            Compare 3 styles
           </Button>
         </div>
-        <p className="text-[11px] text-faint">Alternatives use fresh seeds with the same style, music and media. Restoring a version replaces the timeline (undo with Ctrl+Z).</p>
+        <p className="text-[11px] text-faint">Compare makes three edits in different styles from the same music and media; switch between them above the preview. Restoring a version replaces the timeline (undo with Ctrl+Z).</p>
       </Section>
       <Section title={`Saved · ${project.versions.length}`}>
         {project.versions.length === 0 && <p className="text-xs text-faint">Nothing saved yet.</p>}

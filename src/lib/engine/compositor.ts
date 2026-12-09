@@ -460,10 +460,13 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   const tr = transformAt(clip, lt);
   const inP = clamp(lt / 0.45, 0, 1);
   const outP = clamp((clip.duration - lt) / 0.3, 0, 1);
-  let alpha = tr.opacity * Math.min(1, outP * 1.2);
+  const outT = 1 - outP; // exit progress, 0 → 1 over the last 0.3 s
+  let alpha = tr.opacity;
   let scale = 1;
   let dy = 0;
   let blur = 0;
+  let wave = false;
+  let glitch = 0;
   let spacing = spec.letterSpacing;
   let content = spec.uppercase ? spec.content.toUpperCase() : spec.content;
 
@@ -492,6 +495,69 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
       blur = (1 - ease("easeOut", inP)) * 20;
       alpha *= ease("easeOut", inP);
       break;
+    case "smallZoom":
+      // Tiny text that keeps growing for the whole clip.
+      scale = 0.28 + 0.72 * ease("easeOut", clamp(lt / Math.max(0.8, clip.duration * 0.85), 0, 1));
+      alpha *= Math.min(1, inP * 2.5);
+      break;
+    case "slideDown":
+      dy = -(1 - ease("easeOut", inP)) * H * 0.05;
+      alpha *= ease("easeOut", inP);
+      break;
+    case "bounce":
+      dy = -(1 - ease("bounce", inP)) * H * 0.08;
+      alpha *= Math.min(1, inP * 4);
+      break;
+    case "zoomOut":
+      scale = 1 + (1 - ease("easeOut", inP)) * 1.2;
+      alpha *= ease("easeOut", inP);
+      break;
+    case "wordByWord": {
+      const words = content.split(" ");
+      const n = Math.ceil(words.length * clamp(lt / Math.max(0.3, Math.min(2, words.length * 0.18)), 0, 1));
+      content = words.slice(0, Math.max(1, n)).join(" ");
+      alpha *= Math.min(1, inP * 6);
+      break;
+    }
+    case "wave":
+      wave = true; // letters rise in one after another (drawn below)
+      break;
+    case "glitch":
+      glitch = 1 - inP;
+      alpha *= Math.min(1, 0.3 + inP * 3);
+      break;
+  }
+
+  // Exit.
+  if (outT > 0) {
+    const o = ease("easeIn", outT);
+    switch (spec.animationOut ?? "fade") {
+      case "fade":
+        alpha *= Math.min(1, outP * 1.2);
+        break;
+      case "none":
+        break;
+      case "slideUp":
+        dy -= o * H * 0.05;
+        alpha *= 1 - outT;
+        break;
+      case "slideDown":
+        dy += o * H * 0.05;
+        alpha *= 1 - outT;
+        break;
+      case "zoomIn":
+        scale *= 1 + o * 0.6;
+        alpha *= 1 - outT;
+        break;
+      case "shrink":
+        scale *= 1 - o * 0.9;
+        alpha *= 1 - outT * 0.5;
+        break;
+      case "blurOut":
+        blur = Math.max(blur, o * 20);
+        alpha *= 1 - outT;
+        break;
+    }
   }
   if (alpha <= 0.001 || !content) return;
 
@@ -504,9 +570,11 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   if (blur > 0.3) ctx.filter = `blur(${((blur * Math.min(W, H)) / 1080).toFixed(1)}px)`;
   ctx.font = `${spec.weight} ${size.toFixed(1)}px ${fontStack(spec.font)}`;
   ctx.textBaseline = "middle";
-  const lines = content.split("\n");
-  const lh = size * 1.15;
   const spacingPx = spacing * size;
+  // Wrap long lines so captions stay inside the frame (88% of the width at full scale).
+  const room = (W * 0.88) / Math.max(0.05, Math.abs(scale * tr.scaleX));
+  const lines = wrapLines(ctx, content.split("\n"), room, spacingPx);
+  const lh = size * 1.15;
   const widths = lines.map((l) => measure(ctx, l, spacingPx));
   const maxW = Math.max(...widths);
   const totalH = lh * lines.length;
@@ -523,14 +591,64 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
     ctx.shadowBlur = size * 0.18;
     ctx.shadowOffsetY = size * 0.04;
   }
-  ctx.fillStyle = spec.color;
+  const base = ctx.globalAlpha;
+  let g = 0; // letter index across lines, for the wave
   lines.forEach((line, i) => {
     const y = -totalH / 2 + lh * (i + 0.5);
     const w = widths[i];
     const x0 = spec.align === "left" ? 0 : spec.align === "right" ? -w : -w / 2;
-    drawSpaced(ctx, line, x0, y, spacingPx);
+    let jitter = 0;
+    if (glitch > 0.02) {
+      // Colour-split copies jumping sideways while the glitch settles (changes ~24 times a second).
+      const rnd = (k: number) => Math.abs((Math.sin(Math.floor(lt * 24) * 12.9898 + i * 7.31 + k) * 43758.5453) % 1);
+      const off = size * 0.2 * glitch * (0.5 + rnd(1));
+      jitter = (rnd(2) - 0.5) * size * 0.25 * glitch;
+      ctx.globalAlpha = base * 0.85;
+      ctx.fillStyle = "#ff2d6f";
+      drawSpaced(ctx, line, x0 - off + jitter, y - off * 0.15, spacingPx);
+      ctx.fillStyle = "#2de2ff";
+      drawSpaced(ctx, line, x0 + off + jitter, y + off * 0.15, spacingPx);
+      ctx.globalAlpha = base;
+    }
+    ctx.fillStyle = spec.color;
+    if (!wave) {
+      drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
+      return;
+    }
+    let cx = x0;
+    for (const ch of line) {
+      const p = clamp((lt - g * 0.035) / 0.35, 0, 1);
+      g++;
+      if (p > 0) {
+        ctx.globalAlpha = base * ease("easeOut", p);
+        ctx.textAlign = "left";
+        ctx.fillText(ch, cx, y + (1 - ease("backOut", p)) * size * 0.6);
+      }
+      cx += ctx.measureText(ch).width + spacingPx;
+    }
+    ctx.globalAlpha = base;
   });
   ctx.restore();
+}
+
+function wrapLines(ctx: Ctx, lines: string[], maxW: number, spacing: number): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (measure(ctx, line, spacing) <= maxW || !line.includes(" ")) {
+      out.push(line);
+      continue;
+    }
+    let cur = "";
+    for (const word of line.split(" ")) {
+      const next = cur ? `${cur} ${word}` : word;
+      if (cur && measure(ctx, next, spacing) > maxW) {
+        out.push(cur);
+        cur = word;
+      } else cur = next;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
 }
 
 function measure(ctx: Ctx, text: string, spacing: number): number {

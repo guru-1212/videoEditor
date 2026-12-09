@@ -13,6 +13,7 @@ import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS, StylePicker } from "./LeftPanel";
+import { TextTemplatePicker } from "./TextTemplatePicker";
 
 const S = () => useEditor.getState();
 
@@ -356,9 +357,19 @@ function StepDetails() {
         <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
           <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
         </Field>
-        <Field label="Title text (optional)">
-          <TextInput value={st.title} placeholder="e.g. Summer ’26" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
+        <Field label="On-screen text">
+          <TextTemplatePicker
+            value={st.textTemplate ?? "none"}
+            values={st.templateText ?? {}}
+            onChange={(id) => S().update((d) => void (d.style.textTemplate = id))}
+            onText={(k, v) => S().update((d) => void (d.style.templateText = { ...(d.style.templateText ?? {}), [k]: v }))}
+          />
         </Field>
+        {(st.textTemplate ?? "none") === "none" && (
+          <Field label="Title text (optional)">
+            <TextInput value={st.title} placeholder="e.g. Summer ’26" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
+          </Field>
+        )}
         <Field label="Media order">
           <Segmented
             className="w-full"
@@ -372,6 +383,8 @@ function StepDetails() {
           />
         </Field>
         <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
+        <Toggle label="Best moments — use the most interesting part of each video" checked={st.smartMoments !== false} onChange={(v) => S().update((d) => void (d.style.smartMoments = v))} />
+        <Toggle label="Match colour — even out brightness and colour between clips" checked={st.autoColor !== false} onChange={(v) => S().update((d) => void (d.style.autoColor = v))} />
       </div>
     </>
   );

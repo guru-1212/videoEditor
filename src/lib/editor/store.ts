@@ -11,8 +11,9 @@ import { api, ApiError, uploadFile } from "@/lib/client/api";
 import { generateReel, type GenerateOptions } from "@/lib/engine/generator";
 import { markersFromAnalysis, migrateProject, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
+import { styleCandidates } from "@/lib/engine/styles";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
-import type { Asset, BeatAnalysis, Clip, Job, Project, ProjectVersion } from "@/lib/engine/types";
+import type { Asset, BeatAnalysis, Clip, Job, Project, ProjectVersion, StyleId } from "@/lib/engine/types";
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
 /** Which panel fills the lower half of the editor on phones. */
@@ -66,6 +67,8 @@ interface EditorState {
   previewScale: number; // short side of the preview render, px
   leftTab: LeftTab;
   mobilePanel: MobilePanel;
+  /** Version ids of the last "compare styles" batch, shown in the variant switcher. */
+  variants: string[];
   inspectorTab: InspectorTab;
   wizardOpen: boolean;
   exportOpen: boolean;
@@ -108,6 +111,8 @@ interface EditorActions {
   restoreVersion(id: string): void;
   deleteVersion(id: string): void;
   makeAlternatives(n?: number): void;
+  /** Show one of the compared variants and adopt its style and seed. */
+  applyVariant(versionId: string): void;
 }
 
 export type Editor = EditorState & EditorActions;
@@ -137,6 +142,7 @@ const initial: EditorState = {
   previewScale: 540,
   leftTab: "media",
   mobilePanel: "timeline",
+  variants: [],
   inspectorTab: "clip",
   wizardOpen: false,
   exportOpen: false,
@@ -533,20 +539,27 @@ export const useEditor = create<Editor>()((set, get) => {
       });
     },
 
-    /** Generate n alternative edits with fresh seeds, keep them as versions and show the first. */
+    /**
+     * Generate n variants in different styles (the chosen style first, then others that suit the
+     * music), keep them as versions and show the first.
+     */
     makeAlternatives(n = 3) {
       const p = get().project;
       if (!p) return;
-      if (p.clips.length) get().saveVersion(`Before alternatives · ${new Date().toLocaleTimeString()}`);
+      if (p.clips.length) get().saveVersion(`Before variants · ${new Date().toLocaleTimeString()}`);
+      const values = p.analysis?.energy.values ?? [];
+      const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
+      const candidates = styleCandidates(p.analysis?.bpm ?? 0, meanE, newSeed());
+      const styles: StyleId[] = (p.style.presetId === "auto" ? candidates : [p.style.presetId, ...candidates.filter((s) => s !== p.style.presetId)]).slice(0, n);
       const created: ProjectVersion[] = [];
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < styles.length; i++) {
         const seed = newSeed();
         try {
           const cur = get().project!;
-          const res = generateReel(cur, get().assets, { seed, styleId: cur.style.presetId, mode: "full" });
+          const res = generateReel(cur, get().assets, { seed, styleId: styles[i], mode: "full" });
           created.push({
             id: uid("ver"),
-            name: `Alternative ${String.fromCharCode(65 + i)} · ${res.generation.styleId} · ${seed}`,
+            name: `Variant ${String.fromCharCode(65 + i)} · ${res.generation.styleId} · ${seed}`,
             createdAt: new Date().toISOString(),
             generation: res.generation,
             tracks: cur.tracks,
@@ -563,9 +576,25 @@ export const useEditor = create<Editor>()((set, get) => {
         d.clips = created[0].clips as Draft<Clip>[];
         d.generation = created[0].generation as Draft<Project["generation"]>;
         d.style.seed = created[0].generation!.seed;
+        d.style.presetId = created[0].generation!.styleId;
       });
-      set({ leftTab: "versions", selection: [], time: 0 });
-      get().notify(`Made ${n} alternatives — compare them in Versions`, "ok");
+      set({ variants: created.map((v) => v.id), selection: [], time: 0 });
+      get().notify(`Made ${created.length} variants in different styles — switch between them above the preview`, "ok");
+    },
+
+    applyVariant(versionId) {
+      const v = get().project?.versions.find((x) => x.id === versionId);
+      if (!v) return;
+      get().update((d) => {
+        d.clips = v.clips as Draft<Clip>[];
+        d.tracks = v.tracks as Draft<Project["tracks"]>;
+        d.generation = v.generation as Draft<Project["generation"]>;
+        if (v.generation) {
+          d.style.presetId = v.generation.styleId;
+          d.style.seed = v.generation.seed;
+        }
+      });
+      set({ selection: [], time: 0 });
     },
   };
 

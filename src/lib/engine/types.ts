@@ -235,7 +235,25 @@ export interface FxSpec {
   letterbox?: number;
 }
 
-export type TextAnimation = "none" | "fade" | "pop" | "slideUp" | "typewriter" | "tracking" | "blurIn";
+/** How text enters. "smallZoom": starts tiny and slowly grows (the "small text zoom" reel trend). */
+export type TextAnimation =
+  | "none"
+  | "fade"
+  | "pop"
+  | "slideUp"
+  | "slideDown"
+  | "bounce"
+  | "zoomOut"
+  | "typewriter"
+  | "wordByWord"
+  | "wave"
+  | "tracking"
+  | "blurIn"
+  | "glitch"
+  | "smallZoom";
+
+/** How text leaves (its last ~0.3 s). */
+export type TextOutAnimation = "fade" | "none" | "slideUp" | "slideDown" | "zoomIn" | "shrink" | "blurOut";
 
 export interface TextSpec {
   content: string;
@@ -246,6 +264,8 @@ export interface TextSpec {
   weight: number;
   align: "left" | "center" | "right";
   animation: TextAnimation;
+  /** Exit animation; missing = "fade". */
+  animationOut?: TextOutAnimation;
   background?: string | null;
   shadow: boolean;
   uppercase: boolean;
@@ -327,6 +347,23 @@ export interface AssetScore {
   dominant: string; // hex colour
 }
 
+/**
+ * Per-moment analysis of a video, sampled every `hop` seconds: how interesting each moment is,
+ * how much is moving, and where the shots change. The generator uses it to pick the best part
+ * of each clip instead of a random one.
+ */
+export interface VideoHighlights {
+  hop: number;
+  /** 0..1 interest (sharp, well exposed, colourful, some movement). */
+  score: number[];
+  /** 0..1 amount of movement, relative to this video. */
+  motion: number[];
+  /** 0..1 mean brightness. */
+  luma: number[];
+  /** Seconds where a new shot starts (hard cuts inside the file). */
+  scenes: number[];
+}
+
 export interface Asset {
   id: string;
   kind: AssetKind;
@@ -360,6 +397,7 @@ export interface Asset {
   };
   filmstripFrames?: number;
   score?: AssetScore;
+  highlights?: VideoHighlights;
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,6 +463,7 @@ export type StyleId =
   | "fitness"
   | "fashion"
   | "documentary"
+  | "oneTake"
   | "random";
 
 export type ReelLength = "full" | number;
@@ -440,6 +479,14 @@ export interface StyleSettings {
   intensity: number;
   beatFx: boolean;
   title: string;
+  /** Text template id (see text-templates.ts); "none" uses the plain title. */
+  textTemplate: string;
+  /** The user's text for the template's fields, by field key. */
+  templateText: Record<string, string>;
+  /** Use the most interesting part of each video instead of a random one. */
+  smartMoments: boolean;
+  /** Even out brightness, saturation and white balance between clips. */
+  autoColor: boolean;
 }
 
 export interface GenerationInfo {

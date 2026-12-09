@@ -14,6 +14,7 @@ import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
+import { VariantBar } from "./VariantBar";
 import { Wizard } from "./Wizard";
 
 export function Editor({ id }: { id: string }) {
@@ -83,6 +84,7 @@ export function Editor({ id }: { id: string }) {
       <div className="flex h-full flex-col">
         <TopBar />
         <RecoveryBanner />
+        <VariantBar />
         <div className="flex min-h-0 flex-1">
           <LeftPanel />
           <Preview />
@@ -120,6 +122,7 @@ function MobileEditor() {
     <div className="flex h-full flex-col">
       <TopBar />
       <RecoveryBanner />
+      <VariantBar />
       <div className="flex min-h-[200px] flex-1">
         <Preview />
       </div>

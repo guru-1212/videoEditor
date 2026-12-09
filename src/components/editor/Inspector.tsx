@@ -8,13 +8,13 @@ import { EASING_LABELS } from "@/lib/engine/easing";
 import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
-import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS } from "@/lib/engine/labels";
+import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { STYLES } from "@/lib/engine/styles";
 import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
-import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation } from "@/lib/engine/types";
+import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
 import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 
@@ -647,7 +647,17 @@ function TextPanel({ clip }: { clip: Clip }) {
         <Toggle label="Background box" checked={!!t.background} onChange={(v) => set((x) => void (x.background = v ? "#000000aa" : null))} />
       </Section>
       <Section title="Animation">
-        <Select<TextAnimation> value={t.animation} options={(Object.keys(TEXT_ANIMATIONS) as TextAnimation[]).map((a) => ({ value: a, label: TEXT_ANIMATIONS[a] }))} onChange={(v) => set((x) => void (x.animation = v))} />
+        <Field label="In">
+          <Select<TextAnimation> aria-label="Text entry animation" value={t.animation} options={(Object.keys(TEXT_ANIMATIONS) as TextAnimation[]).map((a) => ({ value: a, label: TEXT_ANIMATIONS[a] }))} onChange={(v) => set((x) => void (x.animation = v))} />
+        </Field>
+        <Field label="Out">
+          <Select<TextOutAnimation>
+            aria-label="Text exit animation"
+            value={t.animationOut ?? "fade"}
+            options={(Object.keys(TEXT_OUT_ANIMATIONS) as TextOutAnimation[]).map((a) => ({ value: a, label: TEXT_OUT_ANIMATIONS[a] }))}
+            onChange={(v) => set((x) => void (x.animationOut = v))}
+          />
+        </Field>
       </Section>
       <Section title="Timing">
         <TimingFields clip={clip} />

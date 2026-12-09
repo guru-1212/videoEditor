@@ -1,4 +1,4 @@
-import type { ClipEffectType, FxKind, TextAnimation } from "./types";
+import type { ClipEffectType, FxKind, TextAnimation, TextOutAnimation } from "./types";
 
 export const FX_KINDS: Record<FxKind, { label: string; description: string; beat: boolean }> = {
   flash: { label: "Flash", description: "White (or coloured) flash on the hit", beat: true },
@@ -31,4 +31,21 @@ export const TEXT_ANIMATIONS: Record<TextAnimation, string> = {
   typewriter: "Typewriter",
   tracking: "Tracking in",
   blurIn: "Blur in",
+  smallZoom: "Small text zoom",
+  slideDown: "Slide down",
+  bounce: "Bounce in",
+  zoomOut: "Zoom out (from big)",
+  wordByWord: "Word by word",
+  wave: "Letter wave",
+  glitch: "Glitch",
+};
+
+export const TEXT_OUT_ANIMATIONS: Record<TextOutAnimation, string> = {
+  fade: "Fade out",
+  none: "None (cut)",
+  slideUp: "Slide up",
+  slideDown: "Slide down",
+  zoomIn: "Zoom & fade",
+  shrink: "Shrink",
+  blurOut: "Blur out",
 };

@@ -5,8 +5,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { FFMPEG, probe, rawRgb, run } from "../../src/lib/server/ffmpeg";
 import { scoreRgb } from "../../src/lib/server/scoring";
+import { analyzeFrames } from "../../src/lib/engine/highlights";
 import { assetDir, getAsset, keyOf, resolveKey, saveAsset } from "../../src/lib/server/store";
-import type { Asset } from "../../src/lib/engine/types";
+import type { Asset, VideoHighlights } from "../../src/lib/engine/types";
 import type { JobContext } from "../context";
 
 /** Codecs every modern browser can play inside MP4/WebM. */
@@ -18,6 +19,15 @@ export async function runProbe(ctx: JobContext) {
   if (!asset) throw new Error("Asset not found");
   const dir = assetDir(asset.id);
   const original = resolveKey(asset.files.original);
+  if (ctx.job.payload.highlightsOnly) {
+    // Backfill for videos uploaded before best-moment detection existed.
+    await ctx.update(0.1, "Finding the best moments");
+    const highlights = await videoHighlights(original, asset.width ?? 16, asset.height ?? 9, asset.duration ?? 0, ctx.signal);
+    const fresh = (await getAsset(assetId)) ?? asset;
+    await saveAsset({ ...fresh, highlights, score: blendScore(fresh.score, highlights) });
+    ctx.result({ assetId });
+    return;
+  }
   try {
     await ctx.update(0.05, "Reading file");
     const info = await probe(original);
@@ -86,8 +96,10 @@ export async function runProbe(ctx: JobContext) {
         );
         next.files.preview = keyOf(proxy);
       }
-      await ctx.update(0.95, "Scoring video");
-      next.score = await score(path.join(dir, "thumb.jpg"), w, h);
+      await ctx.update(0.9, "Finding the best moments");
+      next.highlights = await videoHighlights(original, w, h, info.duration, ctx.signal);
+      await ctx.update(0.97, "Scoring video");
+      next.score = blendScore(await score(path.join(dir, "thumb.jpg"), w, h), next.highlights);
     }
     next.status = "ready";
     next.error = undefined;
@@ -104,6 +116,39 @@ async function score(thumb: string, w: number, h: number) {
   const sh = Math.max(2, Math.round((sw * h) / Math.max(1, w) / 2) * 2);
   const rgb = await rawRgb(thumb, sw, sh);
   return scoreRgb(rgb, sw, sh);
+}
+
+/**
+ * Sample small frames through the whole video (up to 4 per second, at most ~300) and score
+ * every moment. Never fails the upload: on error the video simply has no highlights.
+ */
+export async function videoHighlights(file: string, w: number, h: number, duration: number, signal?: AbortSignal): Promise<VideoHighlights> {
+  const empty: VideoHighlights = { hop: 0, score: [], motion: [], luma: [], scenes: [] };
+  if (!(duration > 0.5)) return empty;
+  const fps = Math.min(4, Math.max(0.5, 300 / duration));
+  const sw = 64;
+  const sh = Math.max(2, Math.round((sw * h) / Math.max(1, w) / 2) * 2);
+  try {
+    const { stdout } = await run(
+      FFMPEG,
+      ["-v", "error", "-i", file, "-an", "-vf", `fps=${fps.toFixed(4)},scale=${sw}:${sh}:flags=area`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+      { signal },
+    );
+    const count = Math.floor(stdout.length / (sw * sh * 3));
+    if (count < 2) return empty;
+    return analyzeFrames(stdout, sw, sh, count, 1 / fps);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return empty;
+  }
+}
+
+/** A video's overall score also reflects its best moments, not just one thumbnail. */
+function blendScore(s: Asset["score"], h: VideoHighlights): Asset["score"] {
+  if (!s || h.score.length < 2) return s;
+  const best = [...h.score].sort((a, b) => b - a).slice(0, Math.max(1, Math.ceil(h.score.length / 4)));
+  const top = best.reduce((x, y) => x + y, 0) / best.length;
+  return { ...s, overall: round(0.5 * s.overall + 0.5 * top) };
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
