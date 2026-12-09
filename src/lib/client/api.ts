@@ -81,8 +81,8 @@ export interface UploadHandle {
 }
 
 /** Files above this go up in pieces: hosts and tunnels often reject big request bodies (HTTP 413). */
-export const CHUNK_BYTES = 8 * 1024 * 1024;
-const MIN_CHUNK_BYTES = 1024 * 1024;
+export const CHUNK_BYTES = 4 * 1024 * 1024;
+const MIN_CHUNK_BYTES = 256 * 1024;
 
 /** One XHR with upload progress (fetch can't report upload progress). Resolves with the parsed JSON. */
 function send<T>(url: string, body: Blob | null, headers: Record<string, string>, onProgress: (loaded: number) => void, track: (x: XMLHttpRequest) => void): Promise<T> {
@@ -101,6 +101,7 @@ function send<T>(url: string, body: Blob | null, headers: Record<string, string>
       }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
       else if (xhr.status === 413) reject(new ApiError(data.error || "Upload rejected as too large by the server or a proxy in front of it (HTTP 413)", 413));
+      else if (xhr.status === 408) reject(new ApiError("Upload timed out: the connection is too slow for this file right now (HTTP 408). Try again on Wi-Fi.", 408));
       else reject(new ApiError(data.error || `Upload failed (${xhr.status})`, xhr.status));
     };
     xhr.onerror = () => reject(new ApiError("Upload failed: network error", 0));
@@ -109,7 +110,11 @@ function send<T>(url: string, body: Blob | null, headers: Record<string, string>
   });
 }
 
-/** Upload one file with progress; large files are sent in 8 MB pieces, each retried if it fails. */
+/**
+ * Upload one file with progress. Anything over 256 KB goes up in pieces (4 MB to start). When a
+ * piece is refused as too large (413) or too slow (408, dropped connection) — typical of tunnels
+ * and phone connections — the pieces get smaller and that piece is sent again.
+ */
 export function uploadFile(file: File, opts: { folder?: string | null; replaceId?: string; onProgress?: (fraction: number) => void } = {}): UploadHandle {
   let current: XMLHttpRequest | null = null;
   let aborted = false;
@@ -137,15 +142,17 @@ export function uploadFile(file: File, opts: { folder?: string | null; replaceId
           offset = end;
           break;
         } catch (e) {
+          if (aborted) throw e;
           const status = e instanceof ApiError ? e.status : 0;
-          // Something in between still says "too large": use smaller pieces (down to 1 MB).
-          if (status === 413 && size > MIN_CHUNK_BYTES) {
+          // Too large (413) or too slow to arrive (408 / connection dropped): smaller pieces.
+          if ((status === 413 || status === 408 || status === 0) && size > MIN_CHUNK_BYTES) {
             size = Math.max(MIN_CHUNK_BYTES, Math.floor(size / 2));
             break;
           }
-          // Retry network hiccups and server errors; other 4xx won't get better by retrying.
-          if (aborted || attempt >= 4 || (status >= 400 && status < 500)) throw e;
-          await new Promise((r) => setTimeout(r, 800 * attempt));
+          // Retry timeouts, network hiccups and server errors; other 4xx won't get better.
+          const retryable = status === 0 || status === 408 || status === 429 || status >= 500;
+          if (attempt >= 5 || !retryable) throw e;
+          await new Promise((r) => setTimeout(r, 1000 * attempt));
         }
       }
     }
