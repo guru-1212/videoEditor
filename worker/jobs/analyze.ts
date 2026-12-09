@@ -3,7 +3,7 @@
  * librosa analyzer detects tempo, beats, downbeats, energy and sections.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { FFMPEG, run } from "../../src/lib/server/ffmpeg";
@@ -11,8 +11,19 @@ import { assetDir, getAsset, keyOf, readJson, resolveKey, saveAsset } from "../.
 import type { BeatAnalysis } from "../../src/lib/engine/types";
 import type { JobContext } from "../context";
 
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function pythonPath(): string {
-  if (process.env.PYTHON_PATH) return process.env.PYTHON_PATH;
+  // Only trust PYTHON_PATH when it names a program: some tools (e.g. the Codespaces Python feature)
+  // set it to an install *folder*, and spawning a folder fails with EACCES.
+  const fromEnv = process.env.PYTHON_PATH;
+  if (fromEnv && isFile(fromEnv)) return fromEnv;
   const root = process.cwd();
   const win = path.join(root, "analyzer", ".venv", "Scripts", "python.exe");
   const nix = path.join(root, "analyzer", ".venv", "bin", "python");
