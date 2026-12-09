@@ -237,12 +237,33 @@ export class PreviewMedia {
       el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * this.masterVolume));
       const speed = Math.max(0.0625, Math.min(16, c.speed * this.rate));
       if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
-      if (Math.abs(el.currentTime - want) > 0.12) el.currentTime = want;
+      // The playback clock follows the music (see masterTime), so a gap here means a scrub or a
+      // second audio clip; small drift is left alone because every seek is an audible skip.
+      if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want;
       if (el.paused) void el.play().catch(() => {});
     }
 
     // Free elements for clips that are far away or gone (every ~2 s).
     if (this.frameTick % 120 === 0) this.gc(project, t);
+  }
+
+  /**
+   * Timeline time taken from the playing music, or null. While playing, the preview clock
+   * follows the audio element instead of the frame timer: a slow frame then delays the
+   * pictures a little instead of forcing the music to seek (which is heard as a short cut).
+   */
+  masterTime(project: Project, t: number, tolerance = 1): number | null {
+    for (const c of project.clips) {
+      if (c.type !== "audio" || !c.assetId) continue;
+      if (t < c.start || t >= c.start + c.duration) continue;
+      if (!trackAudible(project, c.trackId) || c.volume <= 0.001) continue;
+      if (c.keyframes.speed?.length || c.speed <= 0) continue;
+      const el = this.audios.get(c.id)?.el;
+      if (!el || el.paused || el.seeking || el.readyState < 3) continue;
+      const tl = c.start + (el.currentTime - c.sourceIn) / c.speed;
+      if (Math.abs(tl - t) < tolerance) return Math.max(c.start, Math.min(tl, c.start + c.duration));
+    }
+    return null;
   }
 
   pauseAll() {

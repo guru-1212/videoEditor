@@ -83,12 +83,20 @@ export function Preview() {
       const p = st.project;
       const canvas = canvasRef.current;
       if (!p || !canvas) return;
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const elapsed = (now - last) / 1000;
+      const dt = Math.min(0.1, elapsed);
       last = now;
       let t = st.time;
       const end = timelineEnd(p.clips);
       if (st.playing) {
         t += dt * st.playbackSpeed;
+        // A long frame (slow device, video decoding) can leave the clock far behind the music.
+        const music = media.masterTime(p, t, 1 + elapsed * st.playbackSpeed);
+        if (music !== null) {
+          // Ease towards the music (its clock can update in coarse steps); snap after a stall.
+          const gap = music - t;
+          t = Math.abs(gap) > 0.15 ? music : t + gap * 0.2;
+        }
         if (t >= end) {
           if (st.loop && end > 0) t = 0;
           else {
