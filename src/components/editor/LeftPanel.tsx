@@ -35,7 +35,7 @@ import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
-import { LookGrid } from "./Inspector";
+import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 
 const S = () => useEditor.getState();
@@ -643,14 +643,24 @@ function StyleTab() {
 /* Transitions / effects / text                                         */
 /* ------------------------------------------------------------------ */
 
+/** The selected photo/video clips, for showing which options they already use. */
+function useSelectedMedia() {
+  const project = useEditor((s) => s.project);
+  const selection = useEditor((s) => s.selection);
+  return useMemo(() => (project ? project.clips.filter((c) => c.type === "media" && selection.includes(c.id)) : []), [project, selection]);
+}
+
 function TransitionsTab() {
   const selCount = useEditor((s) => s.selection.length);
+  const media = useSelectedMedia();
+  const used = countBy(media, (c) => (c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn.type : null));
   return (
     <Section title="Transitions">
       <p className="-mt-1 text-[11px] text-muted">{selCount ? `Click to apply to the ${selCount} selected clip${selCount > 1 ? "s" : ""}.` : "Select clips on the timeline, then click a transition. Hover to preview."}</p>
       <div className="grid grid-cols-3 gap-2">
         {TRANSITION_TYPES.filter((t) => t !== "cut").map((t) => (
-          <button key={t} type="button" onClick={() => cmd.setTransition(t)} className="group text-left">
+          <button key={t} type="button" data-transition={t} onClick={() => cmd.setTransition(t)} className="group relative text-left">
+            <AppliedTick n={used[t] ?? 0} of={media.length} className="absolute right-1 top-1 z-10" />
             <ScenePreview id={`lp-tr-${t}`} build={() => transitionScene(t, 0.9)} width={84} height={112} still={1.2} className="ring-1 ring-line transition group-hover:ring-accent" />
             <p className="mt-1 truncate text-[10px] text-muted group-hover:text-fg">{TRANSITIONS[t].label}</p>
           </button>
@@ -670,8 +680,16 @@ function TransitionsTab() {
 
 function EffectsTab() {
   const selCount = useEditor((s) => s.selection.length);
+  const media = useSelectedMedia();
+  const motions = countBy(media, (c) => c.motion?.preset);
+  const wholeLook = useEditor((s) => s.project?.clips.find((c) => c.trackId === "grade" && c.fx?.kind === "adjust")?.fx?.look ?? "none");
   return (
     <>
+      {media.length > 0 && (
+        <Section title="Copy from a neighbour">
+          <CopyFromNeighbors ids={media.map((c) => c.id)} />
+        </Section>
+      )}
       <Section title="Motion">
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Select clips first."}</p>
         <div className="grid grid-cols-2 gap-1.5">
@@ -679,11 +697,13 @@ function EffectsTab() {
             <Tip key={m} label={MOTIONS[m].description}>
               <button
                 type="button"
+                data-motion={m}
                 disabled={!selCount}
                 onClick={() => cmd.applyMotion(m)}
-                className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted transition-colors hover:border-line-2 hover:text-fg disabled:opacity-40"
+                className="flex items-center justify-between gap-1 rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted transition-colors hover:border-line-2 hover:text-fg disabled:opacity-40"
               >
-                {MOTIONS[m].label}
+                <span className="truncate">{MOTIONS[m].label}</span>
+                {m !== "none" && <AppliedTick n={motions[m] ?? 0} of={media.length} />}
               </button>
             </Tip>
           ))}
@@ -691,7 +711,7 @@ function EffectsTab() {
       </Section>
       <Section title="Colour look">
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Nothing selected: applies to the whole reel."}</p>
-        <LookGrid value="" onPick={(l) => cmd.applyLook(l)} />
+        <LookGrid value="" onPick={(l) => cmd.applyLook(l)} marks={media.length ? countBy(media, (c) => c.look) : { [wholeLook]: 1 }} of={media.length || 1} />
       </Section>
       <Section title="Beat effects at playhead">
         <div className="grid grid-cols-2 gap-1.5">

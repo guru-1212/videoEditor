@@ -166,6 +166,45 @@ export const cmd = {
     });
   },
 
+  /**
+   * Copy motion, look, colour and effects from the neighbouring clip on the same row: the one to
+   * the left (side -1) or right (+1). Several selected clips in a row each copy from their
+   * neighbour in turn, so the style carries along the run.
+   */
+  copyFromNeighbor(side: -1 | 1, ids?: string[]) {
+    const p = S().project;
+    if (!p) return;
+    const targets = new Set(ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id));
+    if (!targets.size) return S().notify("Select a clip first");
+    const beats = timelineBeats(p).map((b) => b.t);
+    const tracks = new Set(p.clips.filter((c) => targets.has(c.id)).map((c) => c.trackId));
+    let copied = 0;
+    S().update((d) => {
+      for (const trackId of tracks) {
+        const row = d.clips.filter((c) => c.trackId === trackId && c.type === "media").sort((a, b) => a.start - b.start);
+        const order = side < 0 ? row : row.reverse();
+        for (let i = 1; i < order.length; i++) {
+          const c = order[i];
+          const src = order[i - 1];
+          if (!targets.has(c.id)) continue;
+          c.look = src.look;
+          c.color = { ...src.color };
+          c.effects = src.effects.map((e) => ({ ...e, id: uid("fx") }));
+          if (src.motion) {
+            c.motion = { ...src.motion, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
+            c.keyframes = buildMotionKeyframes(c.motion, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id });
+          } else {
+            c.motion = null;
+            c.keyframes = JSON.parse(JSON.stringify(src.keyframes));
+          }
+          copied++;
+        }
+      }
+    });
+    const from = side < 0 ? "left" : "right";
+    S().notify(copied ? `Copied motion, look and effects from the ${from} clip${copied > 1 ? ` (${copied} clips)` : ""}` : `There is no clip to the ${from}`);
+  },
+
   applyLook(look: LookId, ids?: string[]) {
     const targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
     if (!targets.length) return cmd.applyGlobalLook(look);

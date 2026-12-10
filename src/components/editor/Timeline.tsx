@@ -8,6 +8,7 @@ import {
   Lock,
   LockOpen,
   Maximize2,
+  MoreHorizontal,
   Music2,
   Plus,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   Unlock,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -81,6 +83,12 @@ function fmtRuler(t: number, step: number) {
   return m > 0 ? `${m}:${sStr.padStart(step < 1 ? 4 : 2, "0")}` : `${sStr}s`;
 }
 
+/**
+ * Where the timeline was scrolled. On the phone the timeline closes while the Media & style or Edit
+ * panel is open, so this brings you back to the same place (and the white line) afterwards.
+ */
+let savedScroll: { projectId: string; left: number; top: number; time: number } | null = null;
+
 export function Timeline() {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
@@ -101,6 +109,73 @@ export function Timeline() {
   });
   const [view, setView] = useState({ w: 1200, left: 0 });
   const HEADER_W = useHeaderW();
+  const isMobile = useIsMobile();
+
+  /* Phone multi-select: a long-press adds a clip to the selection (keeping the others) and turns on
+     "select mode", where each tap adds or removes a clip. */
+  const [multiState, setMultiState] = useState(false);
+  const multi = multiState && selection.length > 0;
+  const multiRef = useRef(false);
+  const setMulti = (v: boolean) => {
+    multiRef.current = v;
+    setMultiState(v);
+  };
+  // Select mode ends when nothing is selected any more.
+  useEffect(
+    () =>
+      useEditor.subscribe((s) => {
+        if (!s.selection.length && multiRef.current) {
+          multiRef.current = false;
+          setMultiState(false);
+        }
+      }),
+    [],
+  );
+  const lastPointer = useRef<string>("mouse");
+  const press = useRef<{ timer: number; stop: () => void } | null>(null);
+  /** The clip just long-pressed: the click that follows the finger lifting must not unselect it. */
+  const longFired = useRef<string | null>(null);
+  const cancelPress = () => {
+    press.current?.stop();
+    press.current = null;
+  };
+  const longPress = (clipId: string) => {
+    cancelPress();
+    const d = dragRef.current;
+    if (d && (d.kind !== "move" || d.moved)) return; // already dragging or trimming
+    setDrag(null);
+    const st = useEditor.getState();
+    st.select([...new Set([...st.selection, clipId])]);
+    setMulti(true);
+    longFired.current = clipId;
+    window.setTimeout(() => longFired.current === clipId && (longFired.current = null), 900);
+    navigator.vibrate?.(15);
+  };
+  const startPress = (e: React.PointerEvent, clipId: string) => {
+    cancelPress();
+    const x = e.clientX;
+    const y = e.clientY;
+    const onMove = (ev: PointerEvent) => Math.hypot(ev.clientX - x, ev.clientY - y) > 10 && cancelPress();
+    const timer = window.setTimeout(() => longPress(clipId), 450);
+    const stop = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cancelPress);
+      window.removeEventListener("pointercancel", cancelPress);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cancelPress);
+    window.addEventListener("pointercancel", cancelPress);
+    press.current = { timer, stop };
+  };
+  /** A finger tap on a clip: in select mode it adds/removes it, otherwise it selects just that clip. */
+  const onClipTap = (clipId: string) => {
+    if (lastPointer.current !== "touch") return;
+    if (longFired.current === clipId) return; // the release after a long-press
+    const st = useEditor.getState();
+    if (multiRef.current) st.select([clipId], true);
+    else if (st.selection.length !== 1 || st.selection[0] !== clipId) st.select([clipId]);
+  };
 
   const end = timelineEnd(project.clips);
   const beats = useMemo(() => timelineBeats(project), [project]);
@@ -328,10 +403,36 @@ export function Timeline() {
         if (!el || s.time === prev.time) return;
         const x = s.time * s.zoom;
         const viewW = el.clientWidth - HEADER_W;
-        if (s.playing && (x > el.scrollLeft + viewW * 0.85 || x < el.scrollLeft)) el.scrollLeft = Math.max(0, x - viewW * 0.15);
+        // Phone: the white line stays in the middle while playing.
+        if (s.playing && isMobile) el.scrollLeft = Math.max(0, x - viewW / 2);
+        else if (s.playing && (x > el.scrollLeft + viewW * 0.85 || x < el.scrollLeft)) el.scrollLeft = Math.max(0, x - viewW * 0.15);
       }),
-    [HEADER_W],
+    [HEADER_W, isMobile],
   );
+
+  // Coming back to the timeline: same scroll as before. Only if the white line moved meanwhile
+  // (e.g. an edit preview played) and is now out of view, centre it.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const st = useEditor.getState();
+    const viewW = el.clientWidth - HEADER_W;
+    const x = st.time * st.zoom;
+    const saved = savedScroll?.projectId === project.id ? savedScroll : null;
+    if (saved) el.scrollTop = saved.top;
+    const left = saved?.left ?? 0;
+    const lineMoved = !saved || Math.abs(saved.time - st.time) > 0.01;
+    el.scrollLeft = !lineMoved || (x >= left && x <= left + viewW) ? left : Math.max(0, x - viewW / 2);
+    setView({ w: el.clientWidth, left: el.scrollLeft });
+    const id = project.id;
+    return () => {
+      // The timeline closes (Media & style / Edit opened): note where the white line is now; the
+      // scroll position itself is kept by onScroll.
+      const time = useEditor.getState().time;
+      savedScroll = savedScroll?.projectId === id ? { ...savedScroll, time } : { projectId: id, left: 0, top: 0, time };
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the timeline opens
+  }, []);
 
   /* -------------------------- event starters -------------------------- */
   const startClipDrag = (e: React.PointerEvent, clip: Clip, mode: "move" | "start" | "end") => {
@@ -339,9 +440,11 @@ export function Timeline() {
     e.stopPropagation();
     setMenu(null);
     const st = useEditor.getState();
-    if (e.pointerType === "touch" && !st.selection.includes(clip.id)) {
-      st.select([clip.id]);
-      return;
+    lastPointer.current = e.pointerType;
+    if (e.pointerType === "touch") {
+      if (mode === "move") startPress(e, clip.id);
+      // Taps select on release (onClipTap), so a long-press can keep the clips already selected.
+      if (multiRef.current || !st.selection.includes(clip.id)) return;
     }
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     let sel = st.selection;
@@ -382,7 +485,7 @@ export function Timeline() {
   };
 
   const onLaneClick = (e: React.MouseEvent) => {
-    if ((e.nativeEvent as PointerEvent).pointerType === "touch" && e.target === e.currentTarget) useEditor.getState().set({ selection: [], selectedBeats: [] });
+    if ((e.nativeEvent as PointerEvent).pointerType === "touch" && e.target === e.currentTarget && !multiRef.current) useEditor.getState().set({ selection: [], selectedBeats: [] });
   };
 
   const onRulerDown = (e: React.PointerEvent) => {
@@ -445,10 +548,15 @@ export function Timeline() {
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-line bg-panel">
       <Toolbar viewport={viewport} rippleDelete={rippleDelete} />
+      {isMobile && selection.length > 0 && <SelectionBar multi={multi} setMulti={setMulti} openMenu={(x, y) => setMenu({ x, y, clipId: selection[0] })} />}
       <div
         ref={scroller}
         className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto"
-        onScroll={(e) => setView({ w: e.currentTarget.clientWidth, left: e.currentTarget.scrollLeft })}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setView({ w: el.clientWidth, left: el.scrollLeft });
+          savedScroll = { projectId: project.id, left: el.scrollLeft, top: el.scrollTop, time: useEditor.getState().time };
+        }}
         onDragOver={onDragOver}
         onDragLeave={() => setDropHint(null)}
         onDrop={onDrop}
@@ -532,11 +640,18 @@ export function Timeline() {
                       zoom={zoom}
                       h={h}
                       selected={sel.has(c.id)}
+                      multi={multi}
                       trackLocked={track.locked}
                       swapTarget={drag?.kind === "move" && drag.swapTarget === c.id}
                       onDown={startClipDrag}
+                      onTap={onClipTap}
                       onMenu={(e) => {
                         e.preventDefault();
+                        // A finger long-press selects several clips instead (see startPress).
+                        if (lastPointer.current === "touch") {
+                          if (press.current) longPress(c.id);
+                          return;
+                        }
                         if (!sel.has(c.id)) useEditor.getState().select([c.id]);
                         setMenu({ x: e.clientX, y: e.clientY, clipId: c.id });
                       }}
@@ -764,9 +879,11 @@ const ClipView = memo(function ClipView({
   zoom,
   h,
   selected,
+  multi,
   trackLocked,
   swapTarget,
   onDown,
+  onTap,
   onMenu,
 }: {
   clip: Clip;
@@ -774,9 +891,11 @@ const ClipView = memo(function ClipView({
   zoom: number;
   h: number;
   selected: boolean;
+  multi: boolean;
   trackLocked: boolean;
   swapTarget: boolean;
   onDown: (e: React.PointerEvent, c: Clip, mode: "move" | "start" | "end") => void;
+  onTap: (clipId: string) => void;
   onMenu: (e: React.MouseEvent) => void;
 }) {
   const x = clip.start * zoom;
@@ -810,8 +929,10 @@ const ClipView = memo(function ClipView({
         "[-webkit-touch-callout:none]",
       )}
       // Selected clips take the finger (drag/trim); others let a swipe scroll the timeline.
-      style={{ left: x, width: w, height: h - 6, background: missing ? undefined : st.bg, borderColor: missing ? undefined : st.border, touchAction: selected ? "none" : "pan-x pan-y" }}
+      // In select mode every swipe scrolls: taps add or remove clips instead.
+      style={{ left: x, width: w, height: h - 6, background: missing ? undefined : st.bg, borderColor: missing ? undefined : st.border, touchAction: selected && !multi ? "none" : "pan-x pan-y" }}
       onPointerDown={(e) => onDown(e, clip, "move")}
+      onClick={() => onTap(clip.id)}
       onContextMenu={onMenu}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -835,10 +956,21 @@ const ClipView = memo(function ClipView({
       {tr && w > 30 && (
         <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[8px] font-semibold uppercase tracking-wide text-accent-2">{TRANSITIONS[tr.type].label}</span>
       )}
+      {multi && (
+        <span
+          data-multi-check={selected ? "on" : "off"}
+          className={cn(
+            "pointer-events-none absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-bold",
+            selected ? "border-white bg-accent text-white" : "border-white/70 bg-black/40",
+          )}
+        >
+          {selected ? "✓" : ""}
+        </span>
+      )}
       {kfs.map((t) => (
         <span key={t} className="pointer-events-none absolute bottom-[2px] h-[7px] w-[7px] -translate-x-1/2 rotate-45 border border-black/50 bg-beat" style={{ left: t * zoom }} />
       ))}
-      {editable && (
+      {editable && !multi && (
         <>
           <div className={cn("absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40", selected && "pointer-coarse:w-3.5 pointer-coarse:bg-white/30")} onPointerDown={(e) => onDown(e, clip, "start")} />
           <div className={cn("absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40", selected && "pointer-coarse:w-3.5 pointer-coarse:bg-white/30")} onPointerDown={(e) => onDown(e, clip, "end")} />
@@ -901,6 +1033,62 @@ function Waveform({ asset, clip, zoom, h }: { asset: Asset; clip: Clip; zoom: nu
     }
   }, [wave, w, h, clip.sourceIn, clip.speed, clip.duration, clip.volume, zoom]);
   return <canvas ref={ref} className="pointer-events-none absolute inset-x-0 top-1" style={{ width: "100%", height: h }} />;
+}
+
+/** Phone bar shown while clips are selected: count, select mode, whole row, the clip menu and clear. */
+function SelectionBar({ multi, setMulti, openMenu }: { multi: boolean; setMulti: (v: boolean) => void; openMenu: (x: number, y: number) => void }) {
+  const selection = useEditor((s) => s.selection);
+  const project = useEditor((s) => s.project)!;
+  const chosen = project.clips.filter((c) => selection.includes(c.id));
+  const trackIds = [...new Set(chosen.map((c) => c.trackId))];
+  const rowName = trackIds.length === 1 ? (project.tracks.find((t) => t.id === trackIds[0])?.name ?? "row") : "these rows";
+  const rowClips = project.clips.filter((c) => trackIds.includes(c.trackId));
+  const wholeRow = rowClips.length > 0 && rowClips.every((c) => selection.includes(c.id));
+  const btn = "shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium";
+  return (
+    <div data-selection-bar className="flex flex-col gap-0.5 border-b border-line bg-panel-2 px-2 py-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+        <span data-selection-count className="shrink-0 text-[11px] font-semibold text-fg">
+          {selection.length} selected
+        </span>
+        <button
+          type="button"
+          data-select-mode={multi ? "on" : "off"}
+          onClick={() => setMulti(!multi)}
+          className={cn(btn, multi ? "border-accent bg-accent text-white" : "border-line text-muted")}
+        >
+          {multi ? "Done" : "Select more"}
+        </button>
+        <button
+          type="button"
+          data-select-row
+          disabled={wholeRow}
+          onClick={() => {
+            useEditor.getState().select(rowClips.map((c) => c.id));
+            setMulti(true);
+          }}
+          className={cn(btn, "border-line text-muted disabled:opacity-40")}
+        >
+          All on {rowName}
+        </button>
+        <button
+          type="button"
+          aria-label="Clip menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            openMenu(r.left, r.bottom + 4);
+          }}
+          className={cn(btn, "border-line text-muted")}
+        >
+          <MoreHorizontal size={13} />
+        </button>
+        <button type="button" aria-label="Clear selection" data-select-clear onClick={() => useEditor.getState().set({ selection: [] })} className={cn(btn, "ml-auto border-line text-muted")}>
+          <X size={13} />
+        </button>
+      </div>
+      {multi && <p className="text-[10px] text-faint">Tap clips to add or remove them. Open Edit to change all selected clips at once.</p>}
+    </div>
+  );
 }
 
 function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: boolean }) {
@@ -987,6 +1175,8 @@ function ClipMenu({ x, y, clipId, onClose }: { x: number; y: number; clipId: str
           { label: "Regenerate this clip", hint: "R", onClick: cmd.regenerateSelected },
           { label: "Swap with previous", onClick: () => cmd.swapWith(-1) },
           { label: "Swap with next", onClick: () => cmd.swapWith(1) },
+          { label: "Copy motion & effects from left clip", onClick: () => cmd.copyFromNeighbor(-1) },
+          { label: "Copy motion & effects from right clip", onClick: () => cmd.copyFromNeighbor(1) },
           { label: "Edit motion…", onClick: () => useEditor.getState().set({ inspectorTab: "animation" }) },
           { label: "Edit transition…", onClick: () => useEditor.getState().set({ inspectorTab: "transition" }) },
         ]

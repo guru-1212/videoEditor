@@ -418,6 +418,9 @@ function MotionPanel({ clip }: { clip: Clip }) {
     });
   return (
     <>
+      <Section title="Copy from a neighbour">
+        <CopyFromNeighbors ids={[clip.id]} />
+      </Section>
       <Section title="Motion preset">
         {current === "custom" && <Badge className="bg-beat/15 text-beat">Custom keyframes</Badge>}
         <div className="grid grid-cols-2 gap-1.5">
@@ -425,13 +428,15 @@ function MotionPanel({ clip }: { clip: Clip }) {
             <Tip key={m} label={MOTIONS[m].description}>
               <button
                 type="button"
+                data-motion={m}
                 onClick={() => apply(m)}
                 className={cn(
-                  "rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                  "flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
                   current === m ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
                 )}
               >
-                {MOTIONS[m].label}
+                <span className="truncate">{MOTIONS[m].label}</span>
+                {current === m && m !== "none" && <AppliedTick />}
               </button>
             </Tip>
           ))}
@@ -497,16 +502,65 @@ const COLOR_FIELDS: { key: keyof ColorAdjust; label: string; min: number; max: n
   { key: "grain", label: "Grain", min: 0, max: 1 },
 ];
 
-export function LookGrid({ value, onPick }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void }) {
+/** Green tick on an option that is already applied; "2/5" when only some of the selected clips have it. */
+export function AppliedTick({ n = 1, of = 1, className }: { n?: number; of?: number; className?: string }) {
+  if (n <= 0) return null;
+  return (
+    <span
+      data-applied={n < of ? `${n}/${of}` : "all"}
+      aria-label={n < of ? `Applied to ${n} of ${of}` : "Applied"}
+      className={cn("pointer-events-none inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-ok px-1 text-[9px] font-bold leading-none text-black", className)}
+    >
+      {n < of ? `${n}/${of}` : "✓"}
+    </span>
+  );
+}
+
+/** Count how many of `clips` give each key (e.g. how many selected clips use each motion). */
+export function countBy(clips: Clip[], key: (c: Clip) => string | null | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of clips) {
+    const k = key(c);
+    if (k) out[k] = (out[k] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** "Copy from the left / right clip" buttons: motion, look, colour and effects. */
+export function CopyFromNeighbors({ ids }: { ids: string[] }) {
+  const project = useEditor((s) => s.project)!;
+  const chosen = project.clips.filter((c) => ids.includes(c.id) && c.type === "media");
+  const has = (side: -1 | 1) =>
+    chosen.some((c) => project.clips.some((o) => o.trackId === c.trackId && o.type === "media" && o.id !== c.id && (side < 0 ? o.start < c.start : o.start > c.start)));
+  if (!chosen.length) return null;
+  return (
+    <div data-copy-from className="space-y-1">
+      <p className="text-[11px] text-muted">Copy motion, look and effects from the clip next to {chosen.length > 1 ? "each one" : "this one"}:</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button size="sm" icon={<ChevronLeft size={13} />} disabled={!has(-1)} onClick={() => cmd.copyFromNeighbor(-1, chosen.map((c) => c.id))} data-copy-left>
+          From left clip
+        </Button>
+        <Button size="sm" icon={<ChevronRight size={13} />} disabled={!has(1)} onClick={() => cmd.copyFromNeighbor(1, chosen.map((c) => c.id))} data-copy-right>
+          From right clip
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void; marks?: Record<string, number>; of?: number }) {
+  const counts = marks ?? (value && value !== "none" ? { [value]: 1 } : {});
   return (
     <div className="grid grid-cols-3 gap-1.5">
       {LOOK_IDS.map((l) => (
         <Tip key={l} label={LOOKS[l].description}>
           <button
             type="button"
+            data-look={l}
             onClick={() => onPick(l)}
-            className={cn("overflow-hidden rounded-md border text-[10px] transition-colors", value === l ? "border-accent ring-1 ring-accent" : "border-line hover:border-line-2")}
+            className={cn("relative overflow-hidden rounded-md border text-[10px] transition-colors", value === l ? "border-accent ring-1 ring-accent" : "border-line hover:border-line-2")}
           >
+            {l !== "none" && <AppliedTick n={counts[l] ?? 0} of={of} className="absolute right-0.5 top-0.5" />}
             <div className="h-7" style={{ background: `linear-gradient(135deg, ${LOOKS[l].swatch[0]}, ${LOOKS[l].swatch[1]})` }} />
             <div className="truncate bg-panel-2 px-1 py-0.5 text-muted">{LOOKS[l].label}</div>
           </button>
@@ -519,6 +573,9 @@ export function LookGrid({ value, onPick }: { value: string; onPick: (l: (typeof
 function LookPanel({ clip }: { clip: Clip }) {
   return (
     <>
+      <Section title="Copy from a neighbour">
+        <CopyFromNeighbors ids={[clip.id]} />
+      </Section>
       <Section title="Look">
         <LookGrid value={clip.look} onPick={(l) => patchClip(clip.id, (c) => void (c.look = l))} />
       </Section>
@@ -550,7 +607,14 @@ function LookPanel({ clip }: { clip: Clip }) {
           return (
             <div key={type} className="space-y-1.5">
               <Toggle
-                label={<Tip label={CLIP_EFFECTS[type].description}><span>{CLIP_EFFECTS[type].label}</span></Tip>}
+                label={
+                  <Tip label={CLIP_EFFECTS[type].description}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {CLIP_EFFECTS[type].label}
+                      {fx?.enabled && <AppliedTick />}
+                    </span>
+                  </Tip>
+                }
                 checked={!!fx?.enabled}
                 onChange={(on) =>
                   patchClip(clip.id, (c) => {
@@ -601,13 +665,15 @@ function TransitionPanel({ clip }: { clip: Clip }) {
             <Tip key={t} label={TRANSITIONS[t].description}>
               <button
                 type="button"
+                data-transition={t}
                 onClick={() => cmd.setTransition(t, [clip.id])}
                 className={cn(
-                  "rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                  "flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
                   type === t ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
                 )}
               >
-                {TRANSITIONS[t].label}
+                <span className="truncate">{TRANSITIONS[t].label}</span>
+                {type === t && t !== "cut" && <AppliedTick />}
               </button>
             </Tip>
           ))}
@@ -796,12 +862,27 @@ function MultiPanel({ clips }: { clips: Clip[] }) {
         <>
           <Section title="Transition (all selected)">
             <Select value="" options={[{ value: "", label: "Choose…" }, ...TRANSITION_TYPES.map((t) => ({ value: t, label: TRANSITIONS[t].label }))]} onChange={(v) => v && cmd.setTransition(v as (typeof TRANSITION_TYPES)[number], ids)} />
+            <NowLine counts={countBy(media, (c) => (c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn.type : null))} of={media.length} label={(k) => TRANSITIONS[k as keyof typeof TRANSITIONS]?.label ?? k} />
           </Section>
           <Section title="Motion (all selected)">
             <Select value="" options={[{ value: "", label: "Choose…" }, ...MOTION_PRESETS.map((m) => ({ value: m, label: MOTIONS[m].label }))]} onChange={(v) => v && cmd.applyMotion(v as (typeof MOTION_PRESETS)[number], 1, ids)} />
+            <NowLine counts={countBy(media, (c) => c.motion?.preset)} of={media.length} label={(k) => MOTIONS[k as keyof typeof MOTIONS]?.label ?? k} />
           </Section>
           <Section title="Look (all selected)">
-            <LookGrid value="" onPick={(l) => cmd.applyLook(l, ids)} />
+            <LookGrid value="" onPick={(l) => cmd.applyLook(l, ids)} marks={countBy(media, (c) => c.look)} of={media.length} />
+          </Section>
+          <Section title="Effects on these clips">
+            <NowLine
+              counts={Object.fromEntries(
+                CLIP_EFFECT_IDS.map((t) => [t, media.filter((c) => c.effects.some((e) => e.type === t && e.enabled)).length] as const).filter(([, n]) => n > 0),
+              )}
+              of={media.length}
+              label={(k) => CLIP_EFFECTS[k as keyof typeof CLIP_EFFECTS]?.label ?? k}
+              empty="No effects yet. Open one clip's Look tab to add them."
+            />
+          </Section>
+          <Section title="Copy from a neighbour">
+            <CopyFromNeighbors ids={ids} />
           </Section>
           <Section title="Framing (all selected)">
             <Segmented
@@ -818,6 +899,26 @@ function MultiPanel({ clips }: { clips: Clip[] }) {
         </>
       )}
     </>
+  );
+}
+
+/** "Now:" line listing what the selected clips already use, each with a green tick (or "2/5"). */
+function NowLine({ counts, of, label, empty = "Nothing applied yet." }: { counts: Record<string, number>; of: number; label: (k: string) => string; empty?: string }) {
+  const keys = Object.keys(counts);
+  return (
+    <div data-now className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+      <span>Now:</span>
+      {keys.length ? (
+        keys.map((k) => (
+          <span key={k} className="inline-flex items-center gap-1 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 text-fg">
+            {label(k)}
+            <AppliedTick n={counts[k]} of={of} />
+          </span>
+        ))
+      ) : (
+        <span className="text-faint">{empty}</span>
+      )}
+    </div>
   );
 }
 
