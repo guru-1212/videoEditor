@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                     // Any outside link opens in the phone's browser.
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, request.url))
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (ignored: ActivityNotFoundException) {
                     }
                     return true
                 }
@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
                     return try {
                         pickFiles.launch(intent)
                         true
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (ignored: ActivityNotFoundException) {
                         fileCallback = null
                         false
                     }

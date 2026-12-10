@@ -74,11 +74,20 @@ jobs:
       - name: Build APK
         working-directory: android
         run: |
+          task=assembleDebug
           if [ -n "${SIGNING_STORE_FILE:-}" ]; then
-            gradle --no-daemon assembleRelease
+            task=assembleRelease
           else
             echo "::warning::No signing key secrets set. Building a debug APK (updating may need uninstalling first)."
-            gradle --no-daemon assembleDebug
+          fi
+          # Show compile errors as annotations on the run page (readable without signing in).
+          set +e
+          gradle --no-daemon "$task" 2>&1 | tee ../gradle.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            grep -E "^e: |error:|What went wrong|^> " ../gradle.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$code"
           fi
           mkdir -p ../apk
           find app/build/outputs/apk -name "*.apk" -exec cp {} ../apk/ \;

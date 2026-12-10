@@ -56,7 +56,7 @@ class Bridge(private val activity: MainActivity) {
                 saves[id] = Save(FileOutputStream(file), null, file)
             }
             id
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             ""
         }
     }

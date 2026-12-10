@@ -16,9 +16,9 @@ class AppAssets(private val context: Context) : WebViewAssetLoader.PathHandler {
         for (candidate in candidates(clean)) {
             val stream = try {
                 context.assets.open("web/$candidate")
-            } catch (_: FileNotFoundException) {
+            } catch (ignored: FileNotFoundException) {
                 continue
-            } catch (_: java.io.IOException) {
+            } catch (ignored: java.io.IOException) {
                 continue
             }
             val res = WebResourceResponse(mimeOf(candidate), if (isText(candidate)) "utf-8" else null, stream)
