@@ -1,12 +1,12 @@
 "use client";
-import { Flame, Gauge, Sparkles, Type, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gauge, Sparkles, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createReel } from "@/lib/client/actions";
 import { styleScene } from "@/lib/client/demo";
 import { LOOKS } from "@/lib/engine/looks";
-import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
-import { TEXT_TEMPLATES } from "@/lib/engine/text-templates";
+import { PLAIN_STYLE_IDS, STYLES, TEMPLATE_IDS, type CutRecipe } from "@/lib/engine/styles";
+import { getTextTemplate, TEXT_TEMPLATES } from "@/lib/engine/text-templates";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { LookId, StyleId, TransitionType } from "@/lib/engine/types";
 import { Badge, Button, Spinner } from "@/components/ui";
@@ -14,6 +14,14 @@ import { ScenePreview } from "@/components/gallery/ScenePreview";
 
 const top = <T extends string>(w: Partial<Record<T, number>>, n: number) =>
   (Object.entries(w) as [T, number][]).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+
+/** How a template cuts, in words. */
+function recipeLabel(r: CutRecipe): string {
+  const span = ([a, b]: [number, number]) => (a === b ? `${a}` : `${a}–${b}`);
+  if (r.holdIntro) return `Holds the first shot, then ${span(r.main)}-beat cuts from the drop`;
+  if (span(r.intro) === span(r.main)) return `A cut every ${span(r.main)} beats`;
+  return `${span(r.intro)}-beat cuts until the drop, then ${span(r.main)}`;
+}
 
 function paceLabel(target: number) {
   return target >= 3 ? "Slow" : target >= 1.8 ? "Medium" : target >= 1 ? "Fast" : "Very fast";
@@ -37,14 +45,67 @@ export default function TemplatesPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Templates & styles</h1>
-          <p className="text-sm text-muted">Hover a card to watch a sample edit made by the generator in that style. Every generation is unique — the seed varies the details.</p>
+          <p className="text-sm text-muted">Each card shows a sample edit made by the generator. Every generation is unique — the seed varies the details.</p>
         </div>
         <Button variant="primary" icon={busy === "auto" ? <Spinner /> : <Wand2 size={16} />} disabled={!!busy} onClick={() => use("auto")}>
           Let AI choose (Auto)
         </Button>
       </div>
+      <div className="mb-4">
+        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+          <Clapperboard size={18} /> Reel templates
+        </h2>
+        <p className="text-sm text-muted">Ready-made reel formats: the cuts follow your song’s beats, the big moment lands on the drop, and the text comes with it. Add your song and media, then generate.</p>
+      </div>
+      <div className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {TEMPLATE_IDS.map((id) => {
+          const s = STYLES[id];
+          const text = getTextTemplate(s.textTemplate);
+          return (
+            <div key={id} className="flex gap-4 rounded-xl border border-line bg-panel p-3 transition-colors hover:border-line-2">
+              <ScenePreview id={`reel-tpl-${id}`} build={() => styleScene(id, `reel-tpl-${id}`, 10, "", s.textTemplate ?? "none")} width={126} height={224} still={2.6} />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.accent }} />
+                  <h3 className="font-semibold">{s.name}</h3>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{s.description}</p>
+                <div className="mt-3 space-y-1.5 text-[11px] text-muted">
+                  {s.recipe && (
+                    <div className="flex items-center gap-1.5">
+                      <Gauge size={12} className="shrink-0" /> {recipeLabel(s.recipe)}
+                    </div>
+                  )}
+                  {text && (
+                    <div className="flex items-center gap-1.5">
+                      <Type size={12} className="shrink-0" /> Text: {text.name}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="mt-3 self-start"
+                  disabled={!!busy}
+                  icon={busy === id ? <Spinner className="h-3 w-3" /> : <Sparkles size={13} />}
+                  onClick={() => use(id)}
+                >
+                  Use template
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mb-4">
+        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+          <Wand2 size={18} /> Styles
+        </h2>
+        <p className="text-sm text-muted">The look and feel of the edit: pacing, camera motion, transitions, colour and beat effects.</p>
+      </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {STYLE_IDS.map((id) => {
+        {PLAIN_STYLE_IDS.map((id) => {
           const s = STYLES[id];
           return (
             <div key={id} className="flex gap-4 rounded-xl border border-line bg-panel p-3 transition-colors hover:border-line-2">

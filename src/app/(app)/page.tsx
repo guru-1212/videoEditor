@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createReel } from "@/lib/client/actions";
-import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
+import { PLAIN_STYLE_IDS, STYLES, STYLE_IDS, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { Button, Empty, Spinner } from "@/components/ui";
 import { ProjectCard } from "@/components/projects/ProjectCard";
 import { useProjects } from "@/components/projects/useProjects";
@@ -105,15 +105,30 @@ export default function Dashboard() {
       <section className="mt-10 pb-6">
         <div className="mb-4 flex items-end justify-between">
           <div>
-            <h2 className="text-lg font-semibold">Start from a style</h2>
-            <p className="text-xs text-muted">Each style changes pacing, motion, transitions, colour and beat effects</p>
+            <h2 className="text-lg font-semibold">Start from a template or style</h2>
+            <p className="text-xs text-muted">Templates set the whole reel format; styles set pacing, motion, transitions and colour</p>
           </div>
-          <Link href="/templates" className="flex items-center gap-1 text-sm text-accent-2 hover:underline">
-            Preview all styles <ArrowRight size={14} />
+          <Link href="/templates" className="flex shrink-0 items-center gap-1 text-sm text-accent-2 hover:underline">
+            Preview all <ArrowRight size={14} />
           </Link>
         </div>
+        <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-faint">Templates</p>
+        <div className="mb-4 flex flex-wrap gap-2">
+          {TEMPLATE_IDS.map((id) => (
+            <button
+              key={id}
+              onClick={() => start(id)}
+              disabled={!!busy}
+              className="flex items-center gap-2 rounded-full border border-line bg-panel px-3.5 py-1.5 text-sm text-fg/90 transition-colors hover:border-line-2 hover:bg-panel-3 disabled:opacity-50"
+            >
+              {busy === id ? <Spinner className="h-3 w-3" /> : <span className="h-2 w-2 rounded-full" style={{ background: STYLES[id].accent }} />}
+              {STYLES[id].name}
+            </button>
+          ))}
+        </div>
+        <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-faint">Styles</p>
         <div className="flex flex-wrap gap-2">
-          {STYLE_IDS.map((id) => (
+          {PLAIN_STYLE_IDS.map((id) => (
             <button
               key={id}
               onClick={() => start(id)}

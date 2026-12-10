@@ -464,7 +464,16 @@ export type StyleId =
   | "fashion"
   | "documentary"
   | "oneTake"
-  | "random";
+  | "random"
+  // Reel templates: a style plus a cut recipe (see CutRecipe in styles.ts).
+  | "photoDump"
+  | "beforeAfter"
+  | "countdownDrop"
+  | "buildUp"
+  | "memories"
+  | "dayInLife"
+  | "lyricBeat"
+  | "hypeEdit";
 
 export type ReelLength = "full" | number;
 

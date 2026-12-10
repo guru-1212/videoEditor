@@ -6,7 +6,7 @@ import { styleScene } from "@/lib/client/demo";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
-import { STYLES } from "@/lib/engine/styles";
+import { applyStyleChoice, STYLES } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type AspectRatio, type ReelLength } from "@/lib/engine/types";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
@@ -335,10 +335,10 @@ function StepStyle() {
       <Hero icon={<Wand2 size={20} />} title="Pick a style" text="Styles set the pacing, camera motion, transitions, colour and beat effects. Auto chooses from the song’s tempo and energy." />
       <div className="flex gap-6">
         <div className="flex-1">
-          <StylePicker value={id} onChange={(v) => S().update((d) => void (d.style.presetId = v))} />
+          <StylePicker value={id} onChange={(v) => S().update((d) => applyStyleChoice(d.style, v))} />
         </div>
         <div className="shrink-0 text-center">
-          <ScenePreview id={`wiz-${preview}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : STYLES[preview].name)} width={150} height={266} autoplay />
+          <ScenePreview key={`${preview}:${project.style.textTemplate}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : STYLES[preview].name, project.style.textTemplate ?? "none")} width={150} height={266} autoplay />
           <p className="mt-2 text-[11px] text-muted">{id === "auto" ? "Auto picks per song" : STYLES[preview].description}</p>
         </div>
       </div>

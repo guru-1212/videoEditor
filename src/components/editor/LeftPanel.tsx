@@ -26,7 +26,7 @@ import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { newSeed } from "@/lib/engine/random";
-import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
+import { applyStyleChoice, PLAIN_STYLE_IDS, STYLES, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
 import { transitionScene } from "@/lib/client/demo";
@@ -457,10 +457,24 @@ export const LENGTHS: { value: string; label: string }[] = [
 ];
 
 export function StylePicker({ value, onChange, compact }: { value: StyleId | "auto"; onChange: (v: StyleId | "auto") => void; compact?: boolean }) {
-  const all: (StyleId | "auto")[] = ["auto", ...STYLE_IDS];
   return (
-    <div className={cn("grid gap-1.5", compact ? "grid-cols-2" : "grid-cols-3")}>
-      {all.map((id) => {
+    <div className="space-y-3">
+      <div>
+        <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Templates</p>
+        <StyleGrid ids={TEMPLATE_IDS} value={value} onChange={onChange} compact={compact} />
+      </div>
+      <div>
+        <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Styles</p>
+        <StyleGrid ids={["auto", ...PLAIN_STYLE_IDS]} value={value} onChange={onChange} compact={compact} />
+      </div>
+    </div>
+  );
+}
+
+function StyleGrid({ ids, value, onChange, compact }: { ids: (StyleId | "auto")[]; value: StyleId | "auto"; onChange: (v: StyleId | "auto") => void; compact?: boolean }) {
+  return (
+    <div className={cn("grid gap-1.5", compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3")}>
+      {ids.map((id) => {
         const s = id === "auto" ? { name: "Auto", description: "Picks a style from the song’s tempo and energy", accent: "#7c5cff" } : STYLES[id];
         return (
           <Tip key={id} label={s.description}>
@@ -492,7 +506,7 @@ function StyleTab() {
   return (
     <>
       <Section title="Style">
-        <StylePicker value={st.presetId} onChange={(v) => set((s) => void (s.presetId = v))} compact />
+        <StylePicker value={st.presetId} onChange={(v) => set((s) => applyStyleChoice(s, v))} compact />
       </Section>
       <Section title="Text template">
         <TextTemplatePicker

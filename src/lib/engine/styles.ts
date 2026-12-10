@@ -33,6 +33,28 @@ export interface StylePreset {
   title: { font: string; animation: TextAnimation; weight: number; uppercase: boolean; letterSpacing: number };
   /** Play each video in one piece (no beat cuts inside it); the beat drives effects instead. */
   continuous?: boolean;
+  /** Reel templates only: the structure of the edit. */
+  recipe?: CutRecipe;
+  /** Reel templates only: the text template that goes with it. */
+  textTemplate?: string;
+}
+
+/**
+ * The structure of a reel template. Shot lengths are counted in beats so the template follows any
+ * song's tempo. The "reveal" is the song's drop when it falls in the reel, otherwise a bar start
+ * about a third in: the moment the template builds towards.
+ */
+export interface CutRecipe {
+  /** Shot length in beats [shortest, longest] before the reveal; louder passages get shorter shots. */
+  intro: [number, number];
+  /** Shot length in beats after the reveal. */
+  main: [number, number];
+  /** The first shot holds until the reveal (before → after). */
+  holdIntro?: boolean;
+  /** An effect that always hits on the reveal. */
+  revealFx?: FxKind;
+  /** Beat effects before the reveal too, even where the music is quiet. */
+  introFx?: boolean;
 }
 
 const P = (p: StylePreset) => p;
@@ -327,9 +349,236 @@ export const STYLES: Record<StyleId, StylePreset> = {
     videoSpeed: [1, 1],
     title: { font: "Montserrat", animation: "pop", weight: 900, uppercase: true, letterSpacing: 0.05 },
   }),
+
+  /* ---------------- Reel templates: a style + a cut recipe ---------------- */
+
+  photoDump: P({
+    id: "photoDump",
+    name: "Photo dump",
+    description: "A new photo every beat or two with a small zoom pop, a counter on each shot and a punch on the drop.",
+    accent: "#f59e0b",
+    pace: { min: 0.35, target: 0.6, max: 1.2 },
+    energyResponse: 0.6,
+    beatSync: 1,
+    transitionRate: 0.2,
+    transitions: { flash: 2, zoomIn: 2, whipLeft: 1, whipRight: 1 },
+    transitionLength: 0.8,
+    motionIntensity: 0.9,
+    zoomIntensity: 1,
+    rotationIntensity: 0.3,
+    motions: { centerZoom: 3, elasticPop: 2, zoomIn: 2, springIn: 1.5, beatPulse: 1 },
+    motionEasing: ["easeOut", "backOut"],
+    beatFx: { flash: 0.12, zoomPunch: 0.2 },
+    looks: { film: 2, vivid: 1.5, warm: 1 },
+    clipEffects: {},
+    blurFill: 0.7,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Dancing Script", animation: "pop", weight: 700, uppercase: false, letterSpacing: 0 },
+    recipe: { intro: [1, 2], main: [1, 2], revealFx: "zoomPunch" },
+    textTemplate: "photoDump",
+  }),
+  beforeAfter: P({
+    id: "beforeAfter",
+    name: "Before → After",
+    description: "Your first photo or video holds until the drop (the “before”), then the rest bursts in on the beat. Put the “before” shot first.",
+    accent: "#22c55e",
+    pace: { min: 0.4, target: 0.9, max: 2 },
+    energyResponse: 0.6,
+    beatSync: 1,
+    transitionRate: 0.45,
+    transitions: { flash: 3, zoomBlur: 3, glitch: 1.5, zoomIn: 2, whipLeft: 1, whipRight: 1 },
+    transitionLength: 0.9,
+    motionIntensity: 1,
+    zoomIntensity: 1.1,
+    rotationIntensity: 0.4,
+    motions: { kenBurns: 2, zoomIn: 3, centerZoom: 2, beatPulse: 2, elasticPop: 1.5 },
+    motionEasing: ["easeOut", "easeInOut"],
+    beatFx: { flash: 0.15, zoomPunch: 0.25, shake: 0.1 },
+    looks: { vivid: 2, punch: 1.5, none: 1 },
+    clipEffects: { motionBlur: 0.3 },
+    blurFill: 0.4,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "slideUp", weight: 900, uppercase: false, letterSpacing: 0 },
+    recipe: { intro: [8, 16], main: [1, 2], holdIntro: true, revealFx: "flash" },
+    textTemplate: "startedGoing",
+  }),
+  countdownDrop: P({
+    id: "countdownDrop",
+    name: "3, 2, 1 drop",
+    description: "Steady 2-beat cuts while it counts down, then flashes and fast cuts from the drop.",
+    accent: "#ef4444",
+    pace: { min: 0.35, target: 0.8, max: 1.6 },
+    energyResponse: 0.7,
+    beatSync: 1,
+    transitionRate: 0.5,
+    transitions: { zoomBlur: 3, glitch: 2, flash: 2, spin: 1, pushUp: 1 },
+    transitionLength: 0.9,
+    motionIntensity: 1.1,
+    zoomIntensity: 1.2,
+    rotationIntensity: 0.6,
+    motions: { centerZoom: 3, beatPulse: 3, zoomIn: 2, shake: 1, dynamicScale: 2 },
+    motionEasing: ["easeOut", "sharp"],
+    beatFx: { flash: 0.25, zoomPunch: 0.3, shake: 0.2 },
+    looks: { punch: 2, vivid: 1, noir: 0.5 },
+    clipEffects: { motionBlur: 0.4 },
+    blurFill: 0.3,
+    letterbox: 0,
+    videoSpeed: [1, 1.2],
+    title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    recipe: { intro: [2, 2], main: [1, 2], revealFx: "flash" },
+    textTemplate: "countdown",
+  }),
+  buildUp: P({
+    id: "buildUp",
+    name: "Wait for it",
+    description: "Quick flashing cuts build the tension, then the drop opens into smooth, longer shots.",
+    accent: "#a855f7",
+    pace: { min: 0.4, target: 1.2, max: 2.5 },
+    energyResponse: 0.5,
+    beatSync: 1,
+    transitionRate: 0.5,
+    transitions: { zoomBlur: 3, crossfade: 2, whipLeft: 1.5, whipRight: 1.5, zoomOut: 1.5, blur: 1 },
+    transitionLength: 1.1,
+    motionIntensity: 0.9,
+    zoomIntensity: 1,
+    rotationIntensity: 0.3,
+    motions: { zoomIn: 3, kenBurns: 2, centerZoom: 2, parallax: 1.5, panLeft: 1, panRight: 1 },
+    motionEasing: ["easeOut", "easeInOut"],
+    beatFx: { flash: 0.3, strobe: 0.08, zoomPunch: 0.15 },
+    looks: { punch: 1.5, tealOrange: 1.5, vivid: 1 },
+    clipEffects: {},
+    blurFill: 0.4,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Bebas Neue", animation: "tracking", weight: 400, uppercase: true, letterSpacing: 0.12 },
+    recipe: { intro: [1, 1], main: [2, 4], revealFx: "zoomPunch", introFx: true },
+    textTemplate: "waitForIt",
+  }),
+  memories: P({
+    id: "memories",
+    name: "Memories slideshow",
+    description: "Slow, soft and nostalgic: one photo per bar or two, gentle zooms, dissolves and a warm film look.",
+    accent: "#fb7185",
+    pace: { min: 1.6, target: 3.5, max: 7 },
+    energyResponse: 0.3,
+    beatSync: 1,
+    transitionRate: 0.85,
+    transitions: { crossfade: 5, fadeWhite: 1.5, blur: 1.5, zoomOut: 0.5 },
+    transitionLength: 1.5,
+    motionIntensity: 0.6,
+    zoomIntensity: 0.7,
+    rotationIntensity: 0.1,
+    motions: { kenBurns: 4, zoomIn: 2, zoomOut: 2, driftH: 1, parallax: 1 },
+    motionEasing: ["easeInOut", "linear"],
+    beatFx: {},
+    looks: { film: 2, vintage: 2, rose: 1, warm: 1 },
+    clipEffects: { glow: 0.25 },
+    blurFill: 0.7,
+    letterbox: 0,
+    videoSpeed: [0.8, 1],
+    title: { font: "Dancing Script", animation: "blurIn", weight: 700, uppercase: false, letterSpacing: 0 },
+    recipe: { intro: [4, 8], main: [4, 8] },
+    textTemplate: "yearRecap",
+  }),
+  dayInLife: P({
+    id: "dayInLife",
+    name: "Day in my life",
+    description: "Easy-going vlog pacing: 2–4 beat shots, whip pans between moments and sunny colour.",
+    accent: "#38bdf8",
+    pace: { min: 0.8, target: 1.6, max: 3 },
+    energyResponse: 0.5,
+    beatSync: 1,
+    transitionRate: 0.5,
+    transitions: { whipLeft: 3, whipRight: 3, pushLeft: 1.5, pushRight: 1.5, crossfade: 1.5, swipeUp: 1 },
+    transitionLength: 1,
+    motionIntensity: 0.85,
+    zoomIntensity: 0.9,
+    rotationIntensity: 0.2,
+    motions: { zoomIn: 2, kenBurns: 2, panLeft: 2, panRight: 2, driftH: 1, springIn: 1 },
+    motionEasing: ["easeInOut", "easeOut"],
+    beatFx: { zoomPunch: 0.08 },
+    looks: { warm: 3, vivid: 1, film: 1 },
+    clipEffects: { motionBlur: 0.3 },
+    blurFill: 0.35,
+    letterbox: 0,
+    videoSpeed: [1, 1.15],
+    title: { font: "Montserrat", animation: "slideUp", weight: 800, uppercase: false, letterSpacing: 0 },
+    recipe: { intro: [2, 4], main: [2, 4] },
+    textTemplate: "pov",
+  }),
+  lyricBeat: P({
+    id: "lyricBeat",
+    name: "Words on the beat",
+    description: "Your phrase pops in one big word per beat over calm 2–4 beat shots, so the words stay the star.",
+    accent: "#e5e7eb",
+    pace: { min: 0.8, target: 1.6, max: 3 },
+    energyResponse: 0.4,
+    beatSync: 1,
+    transitionRate: 0.35,
+    transitions: { crossfade: 3, blur: 1.5, zoomIn: 1 },
+    transitionLength: 1,
+    motionIntensity: 0.6,
+    zoomIntensity: 0.7,
+    rotationIntensity: 0,
+    motions: { kenBurns: 2, zoomIn: 2, driftH: 1.5, driftV: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: {},
+    looks: { matte: 2, bw: 1, cool: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    recipe: { intro: [2, 4], main: [2, 4] },
+    textTemplate: "beatWords",
+  }),
+  hypeEdit: P({
+    id: "hypeEdit",
+    name: "Hype edit",
+    description: "Maximum energy: a cut on every beat after the drop, shakes, RGB splits and glitch transitions.",
+    accent: "#facc15",
+    pace: { min: 0.3, target: 0.6, max: 1.2 },
+    energyResponse: 0.8,
+    beatSync: 1,
+    transitionRate: 0.4,
+    transitions: { glitch: 3, zoomBlur: 3, spin: 1.5, whipLeft: 1.5, whipRight: 1.5, flash: 2 },
+    transitionLength: 0.8,
+    motionIntensity: 1.2,
+    zoomIntensity: 1.25,
+    rotationIntensity: 0.8,
+    motions: { shake: 2, beatPulse: 3, centerZoom: 2, dynamicScale: 2, rotate3D: 1, elasticPop: 1.5 },
+    motionEasing: ["sharp", "easeOut", "backOut"],
+    beatFx: { shake: 0.3, rgbSplit: 0.25, zoomPunch: 0.3, flash: 0.15 },
+    looks: { punch: 2, noir: 1, vivid: 1 },
+    clipEffects: { motionBlur: 0.5, rgbSplit: 0.15 },
+    blurFill: 0.2,
+    letterbox: 0,
+    videoSpeed: [1, 1.3],
+    title: { font: "Anton", animation: "glitch", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    recipe: { intro: [1, 2], main: [1, 1], revealFx: "shake", introFx: true },
+    textTemplate: "rateThis",
+  }),
 };
 
 export const STYLE_IDS = Object.keys(STYLES) as StyleId[];
+/** Plain styles (pacing, motion, colour). */
+export const PLAIN_STYLE_IDS = STYLE_IDS.filter((id) => !STYLES[id].recipe);
+/** Reel templates (a style plus a cut recipe and matching text). */
+export const TEMPLATE_IDS = STYLE_IDS.filter((id) => !!STYLES[id].recipe);
+
+/**
+ * Choose a style or template. A template brings its own text template, unless the user already
+ * picked a different one by hand (anything other than "none" or another template's suggestion).
+ */
+export function applyStyleChoice(style: { presetId: StyleId | "auto"; textTemplate: string }, id: StyleId | "auto"): void {
+  const prev = style.presetId !== "auto" ? STYLES[style.presetId]?.textTemplate : undefined;
+  const ownChoice = style.textTemplate && style.textTemplate !== "none" && style.textTemplate !== prev;
+  style.presetId = id;
+  if (ownChoice) return;
+  style.textTemplate = (id !== "auto" && STYLES[id].textTemplate) || "none";
+}
 
 const ALL_TRANSITIONS: TransitionType[] = [
   "crossfade", "fadeBlack", "fadeWhite", "zoomIn", "zoomOut", "zoomBlur", "spin", "swipeLeft", "swipeRight", "swipeUp",
@@ -403,8 +652,8 @@ export function styleCandidates(bpm: number, meanEnergy: number, seed: string): 
         : bpm < 85
           ? ["cinematic", "romantic", "luxury"]
           : ["travel", "luxury", "cinematic", "trending"];
-  // One take is a deliberate choice (it changes what the edit is), never offered unasked.
-  const rest = rng.shuffle(STYLE_IDS.filter((s) => s !== "random" && s !== "oneTake" && !fits.includes(s)));
+  // One take and the templates are deliberate choices (they change what the edit is), never offered unasked.
+  const rest = rng.shuffle(PLAIN_STYLE_IDS.filter((s) => s !== "random" && s !== "oneTake" && !fits.includes(s)));
   const order = [autoStyle(bpm, meanEnergy, seed), ...rng.shuffle(fits), ...rest];
   return order.filter((s, i) => order.indexOf(s) === i);
 }

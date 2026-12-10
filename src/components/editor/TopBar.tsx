@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { newSeed } from "@/lib/engine/random";
-import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
+import { applyStyleChoice, STYLES, STYLE_IDS } from "@/lib/engine/styles";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { Logo } from "@/components/shell/Sidebar";
 import { WorkerStatus } from "@/components/shell/WorkerStatus";
@@ -136,7 +136,7 @@ export function TopBar() {
               label: `Restyle: ${id === "auto" ? "Auto" : STYLES[id].name}`,
               icon: <span className="block h-2 w-2 rounded-full" style={{ background: id === "auto" ? "#7c5cff" : STYLES[id].accent }} />,
               onSelect: () => {
-                S().update((d) => void (d.style.presetId = id));
+                S().update((d) => applyStyleChoice(d.style, id));
                 regenerate();
               },
             })),

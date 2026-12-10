@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { chooseSongWindow, generateReel } from "@/lib/engine/generator";
 import { TRACK_IDS } from "@/lib/engine/project";
-import { STYLE_IDS } from "@/lib/engine/styles";
+import { applyStyleChoice, STYLE_IDS, STYLES, styleCandidates, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { timelineBeats } from "@/lib/engine/timeline-ops";
-import type { Clip, Project } from "@/lib/engine/types";
+import type { Clip, Project, StyleId } from "@/lib/engine/types";
 import { fakeAssets, fakeProject } from "../fixtures";
 
 const main = (clips: Clip[]) => clips.filter((c) => c.trackId === TRACK_IDS.main).sort((a, b) => a.start - b.start);
@@ -224,5 +224,104 @@ describe("transitions and effects on the big beats", () => {
       }
     }
     expect(transitions).toBeGreaterThan(5);
+  });
+});
+
+describe("reel templates", () => {
+  const avg = (cs: Clip[]) => cs.reduce((s, c) => s + c.duration, 0) / cs.length;
+  const withTemplate = (id: StyleId, opts: Parameters<typeof fakeProject>[0] = {}) => {
+    const fp = fakeProject(opts);
+    applyStyleChoice(fp.project.style, id);
+    return fp;
+  };
+  const fxAt = (clips: Clip[], t: number) => clips.filter((c) => c.trackId === TRACK_IDS.fx && c.fx?.kind !== "adjust" && Math.abs(c.start - t) < 0.01);
+
+  it("every template makes a contiguous edit cut on the beat, with its own text", () => {
+    expect(TEMPLATE_IDS.length).toBeGreaterThanOrEqual(8);
+    for (const id of TEMPLATE_IDS) {
+      for (const seed of ["t1", "t2"]) {
+        const { project, assets } = withTemplate(id);
+        expect(project.style.textTemplate).toBe(STYLES[id].textTemplate);
+        const res = gen(project, assets, seed, id);
+        const m = main(res.clips);
+        const total = res.generation.songEnd - res.generation.songStart;
+        expect(m[0].start, id).toBe(0);
+        expect(m.at(-1)!.start + m.at(-1)!.duration, id).toBeCloseTo(total, 2);
+        for (let i = 1; i < m.length; i++) expect(m[i].start, id).toBeCloseTo(m[i - 1].start + m[i - 1].duration, 3);
+        const beats = project.beats.map((b) => b.time - res.generation.songStart);
+        for (const c of m.slice(1)) expect(Math.min(...beats.map((b) => Math.abs(b - c.start))), `${id} cut at ${c.start}`).toBeLessThan(0.002);
+        expect(res.clips.some((c) => c.gen?.reason === `template:${STYLES[id].textTemplate}`), `${id} text`).toBe(true);
+      }
+    }
+  });
+
+  it("counts shots in beats: a photo dump changes every 1–2 beats, a memories slideshow every 4–8", () => {
+    for (const seed of ["a", "b", "c"]) {
+      const d = withTemplate("photoDump");
+      const dump = main(gen(d.project, d.assets, seed, "photoDump").clips);
+      expect(avg(dump)).toBeGreaterThanOrEqual(0.45);
+      expect(avg(dump)).toBeLessThanOrEqual(1.1);
+      const s2 = withTemplate("memories");
+      const mem = main(gen(s2.project, s2.assets, seed, "memories").clips);
+      for (const c of mem.slice(0, -1)) expect(c.duration).toBeGreaterThanOrEqual(1.6 - 1e-3); // 4 beats at 120 BPM, less a little
+      expect(avg(mem)).toBeGreaterThan(2.4);
+    }
+  });
+
+  it("before → after holds the first item until the reveal, then cuts fast with a flash on it", () => {
+    for (const seed of ["x1", "x2", "x3"]) {
+      const { project, assets } = withTemplate("beforeAfter");
+      const res = gen(project, assets, seed, "beforeAfter");
+      const m = main(res.clips);
+      // 30 s from the song's start: the drop (20 s) comes too late, so the reveal is a bar start
+      // about a third in, capped at 8 s: the bar at 8.25 s (the fixture's bars start at 0.25 s).
+      expect(m[0].assetId).toBe(project.media[0].assetId);
+      expect(m[0].duration).toBeCloseTo(8.25, 2);
+      expect(project.analysis!.downbeats).toContain(8.25);
+      expect(avg(m.slice(1, 8))).toBeLessThanOrEqual(1.1);
+      // The reveal gets its hit: the flash, or a flash-like transition already on that cut.
+      const hit = fxAt(res.clips, 8.25).some((c) => c.fx!.kind === "flash") || ["flash", "glitch", "zoomBlur", "fadeWhite"].includes(m[1].transitionIn?.type ?? "");
+      expect(hit, seed).toBe(true);
+    }
+  });
+
+  it("builds towards the song's drop when it comes soon enough", () => {
+    for (const seed of ["d1", "d2", "d3"]) {
+      const { project, assets } = withTemplate("buildUp", { reelLength: 15 });
+      project.style.songPart = "best";
+      const res = gen(project, assets, seed, "buildUp");
+      // The fixture's drop (20 s) falls between two beats: the reveal snaps to the nearest one.
+      const songDrop = 20 - res.generation.songStart;
+      const m = main(res.clips);
+      const drop = m.map((c) => c.start).find((t) => Math.abs(t - songDrop) <= 0.3)!;
+      expect(drop, `cut on the drop at ${songDrop}`).toBeDefined();
+      expect(fxAt(res.clips, drop).map((c) => c.fx!.kind)).toContain("zoomPunch");
+      const before = m.filter((c) => c.start < drop - 0.01);
+      const after = m.filter((c) => c.start >= drop - 0.01).slice(0, -1);
+      expect(avg(before)).toBeLessThanOrEqual(0.65); // ~1 beat while it builds
+      expect(avg(after)).toBeGreaterThan(avg(before) * 1.8); // longer, smoother shots after
+    }
+  });
+
+  it("Auto and the style comparisons never pick a template on their own", () => {
+    for (const bpm of [0, 70, 95, 115, 128, 150]) {
+      for (const seed of ["q1", "q2", "q3", "q4"]) {
+        const ids = styleCandidates(bpm, 0.5, seed);
+        expect(ids.some((id) => TEMPLATE_IDS.includes(id))).toBe(false);
+      }
+    }
+  });
+
+  it("choosing a template brings its text, keeps text the user picked, and a plain style drops it again", () => {
+    const style = { presetId: "auto" as StyleId | "auto", textTemplate: "none" };
+    applyStyleChoice(style, "countdownDrop");
+    expect(style.textTemplate).toBe("countdown");
+    applyStyleChoice(style, "photoDump");
+    expect(style.textTemplate).toBe("photoDump");
+    applyStyleChoice(style, "dynamic");
+    expect(style.textTemplate).toBe("none");
+    style.textTemplate = "pov";
+    applyStyleChoice(style, "memories");
+    expect(style.textTemplate).toBe("pov");
   });
 });

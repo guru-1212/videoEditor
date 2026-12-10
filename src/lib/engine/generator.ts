@@ -106,6 +106,8 @@ interface Ctx {
   energyHi: number;
   /** Typical brightness / colourfulness / warmth of the media, for colour matching (null = off). */
   colorRef: { b: number; c: number; w: number } | null;
+  /** Reel templates: the moment the edit builds towards (the drop, or a bar ~⅓ in). */
+  reveal: number | null;
 }
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -248,8 +250,31 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     energyLo: percentile(values, 0.1),
     energyHi: Math.max(percentile(values, 0.95), percentile(values, 0.1) + 0.05),
     colorRef: colorReference(project, pool),
+    reveal: null,
   };
+  if (style.recipe) ctx.reveal = revealTime(ctx);
   return { ctx, warnings };
+}
+
+/**
+ * The moment a reel template builds towards: the song's drop when it comes soon enough (in the
+ * first 70% of the reel and within 12 s, so a held "before" never drags), otherwise the bar start
+ * nearest a third of the way in (2–8 s).
+ */
+export function revealTime(ctx: Pick<Ctx, "duration" | "beats" | "sections">): number | null {
+  if (ctx.duration < 3) return null;
+  const drop = firstDrop(ctx);
+  if (drop != null && drop >= Math.min(1.5, ctx.duration * 0.15) && drop <= Math.min(ctx.duration * 0.7, 12)) {
+    // Land exactly on the beat nearest the section change.
+    const near = ctx.beats.filter((b) => Math.abs(b.t - drop) <= 0.3);
+    return near.length ? near.reduce((best, b) => (Math.abs(b.t - drop) < Math.abs(best.t - drop) ? b : best)).t : drop;
+  }
+  const target = clamp(ctx.duration * 0.33, 2, 8);
+  const inRange = ctx.beats.filter((b) => b.t >= 1 && b.t <= ctx.duration - 1.5);
+  const downs = inRange.filter((b) => b.downbeat);
+  const cands = (downs.length ? downs : inRange).map((b) => b.t);
+  if (!cands.length) return r3(target);
+  return cands.reduce((best, t) => (Math.abs(t - target) < Math.abs(best - target) ? t : best), cands[0]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -335,13 +360,32 @@ export function isBigBeat(ctx: Pick<Ctx, "beats">, t: number): boolean {
 /** Plan cut points in [gapStart, gapEnd]. Returns boundaries including both ends. */
 export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): number[] {
   const { style } = ctx;
-  const minLen = Math.max(0.28, style.pace.min * 0.9);
+  const recipe = style.recipe;
+  // Templates count shots in beats; the shortest shot sets how close cuts may come.
+  const shortestBeats = recipe ? Math.min(recipe.intro[0], recipe.main[0]) : 0;
+  const minLen = recipe ? Math.max(0.25, (shortestBeats - 0.5) * beatPeriod(ctx, gapStart)) : Math.max(0.28, style.pace.min * 0.9);
   const cuts = [r3(gapStart)];
   if (gapEnd - gapStart < minLen * 1.2) return [r3(gapStart), r3(gapEnd)];
+
+  /** Shot length (s) wanted at `pos`, its bounds, from the style's pace or the template's beats. */
+  const paceAt = (pos: number, e: number) => {
+    if (recipe) {
+      const period = beatPeriod(ctx, pos);
+      const [bMin, bMax] = ctx.reveal != null && pos < ctx.reveal - 0.05 ? recipe.intro : recipe.main;
+      const loud = clamp(0.5 + (e - 0.5) * style.energyResponse * 1.6, 0, 1);
+      const beats = clamp((bMax - (bMax - bMin) * loud) / ctx.intensity, bMin, bMax);
+      // Half a beat of slack each way, so a shot that starts between beats still finds its beat.
+      return { min: Math.max(0.25, (bMin - 0.5) * period), target: beats * period * rng.range(0.95, 1.05), max: (bMax + 0.5) * period };
+    }
+    let target = style.pace.target * (1 - style.energyResponse * (e - 0.5) * 1.3);
+    target = clamp(target / ctx.intensity, style.pace.min, style.pace.max) * rng.range(0.85, 1.15);
+    return { min: minLen, target, max: Math.max(style.pace.max, target * 1.6) };
+  };
 
   const forced = [
     ...ctx.sections.map((s) => s.start),
     ...ctx.beats.filter((b) => b.locked).map((b) => b.t),
+    ...(ctx.reveal != null ? [ctx.reveal] : []),
   ]
     .map((t) => {
       // Snap section boundaries to the nearest beat.
@@ -361,11 +405,11 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
   let pos = gapStart;
   for (let guard = 0; guard < 4000 && gapEnd - pos > minLen * 1.2; guard++) {
     const e = E(ctx, pos, Math.min(gapEnd, pos + 2));
-    let target = style.pace.target * (1 - style.energyResponse * (e - 0.5) * 1.3);
-    target = clamp(target / ctx.intensity, style.pace.min, style.pace.max) * rng.range(0.85, 1.15);
-    const maxLen = Math.max(style.pace.max, target * 1.6);
+    const pace = paceAt(pos, e);
+    const target = pace.target;
+    const maxLen = pace.max;
     const nextForced = forced.find((f) => f > pos + minLen * 0.6);
-    const lo = pos + minLen;
+    const lo = pos + pace.min;
     let hi = Math.min(pos + maxLen, gapEnd);
     const forcedInReach = nextForced != null && nextForced <= pos + maxLen * 1.15;
     if (forcedInReach) hi = Math.min(hi, nextForced!);
@@ -380,7 +424,11 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
     }
 
     let next: number;
-    if (!cands.length) {
+    // Templates always cut on a beat: with none in reach, take the next one.
+    const nextBeat = recipe && !cands.length ? ctx.beats.find((b) => b.t >= lo - 1e-6 && b.t < gapEnd - minLen * 0.75) : undefined;
+    if (nextBeat) {
+      next = nextBeat.t;
+    } else if (!cands.length) {
       next = Math.min(gapEnd, pos + target);
     } else {
       const scores = cands.map((c) => {
@@ -443,7 +491,13 @@ export function planContinuous(ctx: Ctx, gapStart: number, gapEnd: number, rng: 
 
 /** Cut points (and, for one-take styles, the media) for a stretch of the main track. */
 function planGap(ctx: Ctx, a: number, b: number, rng: Rng): { cuts: number[]; media?: Asset[] } {
-  return ctx.style.continuous ? planContinuous(ctx, a, b, rng) : { cuts: planCuts(ctx, a, b, rng) };
+  if (ctx.style.continuous) return planContinuous(ctx, a, b, rng);
+  // Before → after: the first shot holds from the start until the reveal.
+  const r = ctx.reveal;
+  if (ctx.style.recipe?.holdIntro && r != null && a < 0.01 && r > a + 1 && r < b - 0.5) {
+    return { cuts: [r3(a), ...planCuts(ctx, r, b, rng)] };
+  }
+  return { cuts: planCuts(ctx, a, b, rng) };
 }
 
 function slotsFromCuts(ctx: Ctx, cuts: number[], indexOffset = 0): Slot[] {
@@ -458,7 +512,7 @@ function slotsFromCuts(ctx: Ctx, cuts: number[], indexOffset = 0): Slot[] {
       end,
       energy: E(ctx, start, end),
       section,
-      sectionStart: ctx.sections.some((s) => s.start > 0.05 && Math.abs(s.start - start) < 0.15),
+      sectionStart: ctx.sections.some((s) => s.start > 0.05 && Math.abs(s.start - start) < 0.15) || (ctx.reveal != null && Math.abs(ctx.reveal - start) < 0.05),
     });
   }
   return slots;
@@ -519,6 +573,14 @@ function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string
       if (src == null || src === slotIdx) return;
       [seq[slotIdx], seq[src]] = [seq[src], seq[slotIdx]];
     });
+  }
+
+  // Before → after: the held first shot is the first item in the media list (the "before").
+  if (ctx.style.recipe?.holdIntro && mode !== "shuffle" && n > 0 && slots[0].start < 0.01) {
+    const first = ctx.pool[0];
+    const j = seq.findIndex((a) => a.id === first.id);
+    if (j > 0) [seq[0], seq[j]] = [seq[j], seq[0]];
+    else if (j < 0) seq[0] = first;
   }
 
   // Fix adjacent duplicates (including neighbours outside the regenerated range).
@@ -797,6 +859,11 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
     return true;
   };
 
+  const recipe = ctx.style.recipe;
+  // Templates: their effect always hits on the reveal.
+  if (recipe?.revealFx && ctx.reveal != null && ctx.reveal >= from && ctx.reveal < to) {
+    place(ctx.reveal, recipe.revealFx, 1, true);
+  }
   // Guaranteed hit at the first big drop.
   const drop = ctx.sections.find((s) => s.start > 0.5 && s.start >= from && s.start < to && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"));
   if (drop && kinds.some(([k]) => k === "flash" || k === "zoomPunch")) {
@@ -807,8 +874,10 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
     if (b.t < from || b.t >= to || b.t < 0.2) continue;
     if (!isBigBeat(ctx, b.t)) continue; // effects only on the big beats
     const e = E(ctx, b.t);
-    // One take: the beat effects ARE the edit, so quieter passages get them too.
-    if (!ctx.style.continuous && e < 0.45) continue;
+    // One take: the beat effects ARE the edit, so quieter passages get them too. Some templates
+    // build tension with effects before the reveal.
+    const introFx = !!recipe?.introFx && ctx.reveal != null && b.t < ctx.reveal;
+    if (!ctx.style.continuous && !introFx && e < 0.45) continue;
     for (const [kind, p] of rng.shuffle(kinds)) {
       if (rng.chance(p * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
         if (place(b.t, kind, e, b.downbeat)) break;
@@ -833,7 +902,7 @@ function gradeClip(ctx: Ctx, rng: Rng): Clip | null {
 }
 
 /** First big moment of the reel: the drop or chorus, else the biggest jump in energy. */
-function firstDrop(ctx: Ctx): number | null {
+function firstDrop(ctx: Pick<Ctx, "sections">): number | null {
   const named = ctx.sections.find((s) => s.start > 0.8 && s.energy >= 0.6 && (s.label === "drop" || s.label === "chorus"));
   if (named) return named.start;
   let best: number | null = null;
@@ -857,7 +926,8 @@ function templateClips(ctx: Ctx, main: Clip[]): Clip[] {
     {
       duration: ctx.duration,
       beats: ctx.beats.map((b) => ({ t: b.t, downbeat: b.downbeat })),
-      drop: firstDrop(ctx),
+      // Templates: the text flips on the same moment the edit builds towards.
+      drop: ctx.reveal ?? firstDrop(ctx),
       cuts: main.map((c) => c.start).sort((a, b) => a - b),
       portrait: ctx.frameAR <= 1,
       now: new Date(),
