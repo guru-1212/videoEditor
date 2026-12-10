@@ -442,6 +442,11 @@ function Stat({ k, v, sub }: { k: string; v: string; sub?: string }) {
 /* Style & generation                                                  */
 /* ------------------------------------------------------------------ */
 
+export const SONG_PARTS: { value: "start" | "best"; label: string; title: string }[] = [
+  { value: "start", label: "From the start", title: "Play the song as is, from its beginning" },
+  { value: "best", label: "Best part", title: "Use the most energetic part of the song (e.g. the drop)" },
+];
+
 export const LENGTHS: { value: string; label: string }[] = [
   { value: "10", label: "10s" },
   { value: "15", label: "15s" },
@@ -506,6 +511,15 @@ function StyleTab() {
             value={String(st.reelLength)}
             onChange={(v) => set((s) => void (s.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))}
             options={LENGTHS}
+          />
+        </Field>
+        <Field label="Song part" hint={st.reelLength === "full" ? "whole song" : undefined}>
+          <Segmented
+            size="sm"
+            className="w-full"
+            value={st.songPart ?? "start"}
+            onChange={(v) => set((s) => void ((s.songPart = v), (s.songStart = null)))}
+            options={SONG_PARTS}
           />
         </Field>
         <Field label="Media order">

@@ -40,7 +40,11 @@ async function recoverInterrupted() {
       ...job,
       status: retry ? "queued" : "error",
       message: retry ? "Retrying after restart" : "Interrupted",
-      error: retry ? undefined : "The worker stopped while this job was running. Please try again.",
+      error: retry
+        ? undefined
+        : job.type === "render"
+          ? "The export stopped because the worker restarted (often: the computer ran out of memory). Try again, or export at 720p."
+          : "The worker stopped while this job was running. Please try again.",
       finishedAt: retry ? undefined : new Date().toISOString(),
     });
     console.log(`[worker] ${retry ? "re-queued" : "failed"} interrupted ${job.type} job ${job.id}`);
@@ -145,6 +149,9 @@ async function main() {
     await new Promise((r) => setTimeout(r, 500));
   }
 }
+
+// A stray failed promise (e.g. a progress write) must not take the whole worker down mid-export.
+process.on("unhandledRejection", (e) => console.error("[worker] unhandled rejection (ignored):", e));
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {

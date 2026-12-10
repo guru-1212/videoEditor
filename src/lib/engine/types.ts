@@ -474,6 +474,11 @@ export interface StyleSettings {
   reelLength: ReelLength;
   /** Song start used when reelLength isn't "full"; null = choose automatically. */
   songStart: number | null;
+  /**
+   * Which part of the song a shorter reel uses when songStart is null: "start" plays it from the
+   * beginning, as is (default); "best" picks the most energetic part (e.g. the drop).
+   */
+  songPart: "start" | "best";
   orderMode: "library" | "shuffle" | "smart";
   /** User override for overall energy of the edit, 0.5..1.5. */
   intensity: number;

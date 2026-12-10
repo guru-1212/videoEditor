@@ -17,12 +17,20 @@ function gen(project: Project, assets: Parameters<typeof generateReel>[1], seed 
 describe("song window (smart trim)", () => {
   it("chooses a window of the requested length starting on a downbeat, preferring the build into the drop", () => {
     const { project } = fakeProject({ duration: 60, reelLength: 15 });
+    project.style.songPart = "best";
     const w = chooseSongWindow(project);
     expect(w.end - w.start).toBeGreaterThan(14);
     expect(w.end - w.start).toBeLessThanOrEqual(15.01);
     expect(project.analysis!.downbeats.some((d) => Math.abs(d - w.start) < 1e-3)).toBe(true);
     // High-energy region starts at 20s: window should overlap it heavily.
     expect(w.end).toBeGreaterThan(20);
+  });
+  it("by default plays the song as is, from its start (only the end is cut, on a beat)", () => {
+    const { project } = fakeProject({ duration: 60, reelLength: 15 });
+    const w = chooseSongWindow(project);
+    expect(w.start).toBe(0);
+    expect(w.end).toBeGreaterThan(14);
+    expect(w.end).toBeLessThanOrEqual(15.01);
   });
   it("uses the full song when reel length is full", () => {
     const { project } = fakeProject({ duration: 40, reelLength: "full" });
@@ -190,5 +198,31 @@ describe("generateReel", () => {
       expect(c.sourceIn).toBeGreaterThanOrEqual(0);
       expect(c.sourceIn + c.duration * c.speed).toBeLessThanOrEqual(12 + 1e-3);
     }
+  });
+});
+
+describe("transitions and effects on the big beats", () => {
+  it("cuts cleanly on small beats; transitions and beat effects only land on bar starts / strong beats", () => {
+    let transitions = 0;
+    for (const styleId of ["dynamic", "trending", "fashion", "cinematic"] as const) {
+      for (const seed of ["s1", "s2", "s3"]) {
+        const { project, assets } = fakeProject({ duration: 60, reelLength: 30 });
+        const res = gen(project, assets, seed, styleId);
+        const off = res.generation.songStart;
+        // fixture: bar starts 0.95, beat 3 0.6, beats 2 and 4 are the small ones (0.35)
+        const small = project.beats.filter((b) => b.strength < 0.5).map((b) => b.time - off);
+        const drop = 20 - off;
+        for (const c of main(res.clips).slice(1)) {
+          if (!c.transitionIn) continue;
+          transitions++;
+          if (Math.abs(c.start - drop) < 0.6) continue; // the song changes here: always allowed
+          expect(small.some((t) => Math.abs(t - c.start) < 0.05), `${styleId}/${seed} transition at ${c.start}`).toBe(false);
+        }
+        for (const f of res.clips.filter((c) => c.trackId === TRACK_IDS.fx && c.fx?.kind !== "adjust")) {
+          expect(small.some((t) => Math.abs(t - f.start) < 0.05), `${styleId}/${seed} effect at ${f.start}`).toBe(false);
+        }
+      }
+    }
+    expect(transitions).toBeGreaterThan(5);
   });
 });

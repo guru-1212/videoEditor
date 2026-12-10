@@ -146,6 +146,8 @@ export function chooseSongWindow(project: Project): { start: number; end: number
     return { start: s, end: snapEnd(s, Math.min(D, s + len)) };
   }
   if (len >= D - 0.5) return { start: 0, end: D };
+  // The song as is: from its beginning (only the end is cut, on a beat).
+  if (project.style.songPart !== "best") return { start: 0, end: snapEnd(0, Math.min(D, len)) };
 
   const downs = beats.filter((b) => b.downbeat).map((b) => b.time);
   const cands = (downs.length ? downs : beats.map((b) => b.time)).filter((t) => t + len <= D + 0.01);
@@ -303,6 +305,27 @@ function E(ctx: Ctx, t0: number, t1?: number): number {
 
 function beatPeriod(ctx: Ctx, t: number): number {
   return beatPeriodAt(ctx.beats.map((b) => ({ time: b.t })), t, 0.5);
+}
+
+const strongCache = new WeakMap<Ctx["beats"], number>();
+
+/**
+ * Is the cut at `t` on a big beat (a bar start or one of the strongest ~40% of beats)? Small
+ * beats get a clean cut; transitions are kept for the big ones. No beat nearby (no music, an
+ * even grid) counts as big so those edits keep their transitions.
+ */
+export function isBigBeat(ctx: Pick<Ctx, "beats">, t: number): boolean {
+  let best: Ctx["beats"][number] | null = null;
+  for (const b of ctx.beats) if (Math.abs(b.t - t) <= 0.1 && (!best || Math.abs(b.t - t) < Math.abs(best.t - t))) best = b;
+  if (!best) return true;
+  if (best.downbeat || best.locked) return true;
+  let thr = strongCache.get(ctx.beats);
+  if (thr === undefined) {
+    const s = ctx.beats.map((b) => b.strength).sort((a, b) => a - b);
+    thr = s.length ? s[Math.floor(s.length * 0.6)] : 0;
+    strongCache.set(ctx.beats, thr);
+  }
+  return best.strength >= thr;
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,7 +554,10 @@ function chooseTransition(
   const prevDur = prev.slot.end - prev.slot.start;
   const dur = slot.end - slot.start;
   const minDur = Math.min(prevDur, dur);
-  let p = style.transitionRate * (slot.sectionStart ? 1.7 : 1) * (minDur < 0.45 ? 0.35 : 1);
+  // Small beats: a clean cut. Transitions go on the big beats (and where the song changes).
+  const big = isBigBeat(ctx, slot.start);
+  if (!big && !slot.sectionStart) return null;
+  let p = style.transitionRate * (slot.sectionStart ? 1.7 : 1.35) * (minDur < 0.45 ? 0.35 : 1);
   if (Object.keys(style.transitions).length === 0) p = 0;
   if (!rng.chance(Math.min(0.95, p))) return null;
 
@@ -779,9 +805,10 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
 
   for (const b of ctx.beats) {
     if (b.t < from || b.t >= to || b.t < 0.2) continue;
-    if (!b.downbeat && b.strength < 0.65) continue;
+    if (!isBigBeat(ctx, b.t)) continue; // effects only on the big beats
     const e = E(ctx, b.t);
-    if (e < 0.45) continue;
+    // One take: the beat effects ARE the edit, so quieter passages get them too.
+    if (!ctx.style.continuous && e < 0.45) continue;
     for (const [kind, p] of rng.shuffle(kinds)) {
       if (rng.chance(p * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
         if (place(b.t, kind, e, b.downbeat)) break;

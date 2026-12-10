@@ -244,6 +244,42 @@ def complete_grid(
     return np.asarray(res)
 
 
+def fix_phase(feat: Features, beats: np.ndarray, duration: float, window: int = 8, margin: float = 1.4) -> np.ndarray:
+    """Undo off-beat locking. In quiet passages the tracker can lock onto off-beat hi-hats
+    (half a beat early or late). The kick and bass sit on the beat, so in every window of
+    `window` beats compare bass flux on the beats with bass flux halfway between them, and
+    shift windows where the halfway points are clearly stronger by half a beat."""
+    beats = np.asarray(beats, dtype=float)
+    if len(beats) < 2 * window:
+        return beats
+    period = float(np.median(np.diff(beats)))
+    on = _peak_around(feat.bass_env, feat.time_frames(beats))
+    off = _peak_around(feat.bass_env, feat.time_frames(beats + period / 2))
+    floor = 0.25 * float(np.median(on))
+    shifted = beats.copy()
+    changed = False
+    for i in range(0, len(beats), window):
+        n = len(beats[i : i + window])
+        s_on, s_off = float(on[i : i + window].sum()), float(off[i : i + window].sum())
+        if n >= window // 2 and s_off > margin * s_on and s_off > floor * n:
+            shifted[i : i + window] += period / 2
+            changed = True
+    if not changed:
+        return beats
+    # re-grid where shifted and unshifted windows meet: no doubled or missing beats
+    out = [float(shifted[0])]
+    for t in shifted[1:]:
+        gap = float(t) - out[-1]
+        if gap < 0.55 * period:
+            continue
+        k = int(round(gap / period))
+        if k >= 2:
+            out.extend(out[-1] + (gap / k) * np.arange(1, k))
+        out.append(float(t))
+    res = np.asarray(out)
+    return res[(res >= 0) & (res < duration)]
+
+
 def bpm_from_beats(beats: np.ndarray) -> float:
     """Global tempo from inlier inter-beat intervals (sub-frame accurate on average)."""
     if len(beats) < 2:

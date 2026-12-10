@@ -177,6 +177,7 @@ def analyze(
     music_start, music_end = float(frame_t[0]), float(frame_t[-1])
     beats = rhythm.track_beats(feat, target_bpm, tightness)
     beats = rhythm.complete_grid(feat, beats, music_start, music_end, duration)
+    beats = rhythm.fix_phase(feat, beats, duration)
     beats = beats[(beats >= 0) & (beats < duration)]
     # rounding must not create duplicates
     beats = np.unique(np.round(beats, 3))

@@ -511,7 +511,10 @@ export async function renderProject(
 
   try {
     const segments: string[] = [];
-    if (chunks <= 1) {
+    // workers: 0 renders inside this process (tests, scripts). Otherwise even a single chunk runs in
+    // its own process: if the machine runs out of memory (e.g. an 8 GB Codespace), the system
+    // kills that process and the export fails with a clear message, instead of the worker dying.
+    if (opts.workers === 0) {
       const seg = path.join(work, "seg0.mp4");
       segments.push(seg);
       done[0] = 0;

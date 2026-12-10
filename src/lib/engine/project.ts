@@ -66,6 +66,7 @@ export function createProject(id: string, name: string): Project {
       seed: newSeed(),
       reelLength: 30,
       songStart: null,
+      songPart: "start",
       orderMode: "smart",
       intensity: 1,
       beatFx: true,

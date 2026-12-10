@@ -12,7 +12,7 @@ import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } from "@/components/ui";
-import { LENGTHS, StylePicker } from "./LeftPanel";
+import { LENGTHS, SONG_PARTS, StylePicker } from "./LeftPanel";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 
 const S = () => useEditor.getState();
@@ -352,11 +352,16 @@ function StepDetails() {
   const a = project.analysis;
   return (
     <>
-      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be, and does it need a title? For shorter reels, the most energetic part of the song is chosen automatically." />
+      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be, and does it need a title? The song plays from its start, as is, unless you pick its best part." />
       <div className="max-w-lg space-y-5">
         <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
           <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
         </Field>
+        {st.reelLength !== "full" && (
+          <Field label="Song part">
+            <Segmented className="w-full" value={st.songPart ?? "start"} onChange={(v) => S().update((d) => void ((d.style.songPart = v), (d.style.songStart = null)))} options={SONG_PARTS} />
+          </Field>
+        )}
         <Field label="On-screen text">
           <TextTemplatePicker
             value={st.textTemplate ?? "none"}
