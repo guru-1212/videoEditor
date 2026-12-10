@@ -1,12 +1,15 @@
 "use client";
-import { Folder, FolderInput, FolderPlus, Inbox, Layers, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { Download, Folder, FolderInput, FolderPlus, Inbox, Layers, Music2, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, uploadFile } from "@/lib/client/api";
+import { api, fileUrl, uploadFile } from "@/lib/client/api";
+import { extractAudio } from "@/lib/client/extract-audio";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { ACCEPT, FORMATS, formatBytes } from "@/lib/engine/formats";
 import type { Asset, AssetKind } from "@/lib/engine/types";
 import { Button, cn, Empty, IconButton, Menu, Progress, Segmented, Spinner, TextInput } from "@/components/ui";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
+import { LinkDownloadDialog } from "@/components/library/LinkDownloadDialog";
 
 type FolderFilter = { kind: "all" } | { kind: "unfiled" } | { kind: "folder"; name: string };
 type Up = { id: string; name: string; progress: number; error?: string };
@@ -21,6 +24,7 @@ export default function LibraryPage() {
   const [uploads, setUploads] = useState<Up[]>([]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
   const dragId = useRef<string | null>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<Asset | null>(null);
@@ -73,6 +77,22 @@ export default function LibraryPage() {
           setUploads((u) => u.map((x) => (x.id === id ? { ...x, error: (e as Error).message } : x)));
           setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 8000);
         });
+    }
+  };
+
+  /** A library video's sound, added as a song. */
+  const soundOf = async (a: Asset) => {
+    const id = Math.random().toString(36).slice(2);
+    setUploads((u) => [...u, { id, name: `Sound of ${a.name}`, progress: 0.1 }]);
+    try {
+      const res = await fetch(fileUrl(a.files.original));
+      if (!res.ok) throw new Error("Couldn't open the video");
+      const sound = await extractAudio(await res.blob(), a.name);
+      setUploads((u) => u.filter((x) => x.id !== id));
+      upload([sound]);
+    } catch (e) {
+      setUploads((u) => u.map((x) => (x.id === id ? { ...x, error: (e as Error).message } : x)));
+      setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 8000);
     }
   };
 
@@ -203,6 +223,11 @@ export default function LibraryPage() {
 
         <div className="space-y-5 p-4 md:p-6">
           {error && <p className="rounded-lg bg-bad/10 p-3 text-sm text-bad">{error}</p>}
+          {LOCAL_MODE && (
+            <Button className="w-full sm:w-auto" icon={<Download size={16} />} onClick={() => setLinkOpen(true)} data-testid="open-link-download">
+              Download a reel from a link
+            </Button>
+          )}
           <DropZone
             onFiles={(f) => upload(f)}
             title="Drop photos, videos or music — or click to browse"
@@ -309,6 +334,9 @@ export default function LibraryPage() {
                               }
                             },
                           },
+                          ...(a.kind === "video" && a.status === "ready"
+                            ? [{ label: "Use its sound as a song", icon: <Music2 size={14} />, hint: "Adds the sound to Music", onSelect: () => void soundOf(a) }]
+                            : []),
                           { label: "Move to Unfiled", icon: <FolderInput size={14} />, onSelect: () => void moveTo([a.id], null), disabled: !a.folder },
                           ...folders.filter((f) => f !== a.folder).map((f) => ({ label: `Move to ${f}`, icon: <Folder size={14} />, onSelect: () => void moveTo([a.id], f) })),
                           { separator: true, label: "" },
@@ -324,6 +352,7 @@ export default function LibraryPage() {
           {visible.length > 1 && <p className="text-center text-[11px] text-faint">Tip: drag tiles to reorder — “Library order” in the generator follows this order.</p>}
         </div>
       </div>
+      <LinkDownloadDialog open={linkOpen} onOpenChange={setLinkOpen} onAdded={() => void reload()} />
       <input
         ref={replaceInput}
         type="file"

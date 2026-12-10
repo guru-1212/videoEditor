@@ -13,6 +13,7 @@ import { markersFromAnalysis, migrateProject, TRACK_IDS, uid } from "@/lib/engin
 import { newSeed } from "@/lib/engine/random";
 import { styleCandidates } from "@/lib/engine/styles";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
+import { extractAudio, isVideoFile } from "@/lib/client/extract-audio";
 import type { Asset, BeatAnalysis, Clip, Job, Project, ProjectVersion, StyleId } from "@/lib/engine/types";
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
@@ -412,6 +413,21 @@ export const useEditor = create<Editor>()((set, get) => {
 
     async upload(files, opts = {}) {
       const done: Asset[] = [];
+      if (opts.asMusic && files.some(isVideoFile)) {
+        // A video picked as music: its sound becomes the song.
+        get().notify("Taking the sound out of the video…");
+        const out: File[] = [];
+        for (const f of files) {
+          if (!isVideoFile(f)) out.push(f);
+          else
+            try {
+              out.push(await extractAudio(f, f.name));
+            } catch (e) {
+              get().notify(`${f.name}: ${(e as Error).message}`, "error");
+            }
+        }
+        files = out;
+      }
       await Promise.all(
         files.map(async (file) => {
           const id = uid("up");

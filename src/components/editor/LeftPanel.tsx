@@ -338,7 +338,7 @@ function MusicTab() {
             </IconButton>
           </div>
         ) : null}
-        <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.audio} multiple={false} compact title={music ? "Replace music" : "Add a song"} hint={FORMATS.audio.label} />
+        <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.music} multiple={false} compact title={music ? "Replace music" : "Add a song"} hint={`${FORMATS.audio.label}, or a video: its sound is used`} />
         <Button size="sm" variant="ghost" className="w-full" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>
           Choose from library
         </Button>

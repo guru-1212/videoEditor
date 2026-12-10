@@ -207,7 +207,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           <Check size={18} className="text-ok" />
         </div>
       )}
-      <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.audio} multiple={false} title={music ? "Use a different song" : "Drop a song here or click to browse"} hint={FORMATS.audio.label} />
+      <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.music} multiple={false} title={music ? "Use a different song" : "Drop a song here or click to browse"} hint={`${FORMATS.audio.label}, or a video: its sound is used`} />
       <div className="mt-3 flex items-center gap-3">
         {library.length > 0 && (
           <Button variant="ghost" size="sm" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>

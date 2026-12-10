@@ -18,9 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * `window.ReelStudioAndroid` in the page (see src/lib/local/mode.ts and save.ts).
- * Saving streams a file in base64 pieces: videos into Movies/Reel Studio (the gallery), other
- * files (project backups) into Download/Reel Studio. The link* calls download a reference reel
- * from a link to make a template from it (LinkDownloads).
+ * Saving streams a file in base64 pieces: videos into Movies/Reel Studio (the gallery), sounds
+ * into Music/Reel Studio, other files (project backups) into Download/Reel Studio.
+ * The link* calls download a reel from a link (LinkDownloads).
  */
 class Bridge(private val activity: MainActivity) {
     private class Save(val out: OutputStream, val uri: Uri?, val file: File?, val place: String)
@@ -32,7 +32,12 @@ class Bridge(private val activity: MainActivity) {
         val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "reel.mp4" }
         val type = mime.ifBlank { "video/mp4" }
         val video = type.startsWith("video/")
-        val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+        val audio = type.startsWith("audio/")
+        val folder = when {
+            video -> Environment.DIRECTORY_MOVIES
+            audio -> Environment.DIRECTORY_MUSIC
+            else -> Environment.DIRECTORY_DOWNLOADS
+        }
         val place = if (video) "Saved to your gallery (Movies/$FOLDER)" else "Saved to $folder/$FOLDER"
         return try {
             val id = UUID.randomUUID().toString()
@@ -43,7 +48,11 @@ class Bridge(private val activity: MainActivity) {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$FOLDER")
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val collection = when {
+                    video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    audio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                }
                 val uri = activity.contentResolver.insert(collection, values) ?: return ""
                 val out = activity.contentResolver.openOutputStream(uri) ?: return ""
                 saves[id] = Save(out, uri, null, place)
