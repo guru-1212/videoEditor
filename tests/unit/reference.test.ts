@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildReferenceTemplate, detectEvents, HIST_BINS, type RefFrame, type RefMusic } from "@/lib/engine/reference";
+import { buildReferenceTemplate, detectEvents, HIST_BINS, matchReferenceSound, type RefFrame, type RefMusic } from "@/lib/engine/reference";
 import { fitToTempo, findStyle, setUserStyles, styleOf, STYLES } from "@/lib/engine/styles";
-import { generateReel } from "@/lib/engine/generator";
-import { TRACK_IDS } from "@/lib/engine/project";
+import { generateReel, patternTimeline } from "@/lib/engine/generator";
+import { markersFromAnalysis, TRACK_IDS } from "@/lib/engine/project";
 import { Rng } from "@/lib/engine/random";
-import type { AnalysisBeat } from "@/lib/engine/types";
-import { fakeProject } from "../fixtures";
+import type { AnalysisBeat, BeatAnalysis } from "@/lib/engine/types";
+import { fakeAnalysis, fakeProject } from "../fixtures";
 
 /** A made-up reel: shots of different colours, cut at `cuts`, with optional white flashes. */
 function fakeScan(o: { duration: number; cuts: number[]; fps?: number; flashes?: number[]; fadeBlack?: number[]; motion?: number; seed?: string }) {
@@ -162,5 +162,174 @@ describe("a reference template on the user's song", () => {
     setUserStyles([recipeStyle]);
     expect(findStyle("my-fit")?.recipe?.refBpm).toBe(128);
     setUserStyles([]);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Exact copies                                                        */
+/* ------------------------------------------------------------------ */
+
+/** Cut times for a pattern of shot lengths (in beats), from `first` s, at `bpm`. */
+function cutsFor(pattern: number[], bpm: number, first: number, until: number): number[] {
+  const out: number[] = [];
+  for (let t = first, k = 0; t < until; k++) {
+    out.push(Math.round(t * 1000) / 1000);
+    t += pattern[k % pattern.length] * (60 / bpm);
+  }
+  return out;
+}
+
+/** A song with a loudness curve and note starts you could recognise. */
+function songWithSound(duration: number, seed = "song"): BeatAnalysis {
+  const rng = new Rng(seed);
+  const a = fakeAnalysis(duration);
+  let v = 0.5;
+  a.energy = {
+    hop: 0.1,
+    values: Array.from({ length: Math.round(duration / 0.1) }, () => {
+      v = Math.min(1, Math.max(0, v + rng.range(-0.08, 0.08)));
+      return Math.round(v * 1000) / 1000;
+    }),
+  };
+  const onsets = [...a.beats.map((b) => b.time)];
+  for (let t = 0; t < duration; t += rng.range(0.15, 0.6)) onsets.push(Math.round(t * 1000) / 1000);
+  a.onsets = onsets.sort((x, y) => x - y).map((time) => ({ time, strength: rng.range(0.2, 1) }));
+  return a;
+}
+
+/** The reference's sound: the song from `offset` for `len` s, a little noisy. */
+function soundOf(song: BeatAnalysis, offset: number, len: number): NonNullable<RefMusic> {
+  const rng = new Rng("noise");
+  const from = Math.round(offset / 0.1);
+  const beats = song.beats.filter((b) => b.time >= offset && b.time < offset + len).map((b) => ({ ...b, time: Math.round((b.time - offset) * 1000) / 1000 }));
+  return {
+    bpm: song.bpm,
+    beats,
+    downbeats: beats.filter((b) => b.isDownbeat).map((b) => b.time),
+    sections: [{ start: 0, end: len, label: "verse", energy: 0.5 }],
+    energy: { hop: 0.1, values: song.energy.values.slice(from, from + Math.round(len / 0.1)).map((x) => Math.min(1, Math.max(0, x * 0.9 + rng.range(-0.03, 0.03)))) },
+    onsets: song.onsets.filter((o) => o.time >= offset && o.time < offset + len).map((o) => ({ time: Math.round((o.time - offset + rng.range(-0.008, 0.008)) * 1000) / 1000, strength: o.strength })),
+  };
+}
+
+describe("exact copies of a reference", () => {
+  const bpm = 120;
+  const irregular = [2, 2, 1, 3, 1, 1, 2, 4];
+
+  it("keeps the shots in beats, in order, not just a range", () => {
+    const cuts = cutsFor(irregular, bpm, 1, 19);
+    const { preset, report } = buildReferenceTemplate(fakeScan({ duration: 20, cuts, seed: "irr" }), fakeMusic(bpm, 20), { id: "my-irr", name: "Irr" });
+    expect(report.inBeats).toBe(true);
+    // Every shot after the first (which starts with the video) follows the pattern.
+    expect(report.pattern!.slice(1, 1 + irregular.length)).toEqual(irregular);
+    expect(preset.exact).toBe(true);
+    expect(preset.recipe?.pattern?.main.length).toBeGreaterThan(8);
+  });
+
+  it("takes out a steady lag between picture and sound", () => {
+    const cuts = cutsFor(irregular, bpm, 1, 19).map((t) => t + 0.06);
+    const { report } = buildReferenceTemplate(fakeScan({ duration: 20, cuts, seed: "lag" }), fakeMusic(bpm, 20), { id: "my-lag", name: "Lag" });
+    expect(report.lag).toBeGreaterThan(0.03);
+    expect(report.onBeat).toBeGreaterThan(0.9);
+    expect(report.pattern!.slice(1, 1 + irregular.length)).toEqual(irregular);
+  });
+
+  it("doubles a beat that was heard at half speed", () => {
+    // Real tempo 120 (cuts on its beats, many of them between the heard beats); heard as 60.
+    const cuts = cutsFor([1, 1, 2, 1, 3], 120, 1, 19);
+    const { report } = buildReferenceTemplate(fakeScan({ duration: 20, cuts, seed: "half" }), fakeMusic(60, 20), { id: "my-half", name: "Half" });
+    expect(report.doubled).toBe(true);
+    expect(report.bpm).toBe(120);
+    expect(report.pattern!.slice(1, 6)).toEqual([1, 1, 2, 1, 3]);
+  });
+
+  it("doesn't invent a lag or a faster beat for cuts placed freely", () => {
+    const cuts = [1.0, 2.433, 3.233, 4.933, 5.633, 7.167, 8.067, 9.8, 10.6, 12.167, 13.433, 14.833];
+    const { report, preset } = buildReferenceTemplate(fakeScan({ duration: 16, cuts, seed: "free" }), fakeMusic(124, 16), { id: "my-free", name: "Free" });
+    expect(report.doubled).toBe(false);
+    expect(report.lag).toBe(0);
+    expect(report.bpm).toBe(124);
+    // Cut times are kept as measured (to the frame), not moved.
+    preset.cues!.cuts.forEach((c, k) => expect(Math.abs(c.t - cuts[k])).toBeLessThan(0.04));
+  });
+
+  it("keeps half-beat shots", () => {
+    const cuts = cutsFor([2, 0.5, 0.5, 1, 2, 2], 100, 1.2, 20);
+    const { preset, report } = buildReferenceTemplate(fakeScan({ duration: 21, cuts, seed: "halves" }), fakeMusic(100, 21), { id: "my-hb", name: "Halves" });
+    expect(report.doubled).toBe(false);
+    expect(report.pattern!.slice(1, 7)).toEqual([2, 0.5, 0.5, 1, 2, 2]);
+    expect(preset.recipe?.main[0]).toBeLessThanOrEqual(1);
+  });
+
+  it("cuts a new song to the pattern, shot for shot, on its beats", () => {
+    const cuts = cutsFor(irregular, bpm, 1, 19);
+    const { preset } = buildReferenceTemplate(fakeScan({ duration: 20, cuts, seed: "irr" }), fakeMusic(bpm, 20), { id: "my-irr", name: "Irr" });
+    const { project, assets } = fakeProject({ duration: 60, reelLength: 20 });
+    project.style = { ...project.style, presetId: "my-irr", custom: preset };
+    const res = generateReel(project, assets, { seed: "p", styleId: "my-irr", mode: "full" });
+    const period = 0.5;
+    const starts = res.clips.filter((c) => c.trackId === TRACK_IDS.main).map((c) => c.start).sort((a, b) => a - b);
+    const lens = starts.slice(1).map((s, i) => Math.round(((s - starts[i]) / period) * 2) / 2);
+    // Somewhere in the reel the template's main pattern runs in order.
+    const main = preset.recipe!.pattern!.main;
+    const runs = lens.map((_, i) => lens.slice(i, i + 6).join(",")).filter((s) => s.split(",").length === 6);
+    const wanted = main.map((_, i) => [...main, ...main].slice(i, i + 6).join(","));
+    expect(runs.some((r) => wanted.includes(r))).toBe(true);
+    const songStart = res.generation.songStart;
+    for (const s of starts.filter((s) => s > 0.01)) expect(project.beats.some((b) => Math.abs(b.time - (s + songStart)) < 0.02)).toBe(true);
+  });
+
+  it("lays the intro pattern so it ends on the reveal", () => {
+    const style = { ...STYLES.hypeEdit, exact: true, recipe: { intro: [2, 2] as [number, number], main: [1, 1] as [number, number], pattern: { intro: [4, 2, 2], main: [1] } } };
+    const beats = Array.from({ length: 40 }, (_, i) => ({ t: i * 0.5, strength: 1, downbeat: i % 4 === 0, locked: false }));
+    const cuts = patternTimeline({ beats, duration: 19, reveal: 10, style });
+    // Backwards from 10 s: 2, 2, 4 beats (1 s, 1 s, 2 s), then again.
+    expect(cuts.filter((t) => t <= 10)).toEqual([1, 2, 4, 5, 6, 8, 9, 10]);
+    expect(cuts.filter((t) => t > 10).slice(0, 3)).toEqual([10.5, 11, 11.5]);
+  });
+});
+
+describe("the same song as the reference", () => {
+  it("finds where the reference's sound sits in the song, to a few ms", () => {
+    const song = songWithSound(90);
+    const ref = soundOf(song, 37.3, 18);
+    const cues = { hop: 0.1, sound: ref.energy.values, onsets: ref.onsets!.map((o) => o.time) };
+    const m = matchReferenceSound(cues, song);
+    expect(m).not.toBeNull();
+    expect(Math.abs(m!.offset - 37.3)).toBeLessThan(0.02);
+    expect(matchReferenceSound(cues, songWithSound(90, "another song"))).toBeNull();
+  });
+
+  it("copies the reference's cuts at the same moments of the song", () => {
+    const song = songWithSound(90);
+    const offset = 30.25; // on one of the song's beats
+    const len = 16;
+    const ref = soundOf(song, offset, len);
+    // Cuts on the beat, plus one off the beat (on a word, say).
+    const cuts = [...cutsFor([2, 1, 3, 2], 120, 1, 9), 9.83, ...cutsFor([1], 120, 11, 15.5)];
+    const { preset } = buildReferenceTemplate(fakeScan({ duration: len, cuts, seed: "same" }), ref, { id: "my-same", name: "Same" });
+    const { project, assets } = fakeProject({ duration: 90, reelLength: 30 });
+    project.analysis = song;
+    project.beats = markersFromAnalysis(song);
+    project.style = { ...project.style, presetId: "my-same", custom: preset };
+    const res = generateReel(project, assets, { seed: "s", styleId: "my-same", mode: "full" });
+    expect(res.warnings.join(" ")).toMatch(/Same song/);
+    expect(Math.abs(res.generation.songStart - offset)).toBeLessThan(0.03);
+    const starts = res.clips.filter((c) => c.trackId === TRACK_IDS.main && c.start > 0.01).map((c) => c.start + res.generation.songStart - offset);
+    expect(starts).toHaveLength(cuts.length);
+    for (let k = 0; k < cuts.length; k++) expect(Math.abs(starts[k] - cuts[k])).toBeLessThan(0.04);
+  });
+
+  it("falls back to the pattern on another song", () => {
+    const song = songWithSound(90);
+    const ref = soundOf(song, 30.25, 16);
+    const { preset } = buildReferenceTemplate(fakeScan({ duration: 16, cuts: cutsFor([2, 1, 3, 2], 120, 1, 15), seed: "other" }), ref, { id: "my-o", name: "O" });
+    const { project, assets } = fakeProject({ duration: 90, reelLength: 20 });
+    project.analysis = songWithSound(90, "a different song");
+    project.beats = markersFromAnalysis(project.analysis);
+    project.style = { ...project.style, presetId: "my-o", custom: preset };
+    const res = generateReel(project, assets, { seed: "s", styleId: "my-o", mode: "full" });
+    expect(res.warnings.join(" ")).not.toMatch(/Same song/);
+    expect(res.clips.filter((c) => c.trackId === TRACK_IDS.main).length).toBeGreaterThan(5);
   });
 });

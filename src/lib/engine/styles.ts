@@ -37,6 +37,30 @@ export interface StylePreset {
   recipe?: CutRecipe;
   /** Reel templates only: the text template that goes with it. */
   textTemplate?: string;
+  /**
+   * Templates made from a reference reel: its own timing, so the edit can be copied cut for cut
+   * (on the same song: at the same moments; on another song: the same pattern of beats).
+   */
+  cues?: ReferenceCues;
+  /** Follow the reference cut for cut (true), or only its feel: shot lengths within a range. */
+  exact?: boolean;
+}
+
+/** What a reference reel's edit looked like, moment by moment (see engine/reference.ts). */
+export interface ReferenceCues {
+  /** Length of the reference, s. */
+  duration: number;
+  /** Shot changes, s from the start, with how the shot changed and whether it was on the beat. */
+  cuts: { t: number; kind: "cut" | "whip" | "flashCut" | "dissolve" | "fadeBlack" | "fadeWhite"; onBeat: boolean }[];
+  /** Effects inside shots (flashes, zoom punches), s from the start. */
+  fx: { t: number; kind: FxKind }[];
+  /** Where the edit changes gear, s (null: it doesn't). */
+  reveal: number | null;
+  /** The reference's sound, to recognise the same song: loudness every `hop` s (0..1). */
+  hop: number;
+  sound: number[];
+  /** Its clearest note starts, s. */
+  onsets: number[];
 }
 
 /**
@@ -60,6 +84,12 @@ export interface CutRecipe {
    * song cuts in half or double time, so the shots keep the reference's speed (see fitToTempo).
    */
   refBpm?: number;
+  /**
+   * Templates made from a reference reel: its shots in beats (halves allowed), in order, before
+   * the reveal and from it. With `exact` on, a new song is cut to this pattern shot for shot: the
+   * intro pattern ends on the reveal, the main pattern repeats to the end.
+   */
+  pattern?: { intro: number[]; main: number[] };
 }
 
 const P = (p: StylePreset) => p;
@@ -613,11 +643,15 @@ export function fitToTempo(style: StylePreset, songBpm: number): StylePreset {
   if (!r?.refBpm || !(songBpm > 0)) return style;
   const factor = Math.pow(2, Math.max(-2, Math.min(2, Math.round(Math.log2(songBpm / r.refBpm)))));
   if (factor === 1) return style;
+  // Whole beats stay whole unless the template already used half beats.
+  const step = [...r.intro, ...r.main, ...(r.pattern?.intro ?? []), ...(r.pattern?.main ?? [])].some((v) => v % 1 !== 0) || factor < 1 ? 0.5 : 1;
+  const q = (v: number) => Math.max(step, Math.round((v * factor) / step) * step);
   const scale = ([a, b]: [number, number]): [number, number] => {
-    const lo = Math.max(1, Math.round(a * factor));
-    return [lo, Math.max(lo, Math.round(b * factor))];
+    const lo = q(a);
+    return [lo, Math.max(lo, q(b))];
   };
-  return { ...style, recipe: { ...r, intro: scale(r.intro), main: scale(r.main) } };
+  const pattern = r.pattern ? { intro: r.pattern.intro.map(q), main: r.pattern.main.map(q) } : undefined;
+  return { ...style, recipe: { ...r, intro: scale(r.intro), main: scale(r.main), ...(pattern ? { pattern } : {}) } };
 }
 
 /**

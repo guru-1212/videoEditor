@@ -4,7 +4,7 @@
  * frame the browser shows (brightness, colour histogram, change since the last frame), and run
  * the beat analyzer on its sound. engine/reference.ts turns that into a template.
  */
-import { HIST_BINS, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
+import { detectEvents, HIST_BINS, histDistance, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
 import { analyzeInBackground } from "@/lib/local/analyze-runner";
 import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/local/media";
 
@@ -65,7 +65,7 @@ async function measureMusic(file: Blob, signal: AbortSignal, onProgress: Progres
   for (let i = 0; i < mono.length; i += 16) sum += mono[i] * mono[i];
   if (!mono.length || Math.sqrt(sum / (mono.length / 16)) < 0.003) return null;
   const a = await analyzeInBackground(mono, SR, { sensitivity: 0.5, manualBpm: null }, (f, m) => onProgress(0.1 + f * 0.9, m || "Finding the beat"), signal);
-  return { bpm: a.bpm, beats: a.beats, downbeats: a.downbeats, sections: a.sections, energy: a.energy };
+  return { bpm: a.bpm, beats: a.beats, downbeats: a.downbeats, sections: a.sections, energy: a.energy, onsets: a.onsets };
 }
 
 /* ------------------------------------------------------------------ */
@@ -110,7 +110,8 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
       document.body.appendChild(v);
     }
 
-    const played = "requestVideoFrameCallback" in v ? await byPlaying(v, meter, end, signal, onProgress, grabThumb) : false;
+    const scanPart = (f: number) => onProgress(f * 0.9);
+    const played = "requestVideoFrameCallback" in v ? await byPlaying(v, meter, end, signal, scanPart, grabThumb) : false;
     if (!played) {
       // No frame callbacks (or the video wouldn't play): step through it instead, 10 frames a second.
       meter.reset();
@@ -119,12 +120,14 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
         await seekVideo(v, t);
         meter.add(v, t);
         grabThumb(t);
-        onProgress(t / end);
+        scanPart(t / end);
       }
     }
     if (!thumb) thumb = snapshot(v, ar);
     if (meter.frames.length < 10) throw new Error("Couldn't read the video's frames.");
-    return { frames: meter.frames, duration, thumb };
+    const frames = meter.frames.slice();
+    await sharpenCuts(v, meter, frames, played, signal, (f) => onProgress(0.9 + f * 0.1));
+    return { frames, duration, thumb };
   } finally {
     if (v) {
       closeVideo(v);
@@ -183,6 +186,43 @@ function byPlaying(v: VideoWithFrames, meter: FrameMeter, end: number, signal: A
   });
 }
 
+/**
+ * The fast pass can skip frames (a busy phone at double speed, or the 10-a-second fallback), so a
+ * cut is only known to lie somewhere between two measured frames. Find the exact frame: seek
+ * between them, halving the gap, and check which shot each point shows.
+ */
+async function sharpenCuts(v: HTMLVideoElement, meter: FrameMeter, frames: RefFrame[], played: boolean, signal: AbortSignal, onProgress: (f: number) => void) {
+  const gaps = frames
+    .slice(1)
+    .map((f, i) => f.t - frames[i].t)
+    .filter((g) => g > 0.004)
+    .sort((a, b) => a - b);
+  // One frame of the video: the shortest gaps seen while playing (assume 30 fps when stepping).
+  const frame = played && gaps.length ? Math.min(1 / 20, Math.max(1 / 60, gaps[Math.floor(gaps.length * 0.05)])) : 1 / 30;
+  const loose = detectEvents(frames)
+    .filter((e) => e.kind === "cut" || e.kind === "whip")
+    .map((e) => frames.findIndex((f) => f.t === e.t))
+    .filter((i) => i > 0 && frames[i].t - frames[i - 1].t > frame * 1.5)
+    .slice(0, 150);
+  for (let n = 0; n < loose.length; n++) {
+    if (signal.aborted) throw new Error("Cancelled");
+    const i = loose[n];
+    const before = frames[i - 1];
+    const after = frames[i];
+    let lo = before.t;
+    let hi = after.t;
+    while (hi - lo > frame * 0.75) {
+      const mid = (lo + hi) / 2;
+      await seekVideo(v, mid);
+      const h = meter.histogram(v);
+      if (histDistance(h, after.hist) < histDistance(h, before.hist)) hi = mid;
+      else lo = mid;
+    }
+    frames[i] = { ...after, t: Math.round(((lo + hi) / 2) * 1000) / 1000 };
+    onProgress((n + 1) / loose.length);
+  }
+}
+
 /** A small frame of the reference for its card (JPEG data URL). */
 function snapshot(v: HTMLVideoElement, ar: number): string | null {
   try {
@@ -217,6 +257,19 @@ class FrameMeter {
   reset() {
     this.frames.length = 0;
     this.prev = null;
+  }
+
+  /** The colour histogram of what the video shows now (not added to the frames). */
+  histogram(v: HTMLVideoElement): number[] {
+    const { w, h } = this;
+    this.ctx.drawImage(v, 0, 0, w, h);
+    const d = this.ctx.getImageData(0, 0, w, h).data;
+    const n = w * h;
+    const hist = new Array<number>(HIST_BINS).fill(0);
+    for (let p = 0; p < d.length; p += 4) {
+      hist[(Math.min(3, ((d[p] / 255) * 4) | 0) << 4) | (Math.min(3, ((d[p + 1] / 255) * 4) | 0) << 2) | Math.min(3, ((d[p + 2] / 255) * 4) | 0)]++;
+    }
+    return hist.map((c) => c / n);
   }
 
   add(v: HTMLVideoElement, t: number) {

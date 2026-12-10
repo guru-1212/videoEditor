@@ -24,7 +24,8 @@ import {
   uid,
 } from "./project";
 import { Rng } from "./random";
-import { autoStyle, fitToTempo, resolveStyle, type StylePreset } from "./styles";
+import { matchReferenceSound } from "./reference";
+import { autoStyle, fitToTempo, resolveStyle, type ReferenceCues, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { TRANSITIONS } from "./transitions";
 import type {
@@ -109,6 +110,17 @@ interface Ctx {
   colorRef: { b: number; c: number; w: number } | null;
   /** Reel templates: the moment the edit builds towards (the drop, or a bar ~⅓ in). */
   reveal: number | null;
+  /**
+   * The song is the template's reference song: the reference's cuts (how each shot changed) and
+   * effects at the same moments, covering [start, end] of the reel. Null otherwise.
+   */
+  cues: {
+    cuts: { t: number; kind: ReferenceCues["cuts"][number]["kind"] }[];
+    fx: { t: number; kind: FxKind }[];
+    start: number;
+    end: number;
+    reveal: number | null;
+  } | null;
 }
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -182,6 +194,15 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   const hasMusic = !!(project.audioAssetId && a && a.duration > 0);
   if (project.audioAssetId && !a) throw new Error("The music is still being analysed. Try again in a moment.");
 
+  const values = a?.energy.values ?? [];
+  const bpm = a?.bpm ?? 120;
+  const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
+  const styleId: StyleId = opts.styleId === "auto" ? autoStyle(bpm, meanE, opts.seed) : opts.styleId;
+  // A reference template counts in the song's beats, in half or double time when the tempos differ a lot.
+  const style = fitToTempo(resolveStyle(styleId, opts.seed, project.style.custom), bpm);
+  // The reference's own song: copy its edit at the same moments of the song.
+  const same = hasMusic && style.exact && style.cues ? matchReferenceSound(style.cues, a!) : null;
+
   let songStart = 0;
   let songEnd: number;
   let markers: BeatMarker[];
@@ -190,6 +211,10 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     if (opts.mode !== "full" && project.generation) {
       songStart = project.generation.songStart;
       songEnd = project.generation.songEnd;
+    } else if (same && project.style.songStart == null) {
+      // The part of the song the reference used.
+      songStart = r3(clamp(same.offset, 0, Math.max(0, a!.duration - 1)));
+      songEnd = r3(Math.min(a!.duration, same.offset + style.cues!.duration));
     } else {
       const w = chooseSongWindow(project);
       songStart = w.start;
@@ -212,13 +237,6 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   const sections: TSection[] = (a?.sections ?? [])
     .filter((s) => s.end > songStart && s.start < songEnd)
     .map((s) => ({ start: Math.max(0, s.start - songStart), end: Math.min(duration, s.end - songStart), label: s.label, energy: s.energy }));
-
-  const values = a?.energy.values ?? [];
-  const bpm = a?.bpm ?? 120;
-  const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
-  const styleId: StyleId = opts.styleId === "auto" ? autoStyle(bpm, meanE, opts.seed) : opts.styleId;
-  // A reference template counts in the song's beats, in half or double time when the tempos differ a lot.
-  const style = fitToTempo(resolveStyle(styleId, opts.seed, project.style.custom), bpm);
 
   // Visual signature: a small palette of transitions/motions this reel favours.
   const sig = new Rng(`${opts.seed}::signature`);
@@ -253,9 +271,61 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     energyHi: Math.max(percentile(values, 0.95), percentile(values, 0.1) + 0.05),
     colorRef: colorReference(project, pool),
     reveal: null,
+    cues: null,
   };
-  if (style.recipe) ctx.reveal = revealTime(ctx);
+  if (same) {
+    ctx.cues = placeCues(ctx, style.cues!, same.offset - songStart);
+    if (ctx.cues) warnings.push("Same song as the template's reel: its cuts are copied at the same moments.");
+  }
+  if (ctx.cues) ctx.reveal = ctx.cues.reveal;
+  else if (style.recipe) ctx.reveal = revealTime(ctx);
   return { ctx, warnings };
+}
+
+/**
+ * The reference's cuts and effects on this reel's timeline (`shift` = timeline time − reference
+ * time). Cuts that sat on the reference's beat are locked to this song's beat (or half beat), so
+ * they land on it exactly. Null when hardly any of the reference falls in the reel.
+ */
+export function placeCues(ctx: Pick<Ctx, "beats" | "duration">, cues: ReferenceCues, shift: number): Ctx["cues"] {
+  const grid: number[] = [];
+  ctx.beats.forEach((b, i) => {
+    grid.push(b.t);
+    const n = ctx.beats[i + 1];
+    if (n) grid.push((b.t + n.t) / 2);
+  });
+  const lock = (t: number) => {
+    let best = t;
+    let bd = 0.06;
+    for (const g of grid) {
+      const d = Math.abs(g - t);
+      if (d < bd) {
+        bd = d;
+        best = g;
+      }
+    }
+    return best;
+  };
+  const inside = (t: number) => t > 0.1 && t < ctx.duration - 0.1;
+  const cuts = cues.cuts
+    .map((c) => ({ t: r3(c.onBeat ? lock(c.t + shift) : c.t + shift), kind: c.kind }))
+    .filter((c) => inside(c.t))
+    .filter((c, i, all) => i === 0 || c.t - all[i - 1].t > 0.08);
+  const end = Math.min(ctx.duration, cues.duration + shift);
+  if (end - Math.max(0, shift) < Math.min(3, ctx.duration * 0.5)) return null;
+  // The reveal is one of the copied cuts.
+  let reveal: number | null = null;
+  if (cues.reveal != null) {
+    const want = cues.reveal + shift;
+    for (const c of cuts) if (Math.abs(c.t - want) < 0.15 && (reveal == null || Math.abs(c.t - want) < Math.abs(reveal - want))) reveal = c.t;
+  }
+  return {
+    cuts,
+    fx: cues.fx.map((f) => ({ t: r3(f.t + shift), kind: f.kind })).filter((f) => inside(f.t)),
+    start: Math.max(0, shift),
+    end,
+    reveal,
+  };
 }
 
 /**
@@ -359,15 +429,93 @@ export function isBigBeat(ctx: Pick<Ctx, "beats">, t: number): boolean {
 /* Cut planning                                                        */
 /* ------------------------------------------------------------------ */
 
+const patternCache = new WeakMap<Ctx, number[]>();
+
+/**
+ * A reference template's shots laid on this song, shot for shot, over the whole reel: counted in
+ * the song's half beats from the reveal, the intro pattern backwards (so it ends on the reveal)
+ * and the main pattern forwards, each repeated as needed. Without a reveal, from the first beat.
+ */
+export function patternTimeline(ctx: Pick<Ctx, "beats" | "duration" | "reveal" | "style">): number[] {
+  const p = ctx.style.recipe?.pattern;
+  const beats = ctx.beats.map((b) => b.t);
+  if (!p?.main.length || beats.length < 2) return [];
+  // The grid in half beats, carried on past the last beat at its pace.
+  const at = (i: number): number => {
+    const k = Math.floor(i / 2);
+    const n = beats.length;
+    const beat = (j: number) => (j < n ? beats[j] : beats[n - 1] + (j - n + 1) * (beats[n - 1] - beats[n - 2]));
+    if (k < 0) return beats[0] + (i / 2) * (beats[1] - beats[0]);
+    return i % 2 === 0 ? beat(k) : (beat(k) + beat(k + 1)) / 2;
+  };
+  const steps = (v: number) => Math.max(1, Math.round(v * 2));
+  const nearestIdx = (t: number) => {
+    let best = 0;
+    for (let i = 0; i <= beats.length * 2; i++) if (Math.abs(at(i) - t) < Math.abs(at(best) - t)) best = i;
+    return best;
+  };
+  const out: number[] = [];
+  const end = ctx.duration;
+  let fwdIdx: number;
+  let fwdSeq: number[];
+  if (ctx.reveal != null) {
+    const r = nearestIdx(ctx.reveal);
+    out.push(at(r));
+    const back = p.intro.length ? p.intro : p.main;
+    for (let i = r, k = back.length - 1; ; k = (k - 1 + back.length) % back.length) {
+      i -= steps(back[k]);
+      const t = at(i);
+      if (t <= 0.15) break;
+      out.push(t);
+    }
+    fwdIdx = r;
+    fwdSeq = p.main;
+  } else {
+    fwdIdx = Math.max(0, nearestIdx(0));
+    fwdSeq = [...p.intro, ...p.main];
+  }
+  // Forward: play the sequence once, then keep repeating the main pattern.
+  const introLen = fwdSeq.length - p.main.length;
+  for (let i = fwdIdx, k = 0; k < 4000; k++) {
+    const v = k < fwdSeq.length ? fwdSeq[k] : p.main[(k - introLen) % p.main.length];
+    i += steps(v);
+    const t = at(i);
+    if (t >= end - 0.15) break;
+    out.push(t);
+  }
+  return out.map(r3).sort((x, y) => x - y);
+}
+
+/** Cut points of a gap from the template's pattern (plus any beat the user locked). */
+function patternGapCuts(ctx: Ctx, gapStart: number, gapEnd: number): number[] {
+  let all = patternCache.get(ctx);
+  if (!all) {
+    all = patternTimeline(ctx);
+    patternCache.set(ctx, all);
+  }
+  const locked = ctx.beats.filter((b) => b.locked).map((b) => b.t);
+  const half = beatPeriod(ctx, gapStart) * 0.5;
+  const inner = [...all.filter((t) => !locked.some((l) => Math.abs(l - t) < half)), ...locked]
+    .filter((t) => t > gapStart + 0.2 && t < gapEnd - 0.2)
+    .sort((x, y) => x - y);
+  return [r3(gapStart), ...inner.map(r3), r3(gapEnd)];
+}
+
 /** Plan cut points in [gapStart, gapEnd]. Returns boundaries including both ends. */
 export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): number[] {
   const { style } = ctx;
   const recipe = style.recipe;
+  if (style.exact && recipe?.pattern?.main.length) return patternGapCuts(ctx, gapStart, gapEnd);
   // Templates count shots in beats; the shortest shot sets how close cuts may come.
   const shortestBeats = recipe ? Math.min(recipe.intro[0], recipe.main[0]) : 0;
   const minLen = recipe ? Math.max(0.25, (shortestBeats - 0.5) * beatPeriod(ctx, gapStart)) : Math.max(0.28, style.pace.min * 0.9);
   const cuts = [r3(gapStart)];
   if (gapEnd - gapStart < minLen * 1.2) return [r3(gapStart), r3(gapEnd)];
+  // Templates with half-beat shots may also cut halfway between two beats.
+  const halfBeats: TBeat[] =
+    recipe && shortestBeats < 1
+      ? ctx.beats.slice(1).map((b, i) => ({ t: r3((ctx.beats[i].t + b.t) / 2), strength: Math.min(b.strength, ctx.beats[i].strength) * 0.5, downbeat: false, locked: false }))
+      : [];
 
   /** Shot length (s) wanted at `pos`, its bounds, from the style's pace or the template's beats. */
   const paceAt = (pos: number, e: number) => {
@@ -416,7 +564,7 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
     const forcedInReach = nextForced != null && nextForced <= pos + maxLen * 1.15;
     if (forcedInReach) hi = Math.min(hi, nextForced!);
 
-    const cands: { t: number; strength: number; downbeat: boolean; boost: number }[] = ctx.beats
+    const cands: { t: number; strength: number; downbeat: boolean; boost: number }[] = [...ctx.beats, ...halfBeats]
       .filter((b) => b.t >= lo - 1e-6 && b.t <= hi + 1e-6 && b.t < gapEnd - 1e-6)
       .map((b) => ({ t: b.t, strength: b.strength, downbeat: b.downbeat, boost: b.locked ? 25 : 1 }));
     if (forcedInReach && !cands.some((c) => Math.abs(c.t - nextForced!) < 1e-3)) {
@@ -494,6 +642,14 @@ export function planContinuous(ctx: Ctx, gapStart: number, gapEnd: number, rng: 
 /** Cut points (and, for one-take styles, the media) for a stretch of the main track. */
 function planGap(ctx: Ctx, a: number, b: number, rng: Rng): { cuts: number[]; media?: Asset[] } {
   if (ctx.style.continuous) return planContinuous(ctx, a, b, rng);
+  // The reference's own song: its cuts, at the same moments (past the reference's end, its pattern).
+  if (ctx.cues) {
+    const cuts = [r3(a), ...ctx.cues.cuts.map((c) => c.t).filter((t) => t > a + 0.15 && t < b - 0.15)];
+    const last = cuts[cuts.length - 1];
+    if (b - Math.max(last, ctx.cues.end) > 1) cuts.push(...planCuts(ctx, last, b, rng).slice(1));
+    else cuts.push(r3(b));
+    return { cuts };
+  }
   // Before → after: the first shot holds from the start until the reveal.
   const r = ctx.reveal;
   if (ctx.style.recipe?.holdIntro && r != null && a < 0.01 && r > a + 1 && r < b - 0.5) {
@@ -618,6 +774,9 @@ function chooseTransition(
   const prevDur = prev.slot.end - prev.slot.start;
   const dur = slot.end - slot.start;
   const minDur = Math.min(prevDur, dur);
+  // Same song as the reference: the shot changes the way it did there.
+  const cue = ctx.cues?.cuts.find((c) => Math.abs(c.t - slot.start) < 0.02);
+  if (cue) return cueTransition(ctx, rng, cue.kind, prevDur - prev.halfIn, dur, slot);
   // Small beats: a clean cut. Transitions go on the big beats (and where the song changes).
   const big = isBigBeat(ctx, slot.start);
   if (!big && !slot.sectionStart) return null;
@@ -646,6 +805,19 @@ function chooseTransition(
   d = half * 2;
   if (d < 0.12) return null;
   return { type, duration: r3(d), easing: info.easing, intensity: r3(clamp(0.7 + e * 0.5, 0.6, 1.2)) };
+}
+
+/** The transition for a reference cut: a plain cut stays a cut; the rest keep their kind. */
+function cueTransition(ctx: Ctx, rng: Rng, kind: ReferenceCues["cuts"][number]["kind"], prevRoom: number, dur: number, slot: Slot): TransitionSpec | null {
+  if (kind === "cut") return null;
+  const whips = (["whipLeft", "whipRight", "zoomBlur"] as TransitionType[]).filter((t) => (ctx.style.transitions[t] ?? 0) > 0);
+  const type: TransitionType =
+    kind === "dissolve" ? "crossfade" : kind === "flashCut" ? "flash" : kind === "whip" ? (whips.length ? rng.pick(whips) : "whipLeft") : kind;
+  const info = TRANSITIONS[type];
+  const half = Math.min((info.beats * beatPeriod(ctx, slot.start) * ctx.style.transitionLength) / 2, dur * 0.45, prevRoom - 0.04);
+  if (half * 2 < 0.12) return null;
+  const e = slot.energy;
+  return { type, duration: r3(half * 2), easing: info.easing, intensity: r3(clamp(0.7 + e * 0.5, 0.6, 1.2)) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -865,6 +1037,11 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
   // Templates: their effect always hits on the reveal.
   if (recipe?.revealFx && ctx.reveal != null && ctx.reveal >= from && ctx.reveal < to) {
     place(ctx.reveal, recipe.revealFx, 1, true);
+  }
+  // Same song as the reference: its flashes and punches at the same moments, and no others.
+  if (ctx.cues) {
+    for (const f of ctx.cues.fx) if (f.t >= from && f.t < to) place(f.t, f.kind, E(ctx, f.t), true);
+    if (ctx.cues.end >= to - 0.5) return out;
   }
   // Guaranteed hit at the first big drop.
   const drop = ctx.sections.find((s) => s.start > 0.5 && s.start >= from && s.start < to && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"));

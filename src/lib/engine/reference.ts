@@ -10,7 +10,7 @@
  * on the reveal, beat effects), so it re-fits any song: see CutRecipe and fitToTempo in styles.ts.
  */
 import type { BeatAnalysis, FxKind, LookId, MotionPreset, TransitionType } from "./types";
-import type { CutRecipe, StylePreset } from "./styles";
+import type { CutRecipe, ReferenceCues, StylePreset } from "./styles";
 
 /** Colour histogram size: 4 levels each of R, G and B. */
 export const HIST_BINS = 64;
@@ -42,7 +42,7 @@ export interface ReferenceScan {
 }
 
 /** The reference's music, as the beat analyzer found it (null: no sound, or no beat). */
-export type RefMusic = Pick<BeatAnalysis, "bpm" | "beats" | "downbeats" | "sections" | "energy"> | null;
+export type RefMusic = (Pick<BeatAnalysis, "bpm" | "beats" | "downbeats" | "sections" | "energy"> & Partial<Pick<BeatAnalysis, "onsets">>) | null;
 
 export type RefEventKind =
   /** Shot changes. */
@@ -85,6 +85,12 @@ export interface ReferenceReport {
   letterbox: boolean;
   /** Templates in beats follow the song; without a usable beat the shots are kept in seconds. */
   inBeats: boolean;
+  /** The shots in beats, in order (null: not in beats). */
+  pattern: number[] | null;
+  /** How far the picture was behind the sound (s), corrected before counting beats. */
+  lag: number;
+  /** The beat finder counted at half speed; the beat was doubled. */
+  doubled: boolean;
   warnings: string[];
 }
 
@@ -340,7 +346,7 @@ export function measureMotion(frames: RefFrame[], events: RefEvent[]): number {
 /* ------------------------------------------------------------------ */
 
 /** Shot lengths a template uses, in beats. */
-const BEAT_STEPS = [1, 2, 3, 4, 6, 8, 12, 16];
+const BEAT_STEPS = [0.5, 1, 2, 3, 4, 6, 8, 12, 16];
 function toStep(beats: number): number {
   let best = BEAT_STEPS[0];
   for (const s of BEAT_STEPS) if (Math.abs(Math.log(s / beats)) < Math.abs(Math.log(best / Math.max(beats, 0.01)))) best = s;
@@ -370,6 +376,188 @@ function musicDrop(music: NonNullable<RefMusic>): number | null {
 interface Shot {
   start: number;
   end: number;
+}
+
+/** Where time t sits on a beat grid, in beats (fractional), carrying on past either end. */
+export function beatPosition(beats: number[], t: number): number {
+  const n = beats.length;
+  if (n < 2) return 0;
+  if (t <= beats[0]) return (t - beats[0]) / (beats[1] - beats[0]);
+  if (t >= beats[n - 1]) return n - 1 + (t - beats[n - 1]) / (beats[n - 1] - beats[n - 2]);
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (beats[m] <= t) lo = m;
+    else hi = m;
+  }
+  return lo + (t - beats[lo]) / (beats[hi] - beats[lo]);
+}
+
+/** Distance (s) from t to the nearest time in a sorted list. */
+function nearestGap(sorted: number[], t: number): { d: number; at: number } {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (sorted[m] <= t) lo = m;
+    else hi = m;
+  }
+  const a = sorted[lo];
+  const b = sorted[hi];
+  return Math.abs(t - a) <= Math.abs(t - b) ? { d: t - a, at: a } : { d: t - b, at: b };
+}
+
+export interface BeatGrid {
+  beats: number[];
+  bpm: number;
+  /** The picture's lag behind the sound (s): subtract it from cut times. */
+  lag: number;
+  /** The beat finder counted at half speed; the grid has the in-between beats added. */
+  doubled: boolean;
+}
+
+/**
+ * Line the cuts up with the music's beat:
+ * - a steady lag (the picture a little behind or ahead of the sound, from how the video was saved
+ *   or measured) is found from the cuts near a beat and taken out;
+ * - when many cuts land halfway between the beats the beat finder heard, the song really moves
+ *   twice as fast: those halves become beats.
+ */
+export function fitBeatGrid(beats: number[], bpm: number, cuts: number[]): BeatGrid {
+  if (beats.length < 2 || !cuts.length) return { beats, bpm, lag: 0, doubled: false };
+  const period = 60 / bpm;
+  // Only an edit that clearly follows the beat shows a lag: most cuts near a beat, all off by
+  // about the same amount. Cuts placed freely would make up a lag that isn't there.
+  const near = cuts.map((t) => nearestGap(beats, t).d).filter((d) => Math.abs(d) <= Math.min(0.15, period * 0.3));
+  let lag = 0;
+  if (near.length >= 4 && near.length >= cuts.length * 0.6) {
+    const m = median(near);
+    const spread = median(near.map((d) => Math.abs(d - m)));
+    if (Math.abs(m) >= 0.015 && spread <= 0.025) lag = clamp(m, -0.12, 0.12);
+  }
+  const fixed = cuts.map((t) => t - lag);
+  // Double only on clear evidence: nearly every cut on a beat or exactly halfway, a fair share
+  // halfway, and a tempo that stays believable.
+  const tight = Math.min(0.04, period * 0.08);
+  const mids = beats.slice(1).map((b, i) => (b + beats[i]) / 2);
+  const whole = fixed.filter((t) => Math.abs(nearestGap(beats, t).d) <= tight).length;
+  const half = mids.length ? fixed.filter((t) => Math.abs(nearestGap(mids, t).d) <= tight).length : 0;
+  if (bpm * 2 <= 200 && half >= 3 && half >= 0.35 * (whole + half) && whole + half >= 0.75 * fixed.length) {
+    const doubled: number[] = [];
+    beats.forEach((b, i) => {
+      doubled.push(b);
+      if (i < mids.length) doubled.push(mids[i]);
+    });
+    return { beats: doubled, bpm: bpm * 2, lag, doubled: true };
+  }
+  return { beats, bpm, lag, doubled: false };
+}
+
+/** Resample a curve from one hop to another (nearest earlier value). */
+function resample(values: number[], from: number, to: number): number[] {
+  if (Math.abs(from - to) < 1e-6) return values;
+  const n = Math.floor((values.length * from) / to);
+  return Array.from({ length: n }, (_, i) => values[Math.min(values.length - 1, Math.floor((i * to) / from))]);
+}
+
+export interface SoundMatch {
+  /** Song time = reference time + offset. */
+  offset: number;
+  /** How alike the two sounds are where they overlap, 0..1. */
+  score: number;
+  /** Share of the reference's note starts found in the song at that offset (null: none kept). */
+  onsets: number | null;
+}
+
+/**
+ * Is the user's song the reference's song? Slide the reference's loudness along the song's and
+ * take the place they line up best, then fine-tune it on the note starts (to a few ms). Null when
+ * the two aren't the same music (another song, a sped-up version, or talking over it).
+ */
+export function matchReferenceSound(
+  cues: Pick<ReferenceCues, "hop" | "sound" | "onsets">,
+  song: { energy: { hop: number; values: number[] }; onsets?: { time: number }[] },
+): SoundMatch | null {
+  const hop = song.energy.hop;
+  if (!(hop > 0) || !(cues.hop > 0) || !cues.sound.length) return null;
+  const ref = resample(cues.sound, cues.hop, hop);
+  const s = song.energy.values;
+  const N = ref.length;
+  const M = s.length;
+  if (N < 30 || M < 30) return null;
+  const refMean = mean(ref);
+  if (Math.sqrt(mean(ref.map((v) => (v - refMean) ** 2))) < 0.03) return null; // flat: nothing to recognise
+
+  // Most of the reference must lie inside the song.
+  const minOverlap = Math.max(30, Math.round(N * 0.85));
+  const scores: { k: number; ncc: number }[] = [];
+  for (let k = minOverlap - N; k <= M - minOverlap; k++) {
+    const i0 = Math.max(0, -k);
+    const i1 = Math.min(N, M - k);
+    const n = i1 - i0;
+    if (n < minOverlap) continue;
+    let sa = 0;
+    let sb = 0;
+    let saa = 0;
+    let sbb = 0;
+    let sab = 0;
+    for (let i = i0; i < i1; i++) {
+      const a = ref[i];
+      const b = s[i + k];
+      sa += a;
+      sb += b;
+      saa += a * a;
+      sbb += b * b;
+      sab += a * b;
+    }
+    const va = saa - (sa * sa) / n;
+    const vb = sbb - (sb * sb) / n;
+    if (va <= 1e-9 || vb <= 1e-9) continue;
+    scores.push({ k, ncc: (sab - (sa * sb) / n) / Math.sqrt(va * vb) });
+  }
+  // The best few places, at least 2 s apart (a chorus can come back; any of them will do).
+  const peaks: { k: number; ncc: number }[] = [];
+  for (const c of [...scores].sort((a, b) => b.ncc - a.ncc)) {
+    if (c.ncc < 0.6 || peaks.length >= 4) break;
+    if (peaks.every((p) => Math.abs(p.k - c.k) * hop >= 2)) peaks.push(c);
+  }
+  if (!peaks.length) return null;
+
+  const songOnsets = (song.onsets ?? []).map((o) => o.time).sort((a, b) => a - b);
+  if (cues.onsets.length < 8 || songOnsets.length < 8) {
+    // Nothing finer to go on: only a very close loudness match counts.
+    const p = peaks[0];
+    return p.ncc >= 0.92 ? { offset: Math.round(p.k * hop * 1000) / 1000, score: r2(p.ncc), onsets: null } : null;
+  }
+
+  // Loudness alone can look alike between songs. The note starts decide, and place it to a few
+  // ms: most of the reference's must line up with the song's, clearly more than chance would.
+  const WINDOW = 0.035;
+  const hits = (shift: number) => cues.onsets.filter((t) => Math.abs(nearestGap(songOnsets, t + shift).d) <= WINDOW).length;
+  let best: SoundMatch | null = null;
+  for (const p of peaks) {
+    const base = p.k * hop;
+    let shift = base;
+    let most = -1;
+    for (let d = -hop * 1.5; d <= hop * 1.5 + 1e-9; d += 0.005) {
+      const h = hits(base + d);
+      if (h > most || (h === most && Math.abs(d) < Math.abs(shift - base))) {
+        most = h;
+        shift = base + d;
+      }
+    }
+    const share = most / cues.onsets.length;
+    // How often a note start would line up by chance, from how busy the song is there.
+    const from = Math.max(0, shift);
+    const to = Math.min(songOnsets[songOnsets.length - 1], shift + N * hop);
+    const density = songOnsets.filter((t) => t >= from && t <= to).length / Math.max(1, to - from);
+    const chance = 1 - Math.exp(-density * WINDOW * 2);
+    if (share >= Math.max(0.5, chance + 0.3) && (!best || share > (best.onsets ?? 0))) {
+      best = { offset: Math.round(shift * 1000) / 1000, score: r2(p.ncc), onsets: r2(share) };
+    }
+  }
+  return best;
 }
 
 /**
@@ -413,24 +601,48 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
   const timed = shots.length > 2 ? shots.slice(0, -1) : shots;
   const secs = timed.map((s) => s.end - s.start);
 
-  const beats = (music?.beats ?? []).map((b) => b.time);
-  const bpm = music && music.bpm > 0 && beats.length >= 8 ? music.bpm : null;
+  const heard = (music?.beats ?? []).map((b) => b.time).sort((a, b) => a - b);
+  const heardBpm = music && music.bpm > 0 && heard.length >= 8 ? music.bpm : null;
   if (!music) warnings.push("No music found in this video: the shot lengths are kept in seconds.");
-  else if (!bpm) warnings.push("No steady beat in this video's music: the shot lengths are kept in seconds.");
+  else if (!heardBpm) warnings.push("No steady beat in this video's music: the shot lengths are kept in seconds.");
+  // Line the cuts up with the beat: take out the picture's lag, fix a beat heard at half speed.
+  const grid = heardBpm ? fitBeatGrid(heard, heardBpm, changes.map((e) => e.t)) : { beats: heard, bpm: 0, lag: 0, doubled: false };
+  const beats = grid.beats;
+  const bpm = heardBpm ? grid.bpm : null;
   const period = bpm ? 60 / bpm : 0;
+  const lagged = (t: number) => t - grid.lag;
 
-  // How tightly the cuts sit on the beat.
+  // How tightly the cuts sit on the beat (or exactly halfway between two).
   let onBeat: number | null = null;
+  const tol = clamp(period * 0.22, 0.08, 0.15);
+  const halfTol = Math.min(0.04, period * 0.08);
+  /** On the beat, loosely (for the share of cuts on the beat), or tightly (to lock it to the beat). */
+  const isOnBeat = (t: number, tight = false) => {
+    if (!bpm) return false;
+    const p = beatPosition(beats, lagged(t));
+    const off = Math.abs(p - Math.round(p * 2) / 2) * period;
+    const whole = Number.isInteger(Math.round(p * 2) / 2);
+    if (tight) return off <= (whole ? Math.min(0.05, period * 0.12) : halfTol);
+    return whole ? off <= tol : off <= halfTol;
+  };
   if (bpm && changes.length) {
-    const tol = clamp(period * 0.22, 0.08, 0.15);
-    const hits = changes.filter((e) => beats.some((b) => Math.abs(b - e.t) <= tol)).length;
-    onBeat = hits / changes.length;
+    onBeat = changes.filter((e) => isOnBeat(e.t)).length / changes.length;
     if (onBeat < 0.4) warnings.push("The cuts in this video don't follow its beat closely; the template follows yours loosely too.");
   }
   const inBeats = !!bpm && (onBeat ?? 1) >= 0.4;
 
+  // Shot lengths in beats, counted on the grid: each cut locked to its nearest half beat, so small
+  // timing errors don't add up and tempo drift in the reference doesn't stretch the count.
+  const qPos = (t: number) => Math.round(beatPosition(beats, lagged(t)) * 2) / 2;
+  const beatLens = inBeats
+    ? timed.map((s, k) => {
+        const a = k === 0 ? beatPosition(beats, lagged(s.start)) : qPos(s.start);
+        return Math.max(0.5, Math.round((qPos(s.end) - a) * 2) / 2);
+      })
+    : [];
+
   // The edit's structure: a held first shot, or a change of pace at a reveal.
-  const lens = inBeats ? secs.map((s) => s / period) : secs;
+  const lens = inBeats ? beatLens : secs;
   const rest = lens.slice(1);
   const holdIntro = shots.length >= 4 && lens[0] >= (inBeats ? 4 : 2) && lens[0] >= 2.5 * median(rest);
   let revealIdx: number | null = holdIntro ? 1 : gearChange(lens);
@@ -458,6 +670,11 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     const mainLens = lens.slice(Math.min(k, lens.length - 1));
     const main = range(mainLens.length ? mainLens : lens);
     const intro: [number, number] = holdIntro ? [Math.max(4, toStep(lens[0] * 0.5)), Math.max(8, toStep(lens[0]))] : introLens.length ? range(introLens) : main;
+    // Shot for shot: before the reveal (ending on it) and from it (repeated to the end).
+    const cap = (v: number[]) => v.slice(0, 96);
+    const pattern =
+      revealIdx != null ? { intro: cap(holdIntro ? [lens[0]] : lens.slice(0, revealIdx)), main: cap(lens.slice(revealIdx)) } : { intro: [], main: cap(lens) };
+    if (!pattern.main.length) pattern.main = cap(lens);
     recipe = {
       intro,
       main,
@@ -465,8 +682,26 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
       ...(revealFx ? { revealFx } : {}),
       ...([...flashes, ...punches].filter(beforeReveal).length >= 2 ? { introFx: true } : {}),
       refBpm: Math.round(bpm! * 10) / 10,
+      ...(pattern.main.length ? { pattern } : {}),
     };
   }
+
+  // The edit moment by moment, to copy it exactly when the user's song is this song.
+  const ms = (t: number) => Math.round(lagged(t) * 1000) / 1000;
+  const cues: ReferenceCues = {
+    duration: r2(scan.duration),
+    cuts: changes.map((e) => ({ t: ms(e.t), kind: e.kind as ReferenceCues["cuts"][number]["kind"], onBeat: isOnBeat(e.t, true) })),
+    fx: [...flashes.map((e) => ({ t: ms(e.t), kind: "flash" as FxKind })), ...punches.map((e) => ({ t: ms(e.t), kind: "zoomPunch" as FxKind }))].sort((a, b) => a.t - b.t),
+    reveal: reveal == null ? null : ms(reveal),
+    hop: music?.energy.hop ?? 0.1,
+    sound: (music?.energy.values ?? []).slice(0, Math.ceil(scan.duration / (music?.energy.hop || 0.1)) + 1).map(r2),
+    onsets: [...(music?.onsets ?? [])]
+      .filter((o) => o.time <= scan.duration)
+      .sort((a, b) => b.strength - a.strength)
+      .slice(0, 400)
+      .map((o) => Math.round(o.time * 1000) / 1000)
+      .sort((a, b) => a - b),
+  };
 
   // Transitions: how often the shot change is more than a plain cut, and which kinds.
   const count = (k: RefEventKind) => changes.filter((e) => e.kind === k).length;
@@ -549,6 +784,8 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
         : { font: "Montserrat", animation: "slideUp", weight: 900, uppercase: false, letterSpacing: 0 },
     ...(recipe ? { recipe } : {}),
     textTemplate: "none",
+    cues,
+    exact: true,
   };
 
   const transitionsCount: Partial<Record<RefEventKind, number>> = {};
@@ -559,7 +796,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     medianShot: r2(mid),
     bpm: bpm ? Math.round(bpm) : null,
     onBeat: onBeat == null ? null : r2(onBeat),
-    medianBeats: bpm ? r2(median(secs) / period) : null,
+    medianBeats: bpm ? r2(inBeats ? median(beatLens) : median(secs) / period) : null,
     reveal: reveal == null ? null : r2(reveal),
     holdIntro,
     flashes: flashes.length,
@@ -569,15 +806,31 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     look: pic.look,
     letterbox: pic.letterbox,
     inBeats,
+    pattern: inBeats ? beatLens : null,
+    lag: r2(grid.lag),
+    doubled: grid.doubled,
     warnings,
   };
   return { preset, report, events };
 }
 
+/** "every beat", "every half beat", "every 2 beats", "every ½–1 beats". */
+export function everyBeats([a, b]: [number, number]): string {
+  const n = (v: number) => (v === 0.5 ? "½" : v % 1 ? String(v).replace(".5", "½") : String(v));
+  if (a === b) return a === 1 ? "every beat" : a === 0.5 ? "every half beat" : `every ${n(a)} beats`;
+  return `every ${n(a)}–${n(b)} beats`;
+}
+
+/** A shot-by-shot pattern in words: "2 · 2 · 1 · ½ · ½ …". */
+export function patternText(p: number[], max = 12): string {
+  const n = (v: number) => (v === 0.5 ? "½" : v % 1 ? String(v).replace(".5", "½") : String(v));
+  return p.slice(0, max).map(n).join(" · ") + (p.length > max ? " …" : "");
+}
+
 /** The template in words, for its card. */
 function describe(o: { recipe?: CutRecipe; mid: number; transitions: RefEvent[]; flashes: number; punches: number; look: LookId; holdIntro: boolean; source?: string }): string {
   const parts: string[] = [];
-  const every = ([a, b]: [number, number]) => (a === b && a === 1 ? "every beat" : a === b ? `every ${a} beats` : `every ${a}–${b} beats`);
+  const every = everyBeats;
   if (o.recipe) {
     const r = o.recipe;
     if (r.holdIntro) parts.push(`Holds the first shot, then cuts ${every(r.main)}`);

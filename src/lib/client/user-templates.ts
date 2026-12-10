@@ -27,8 +27,13 @@ interface UserTemplatesState {
   templates: UserTemplate[];
   add: (t: UserTemplate) => void;
   rename: (id: string, name: string) => void;
+  /** Follow the reference cut for cut, or only its feel. */
+  setExact: (id: string, exact: boolean) => void;
   remove: (id: string) => void;
 }
+
+/** Can this template copy its reference exactly (made since exact copies came in)? */
+export const canBeExact = (p: StylePreset) => !!(p.cues || p.recipe?.pattern);
 
 export const newUserStyleId = (): UserStyleId => `my-${nanoid(10)}`;
 
@@ -39,6 +44,7 @@ export const useUserTemplates = create<UserTemplatesState>()(
       add: (t) => set((s) => ({ templates: [t, ...s.templates.filter((x) => x.preset.id !== t.preset.id)] })),
       rename: (id, name) =>
         set((s) => ({ templates: s.templates.map((t) => (t.preset.id === id ? { ...t, preset: { ...t.preset, name: name.trim() || t.preset.name } } : t)) })),
+      setExact: (id, exact) => set((s) => ({ templates: s.templates.map((t) => (t.preset.id === id ? { ...t, preset: { ...t.preset, exact } } : t)) })),
       remove: (id) => set((s) => ({ templates: s.templates.filter((t) => t.preset.id !== id) })),
     }),
     { name: "reel-my-templates", version: 1 },

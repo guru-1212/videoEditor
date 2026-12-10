@@ -157,6 +157,14 @@ Browser (Next.js + React)                  Local server (same machine / one cont
 - [x] Links: yt-dlp on the phone (youtubedl-android, no ffmpeg: picture and sound are fetched
       separately when a site splits them); it updates itself once when a site changed. This
       is the app's only internet use (INTERNET permission added for it)
+- [x] Exact copies ("Follow exactly", the default; "Same feel" keeps the older range-based cutting):
+  - Same song as the reference: its sound is recognised in the user's song (loudness curve, then
+    note starts to a few ms; `matchReferenceSound`), the reel uses that part of the song and the
+    reference's cuts, transitions and flashes land at the same moments (`placeCues`)
+  - Another song: the reference's shots in beats, in order (half beats allowed), laid on the
+    song's beats: the intro pattern ends on the reveal, the main pattern repeats (`patternTimeline`)
+  - Measuring: cuts locked to the beat grid, a steady picture/sound lag taken out, a beat heard
+    at half speed doubled (`fitBeatGrid`), and each cut found to the frame after the fast pass
 
 ## Free deployment note
 

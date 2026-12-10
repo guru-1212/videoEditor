@@ -5,16 +5,17 @@ import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
-import { useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
+import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
 import { styleScene } from "@/lib/client/demo";
 import { LOOKS } from "@/lib/engine/looks";
+import { patternText } from "@/lib/engine/reference";
 import { PLAIN_STYLE_IDS, STYLES, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { getTextTemplate, TEXT_TEMPLATES } from "@/lib/engine/text-templates";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { LookId, StyleId, TransitionType } from "@/lib/engine/types";
 import { Badge, Button, IconButton, Menu, Spinner, TextInput, Toggle } from "@/components/ui";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { CreateFromReel, recipeLabel } from "@/components/templates/CreateFromReel";
+import { CreateFromReel, ExactChoice, recipeLabel } from "@/components/templates/CreateFromReel";
 
 const top = <T extends string>(w: Partial<Record<T, number>>, n: number) =>
   (Object.entries(w) as [T, number][]).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
@@ -260,7 +261,7 @@ function MyTemplates({ busy, onUse }: { busy: string | null; onUse: (id: StyleId
 }
 
 function MyTemplateCard({ t, busy, highlight, autoplay, onUse }: { t: UserTemplate; busy: string | null; highlight: boolean; autoplay: boolean; onUse: () => void }) {
-  const { rename, remove } = useUserTemplates();
+  const { rename, remove, setExact } = useUserTemplates();
   const [editing, setEditing] = useState(false);
   const s = t.preset;
   return (
@@ -314,7 +315,8 @@ function MyTemplateCard({ t, busy, highlight, autoplay, onUse }: { t: UserTempla
         <div className="mt-3 space-y-1.5 text-[11px] text-muted">
           {s.recipe && (
             <div className="flex items-center gap-1.5">
-              <Gauge size={12} className="shrink-0" /> {recipeLabel(s.recipe)}
+              <Gauge size={12} className="shrink-0" />
+              {s.exact !== false && t.report.pattern?.length ? `Shot by shot: ${patternText(t.report.pattern, 8)}` : recipeLabel(s.recipe)}
             </div>
           )}
           <div className="flex items-center gap-1.5">
@@ -325,6 +327,11 @@ function MyTemplateCard({ t, busy, highlight, autoplay, onUse }: { t: UserTempla
             <span className="min-w-0 truncate">From {t.source.label}</span>
           </div>
         </div>
+        {canBeExact(s) && (
+          <div className="mt-2" data-testid="exact-choice">
+            <ExactChoice size="sm" value={s.exact !== false} onChange={(v) => setExact(s.id, v)} />
+          </div>
+        )}
         <Button
           size="sm"
           variant="primary"

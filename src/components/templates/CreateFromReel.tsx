@@ -1,23 +1,39 @@
 "use client";
-import { AlertTriangle, Check, Clapperboard, Film, Link2, Music2, Palette, Sparkles, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Check, Clapperboard, Film, Gauge, Link2, Music2, Palette, Sparkles, Upload, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { downloadLink, findLink, linkDownloadAvailable, useLinkDownloads } from "@/lib/client/link-download";
 import { scanReference } from "@/lib/client/reference-scan";
 import { newUserStyleId, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
 import { LOOKS } from "@/lib/engine/looks";
-import { buildReferenceTemplate, type ReferenceReport } from "@/lib/engine/reference";
+import { buildReferenceTemplate, everyBeats, patternText, type ReferenceReport } from "@/lib/engine/reference";
 import { styleScene } from "@/lib/client/demo";
 import type { CutRecipe, StylePreset } from "@/lib/engine/styles";
 import type { UserStyleId } from "@/lib/engine/types";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { Button, Field, Modal, Progress, TextInput } from "@/components/ui";
+import { Button, Field, Modal, Progress, Segmented, TextInput } from "@/components/ui";
 
 /** How a template cuts, in words. */
 export function recipeLabel(r: CutRecipe): string {
-  const every = ([a, b]: [number, number]) => (a === b && a === 1 ? "every beat" : a === b ? `every ${a} beats` : `every ${a}–${b} beats`);
+  const every = everyBeats;
   if (r.holdIntro) return `Holds the first shot, then cuts ${every(r.main)} from the drop`;
   if (every(r.intro) === every(r.main)) return `A cut ${every(r.main)}`;
   return `Cuts ${every(r.intro)} until the drop, then ${every(r.main)}`;
+}
+
+/** Follow the reference cut for cut, or only its feel. */
+export function ExactChoice({ value, onChange, size = "md", className }: { value: boolean; onChange: (v: boolean) => void; size?: "sm" | "md"; className?: string }) {
+  return (
+    <Segmented
+      size={size}
+      className={className}
+      value={value ? "exact" : "feel"}
+      onChange={(v) => onChange(v === "exact")}
+      options={[
+        { value: "exact", label: <span className="whitespace-nowrap">Exact copy</span>, title: "Same song: the same cuts at the same moments. Another song: the same shots, beat for beat." },
+        { value: "feel", label: <span className="whitespace-nowrap">Same feel</span>, title: "Shots of about the same length, chosen to fit your song." },
+      ]}
+    />
+  );
 }
 
 type Phase = "pick" | "working" | "review" | "error";
@@ -256,13 +272,13 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
           </div>
         )}
 
-        {phase === "review" && draft && <Review draft={draft} name={name} onName={setName} />}
+        {phase === "review" && draft && <Review draft={draft} name={name} onName={setName} onExact={(exact) => setDraft({ ...draft, preset: { ...draft.preset, exact } })} />}
       </div>
     </Modal>
   );
 }
 
-function Review({ draft, name, onName }: { draft: Draft; name: string; onName: (v: string) => void }) {
+function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; onName: (v: string) => void; onExact: (v: boolean) => void }) {
   const { report: r, preset } = draft;
   const fx: string[] = [];
   const n = (k: keyof ReferenceReport["transitions"]) => r.transitions[k] ?? 0;
@@ -274,8 +290,15 @@ function Review({ draft, name, onName }: { draft: Draft; name: string; onName: (
   if (n("fadeBlack") + n("fadeWhite")) fx.push(`${n("fadeBlack") + n("fadeWhite")} fade${n("fadeBlack") + n("fadeWhite") > 1 ? "s" : ""}`);
   const rows: [React.ReactNode, string, string][] = [
     [<Clapperboard key="i" size={14} />, "Shots", `${r.shots} shots · about ${r.medianShot.toFixed(1)} s each${r.medianBeats ? ` (${r.medianBeats.toFixed(1)} beats)` : ""}`],
-    [<Music2 key="i" size={14} />, "Music", r.bpm ? `${r.bpm} BPM · ${Math.round((r.onBeat ?? 0) * 100)}% of the cuts on the beat` : "No beat found"],
+    [
+      <Music2 key="i" size={14} />,
+      "Music",
+      r.bpm
+        ? `${r.bpm} BPM · ${Math.round((r.onBeat ?? 0) * 100)}% of the cuts on the beat${Math.abs(r.lag ?? 0) >= 0.02 ? ` · picture ${Math.round(Math.abs(r.lag) * 1000)} ms ${r.lag > 0 ? "behind" : "ahead of"} the sound, fixed` : ""}`
+        : "No beat found",
+    ],
     [<Sparkles key="i" size={14} />, "Pattern", preset.recipe ? recipeLabel(preset.recipe) + (r.reveal != null ? ` (change at ${r.reveal.toFixed(1)} s)` : "") : `Shots of about ${preset.pace.target.toFixed(1)} s`],
+    ...(r.pattern?.length ? ([[<Gauge key="i" size={14} />, "Beats", `Shot by shot: ${patternText(r.pattern, 16)}`]] as [React.ReactNode, string, string][]) : []),
     [<Zap key="i" size={14} />, "Effects", fx.length ? fx.join(", ") : "Plain cuts"],
     [<Palette key="i" size={14} />, "Look", `${LOOKS[r.look]?.label ?? r.look} colour · ${r.motion} camera motion${r.letterbox ? " · cinema bars" : ""}`],
   ];
@@ -294,7 +317,7 @@ function Review({ draft, name, onName }: { draft: Draft; name: string; onName: (
               <span className="min-w-0 truncate">From {draft.source.label}</span>
             </div>
           )}
-          <p className="text-[11px] leading-relaxed text-muted">The preview shows sample photos. With your song, the cuts follow its beats and the change lands on its drop.</p>
+          <p className="text-[11px] leading-relaxed text-muted">The preview shows sample photos. With the reel’s own song, the cuts land at the same moments. With another song, they follow its beats and the change lands on its drop.</p>
         </div>
       </div>
       <div className="space-y-2 rounded-lg border border-line bg-panel-2 p-3">
@@ -305,6 +328,14 @@ function Review({ draft, name, onName }: { draft: Draft; name: string; onName: (
             <span className="min-w-0 flex-1">{v}</span>
           </div>
         ))}
+      </div>
+      <div className="space-y-1.5">
+        <ExactChoice value={preset.exact !== false} onChange={onExact} className="w-full" />
+        <p className="text-[11px] leading-relaxed text-faint" data-testid="exact-hint">
+          {preset.exact !== false
+            ? "Same song: the same cuts, effects and change at the same moments. Another song: these shots, beat for beat."
+            : "Shots of about the same length, chosen to fit your song’s loud and quiet parts."}
+        </p>
       </div>
       {draft.warnings.length > 0 && (
         <ul className="space-y-1 text-[11px] text-amber-300">
