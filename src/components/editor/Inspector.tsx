@@ -1,7 +1,7 @@
 "use client";
 import type { Draft } from "immer";
 import { ChevronLeft, ChevronRight, Diamond, Dices, Link2, Link2Off, Lock, RefreshCw, RotateCcw, Trash2, Unlock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { EASING_LABELS } from "@/lib/engine/easing";
@@ -34,11 +34,55 @@ function ClipSlider(props: { label: string; value: number; min: number; max: num
   return <Slider {...props} onStart={() => S().begin()} onEnd={() => S().commit()} />;
 }
 
+/** What part of a clip an edit touched, for the edit preview. */
+function editParts(c: Clip) {
+  return {
+    transition: JSON.stringify(c.transitionIn ?? null),
+    fx: JSON.stringify(c.fx ?? null),
+    text: JSON.stringify(c.text ?? null),
+    look: JSON.stringify([c.look, c.color, c.effects]),
+    motion: JSON.stringify(c.motion ?? null),
+  };
+}
+
+/**
+ * When the selected clip's transition, effect, text, look or motion changes, replay just that
+ * moment in the preview (a cut, an effect hit, or a few seconds around the text).
+ */
+function useEditPreview(clip: Clip | null) {
+  const parts = clip ? editParts(clip) : null;
+  const key = clip ? `${clip.id}|${Object.values(parts!).join("|")}` : "";
+  const prev = useRef<{ id: string; parts: ReturnType<typeof editParts> } | null>(null);
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = clip && parts ? { id: clip.id, parts } : null;
+    if (!clip || !parts || !before || before.id !== clip.id) return;
+    const show = S().previewEdit;
+    const end = clip.start + clip.duration;
+    if (before.parts.transition !== parts.transition) {
+      const tr = clip.transitionIn;
+      const half = tr ? tr.duration / 2 : 0;
+      show({ at: clip.start, before: 1.2 + half, after: 1.2 + half, label: tr && tr.type !== "cut" ? TRANSITIONS[tr.type].label : "Cut", plays: 2 });
+    } else if (before.parts.fx !== parts.fx && clip.fx) {
+      show({ at: clip.start, before: 1, after: Math.min(clip.duration, 3) + 0.8, label: FX_KINDS[clip.fx.kind].label, plays: 2, stopAt: clip.start + Math.min(0.12, clip.duration / 2) });
+    } else if (before.parts.text !== parts.text && clip.text) {
+      // A couple of seconds before the text, the text itself, and a couple after.
+      show({ at: clip.start, before: 2.5, after: Math.min(clip.duration, 3) + 2.5, label: `“${clip.text.content.split("\n")[0].slice(0, 24)}”`, plays: 1, stopAt: clip.start + Math.min(0.8, clip.duration / 2) });
+    } else if (before.parts.look !== parts.look) {
+      show({ at: clip.start, before: 0, after: Math.min(clip.duration, 3), label: "Look", plays: 1, stopAt: clip.start + Math.min(clip.duration / 2, 1.5) });
+    } else if (before.parts.motion !== parts.motion) {
+      show({ at: clip.start, before: 0, after: end - clip.start, label: clip.motion ? MOTIONS[clip.motion.preset].label : "Motion", plays: 2, stopAt: clip.start });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}
+
 export function Inspector() {
   const project = useEditor((s) => s.project)!;
   const selection = useEditor((s) => s.selection);
   const tab = useEditor((s) => s.inspectorTab);
   const clips = project.clips.filter((c) => selection.includes(c.id));
+  useEditPreview(clips.length === 1 ? clips[0] : null);
 
   let body: React.ReactNode;
   let tabs: { value: typeof tab; label: string }[] = [];

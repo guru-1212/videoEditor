@@ -1,5 +1,5 @@
 "use client";
-import { Expand, Loader2, Magnet, Pause, Play, Repeat, Shrink, SkipBack, SkipForward, StepBack, StepForward, Volume2, VolumeX, Wand2 } from "lucide-react";
+import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBack, SkipForward, StepBack, StepForward, Volume2, VolumeX, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { usePrefs } from "@/lib/client/prefs";
@@ -97,7 +97,17 @@ export function Preview() {
           const gap = music - t;
           t = Math.abs(gap) > 0.15 ? music : t + gap * 0.2;
         }
-        if (t >= end) {
+        const ep = st.editPreview;
+        if (ep && t >= ep.to - 1e-3) {
+          // Replaying an edit: go round again, then stop on the edited moment.
+          if (ep.plays > 1) {
+            t = ep.from;
+            useEditor.setState({ editPreview: { ...ep, plays: ep.plays - 1 } });
+          } else {
+            t = ep.at;
+            useEditor.setState({ playing: false });
+          }
+        } else if (t >= end) {
           if (st.loop && end > 0) t = 0;
           else {
             t = end;
@@ -244,11 +254,39 @@ export function Preview() {
               </div>
             )}
             {empty && <EmptyStage />}
+            <EditPreviewChip />
           </div>
         </div>
       </div>
 
       <Transport volume={volume} setVolume={setVolume} muted={muted} setMuted={setMuted} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} loop={loop} />
+    </div>
+  );
+}
+
+/** "Previewing: …" over the stage while an edit replays, with Replay and close. */
+function EditPreviewChip() {
+  const ep = useEditor((s) => s.editPreview);
+  const playing = useEditor((s) => s.playing);
+  if (!ep) return null;
+  return (
+    <div className="absolute inset-x-2 top-2 flex justify-center">
+      <div className="flex max-w-full items-center gap-1.5 rounded-full bg-black/75 py-1 pl-2.5 pr-1 text-[11px] text-white shadow-lg backdrop-blur" data-edit-preview>
+        {playing ? <Play size={11} className="shrink-0 fill-current" /> : <Pause size={11} className="shrink-0 fill-current" />}
+        <span className="min-w-0 truncate" title={`Preview of your edit: ${ep.label}`}>
+          {ep.label}
+        </span>
+        <button
+          type="button"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 font-medium hover:bg-white/25"
+          onClick={() => useEditor.setState({ editPreview: { ...ep, plays: 1 }, time: ep.from, playing: true })}
+        >
+          <RotateCcw size={11} /> Replay
+        </button>
+        <button type="button" aria-label="Close preview" className="shrink-0 rounded-full p-1 hover:bg-white/15" onClick={() => useEditor.setState({ editPreview: null })}>
+          <X size={12} />
+        </button>
+      </div>
     </div>
   );
 }

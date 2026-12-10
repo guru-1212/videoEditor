@@ -59,6 +59,8 @@ interface EditorState {
   time: number;
   playing: boolean;
   loop: boolean;
+  /** A short replay of the part being edited (a transition, effect or text); null when off. */
+  editPreview: EditPreview | null;
   /** Preview playback speed (1 = real time). Export is unaffected. */
   playbackSpeed: number;
   zoom: number; // px per second
@@ -106,6 +108,11 @@ interface EditorActions {
   analyze(): Promise<void>;
   trackJob(job: Job): void;
 
+  /**
+   * Play the moment `at` with `before`/`after` seconds around it, `plays` times, then stop on
+   * it. Waits until edits pause (typing, slider drags), so it is safe to call on every change.
+   */
+  previewEdit(o: { at: number; before: number; after: number; label: string; plays?: number; stopAt?: number }): void;
   generate(opts?: Partial<GenerateOptions>): boolean;
   saveVersion(name?: string): void;
   restoreVersion(id: string): void;
@@ -116,6 +123,16 @@ interface EditorActions {
 }
 
 export type Editor = EditorState & EditorActions;
+
+export interface EditPreview {
+  from: number;
+  to: number;
+  /** Where playback stops when the replays are done. */
+  at: number;
+  label: string;
+  /** Replays left, counting the one playing now. */
+  plays: number;
+}
 
 const initial: EditorState = {
   project: null,
@@ -135,6 +152,7 @@ const initial: EditorState = {
   time: 0,
   playing: false,
   loop: false,
+  editPreview: null,
   playbackSpeed: 1,
   zoom: 80,
   snapping: true,
@@ -155,6 +173,7 @@ const initial: EditorState = {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let backupTimer: ReturnType<typeof setTimeout> | null = null;
+let editPreviewTimer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
 const pollers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -361,10 +380,11 @@ export const useEditor = create<Editor>()((set, get) => {
     setTime(t) {
       const p = get().project;
       const end = p ? timelineEnd(p.clips) : 0;
-      set({ time: Math.max(0, Math.min(t, Math.max(end, 0))) });
+      set({ time: Math.max(0, Math.min(t, Math.max(end, 0))), editPreview: null });
     },
     setPlaying(playing) {
       const p = get().project;
+      if (get().editPreview) set({ editPreview: null });
       if (playing && p && get().time >= timelineEnd(p.clips) - 0.02) set({ time: 0 });
       set({ playing });
     },
@@ -479,6 +499,23 @@ export const useEditor = create<Editor>()((set, get) => {
           }
         }, 700),
       );
+    },
+
+    previewEdit({ at, before, after, label, plays = 2, stopAt }) {
+      if (editPreviewTimer) clearTimeout(editPreviewTimer);
+      editPreviewTimer = setTimeout(() => {
+        editPreviewTimer = null;
+        const p = get().project;
+        if (!p) return;
+        const end = timelineEnd(p.clips);
+        if (end <= 0) return;
+        const point = Math.max(0, Math.min(at, end));
+        const from = Math.max(0, point - before);
+        const to = Math.min(end, point + after);
+        if (to - from < 0.2) return;
+        const stop = Math.max(from, Math.min(stopAt ?? point + 0.05, to));
+        set({ editPreview: { from, to, at: stop, label, plays: Math.max(1, plays) }, time: from, playing: true });
+      }, 450);
     },
 
     generate(opts = {}) {

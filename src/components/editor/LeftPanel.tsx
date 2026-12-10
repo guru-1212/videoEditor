@@ -511,7 +511,10 @@ function useLiveText() {
     const t = setTimeout(() => {
       last.current = sig;
       const p = S().project;
-      if (p && p.generation && p.clips.length && p.analysisStatus !== "pending") S().generate({ mode: "text" });
+      if (!p || !p.generation || !p.clips.length || p.analysisStatus === "pending" || !S().generate({ mode: "text" })) return;
+      // Show the new words: a couple of seconds around the first text.
+      const first = S().project?.clips.filter((c) => c.type === "text" && c.gen).sort((x, y) => x.start - y.start)[0];
+      if (first) S().previewEdit({ at: first.start, before: 2.5, after: Math.min(first.duration, 3) + 2.5, label: "Your words", plays: 1, stopAt: first.start + Math.min(0.8, first.duration / 2) });
     }, 500);
     return () => clearTimeout(t);
   }, [sig]);
