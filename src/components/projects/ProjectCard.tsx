@@ -1,5 +1,5 @@
 "use client";
-import { Copy, Film, MoreHorizontal, Music2, Pencil, Trash2 } from "lucide-react";
+import { Copy, Film, HardDriveDownload, MoreHorizontal, Music2, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { fileUrl } from "@/lib/client/api";
@@ -25,11 +25,14 @@ export function ProjectCard({
   onRename,
   onDuplicate,
   onDelete,
+  onBackup,
 }: {
   p: ProjectSummary;
   onRename: (name: string) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  /** Phone build: save the project with its media to one backup file. */
+  onBackup?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const style = p.styleId && p.styleId in STYLES ? STYLES[p.styleId as StyleId] : null;
@@ -98,6 +101,7 @@ export function ProjectCard({
           items={[
             { label: "Rename", icon: <Pencil size={14} />, onSelect: () => setEditing(true) },
             { label: "Duplicate", icon: <Copy size={14} />, onSelect: onDuplicate },
+            ...(onBackup ? [{ label: "Back up to phone", icon: <HardDriveDownload size={14} />, onSelect: onBackup }] : []),
             { separator: true, label: "" },
             { label: "Delete", icon: <Trash2 size={14} />, danger: true, onSelect: onDelete },
           ]}

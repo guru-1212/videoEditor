@@ -18,28 +18,34 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * `window.ReelStudioAndroid` in the page (see src/lib/local/mode.ts and save.ts).
- * Saving streams the exported MP4 in base64 pieces into Movies/Reel Studio.
+ * Saving streams a file in base64 pieces: videos into Movies/Reel Studio (the gallery), other
+ * files (project backups) into Download/Reel Studio.
  */
 class Bridge(private val activity: MainActivity) {
-    private class Save(val out: OutputStream, val uri: Uri?, val file: File?)
+    private class Save(val out: OutputStream, val uri: Uri?, val file: File?, val place: String)
 
     private val saves = ConcurrentHashMap<String, Save>()
 
     @JavascriptInterface
     fun saveStart(name: String, mime: String): String {
         val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "reel.mp4" }
+        val type = mime.ifBlank { "video/mp4" }
+        val video = type.startsWith("video/")
+        val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+        val place = if (video) "Saved to your gallery (Movies/$FOLDER)" else "Saved to $folder/$FOLDER"
         return try {
             val id = UUID.randomUUID().toString()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, safe)
-                    put(MediaStore.Video.Media.MIME_TYPE, mime.ifBlank { "video/mp4" })
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/$FOLDER")
-                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
+                    put(MediaStore.MediaColumns.MIME_TYPE, type)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$FOLDER")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val uri = activity.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return ""
+                val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val uri = activity.contentResolver.insert(collection, values) ?: return ""
                 val out = activity.contentResolver.openOutputStream(uri) ?: return ""
-                saves[id] = Save(out, uri, null)
+                saves[id] = Save(out, uri, null, place)
             } else {
                 if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                     activity.runOnUiThread {
@@ -49,11 +55,11 @@ class Bridge(private val activity: MainActivity) {
                     return ""
                 }
                 @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), FOLDER).apply { mkdirs() }
+                val dir = File(Environment.getExternalStoragePublicDirectory(folder), FOLDER).apply { mkdirs() }
                 var file = File(dir, safe)
                 var n = 1
                 while (file.exists()) file = File(dir, safe.substringBeforeLast('.') + " ($n)." + safe.substringAfterLast('.', "mp4")).also { n++ }
-                saves[id] = Save(FileOutputStream(file), null, file)
+                saves[id] = Save(FileOutputStream(file), null, file, place)
             }
             id
         } catch (ignored: Exception) {
@@ -72,10 +78,10 @@ class Bridge(private val activity: MainActivity) {
         val s = saves.remove(id) ?: return ""
         s.out.close()
         if (s.uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            activity.contentResolver.update(s.uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            activity.contentResolver.update(s.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         }
         s.file?.let { android.media.MediaScannerConnection.scanFile(activity, arrayOf(it.absolutePath), null, null) }
-        return "Saved to your gallery (Movies/$FOLDER)"
+        return s.place
     }
 
     @JavascriptInterface

@@ -1,6 +1,7 @@
 /**
  * "Download" in the phone build. Inside the Android app the file is streamed to the app, which
- * saves it to the gallery (Movies/Reel Studio); in a normal browser it's a regular download.
+ * saves it to the gallery (Movies/Reel Studio) or, for other files, to Downloads/Reel Studio; in a
+ * normal browser it's a regular download.
  */
 import { androidBridge } from "./mode";
 import { readFile, prepareUrls, urlFor } from "./opfs";
@@ -16,28 +17,46 @@ function base64(bytes: Uint8Array): string {
 /** Saves a stored file. Resolves with a short message for the user. */
 export async function saveToDevice(key: string, onProgress?: (f: number) => void): Promise<string> {
   const name = key.split("/").pop() || "reel.mp4";
-  const bridge = androidBridge();
-  if (!bridge) {
+  if (!androidBridge()) {
     await prepareUrls([key]);
-    const a = document.createElement("a");
-    a.href = urlFor(key);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    download(urlFor(key), name);
     return "Download started";
   }
   const file = await readFile(key);
   if (!file) throw new Error("The exported file is missing");
-  const id = bridge.saveStart(name, file.type || "video/mp4");
+  return saveBlob(file, name, file.type || "video/mp4", onProgress);
+}
+
+function download(url: string, name: string) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/**
+ * Saves any file to the phone. In the Android app videos go to the gallery (Movies/Reel Studio)
+ * and other files to Downloads/Reel Studio; in a browser it's a download.
+ */
+export async function saveBlob(blob: Blob, name: string, mime: string, onProgress?: (f: number) => void): Promise<string> {
+  const bridge = androidBridge();
+  if (!bridge) {
+    const url = URL.createObjectURL(blob);
+    download(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return "Download started";
+  }
+  const id = bridge.saveStart(name, mime);
   if (!id) throw new Error("The phone refused to save the file");
   try {
-    for (let o = 0; o < file.size; o += CHUNK) {
-      const bytes = new Uint8Array(await file.slice(o, o + CHUNK).arrayBuffer());
+    for (let o = 0; o < blob.size; o += CHUNK) {
+      const bytes = new Uint8Array(await blob.slice(o, o + CHUNK).arrayBuffer());
       bridge.saveChunk(id, base64(bytes));
-      onProgress?.(Math.min(1, (o + CHUNK) / file.size));
+      onProgress?.(Math.min(1, (o + CHUNK) / blob.size));
     }
-    return bridge.saveFinish(id) || "Saved to your gallery";
+    return bridge.saveFinish(id) || (mime.startsWith("video/") ? "Saved to your gallery" : "Saved to Downloads");
   } catch (e) {
     bridge.saveAbort(id);
     throw e;
