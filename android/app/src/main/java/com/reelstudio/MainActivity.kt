@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** File-input accept list (".mp3,.mp4,video/*") to MIME types for the system picker. */
+        /** File-input accept list (such as ".mp3,.mp4,video/any") to MIME types for the system picker. */
         fun mimeTypes(accept: Array<String>?): Array<String> {
             val out = linkedSetOf<String>()
             for (raw in accept.orEmpty().flatMap { it.split(',') }) {
