@@ -17,6 +17,9 @@ export const NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+/** The app's version (set by the Android build, e.g. 1.0.7); "dev" for local builds. */
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "dev";
+
 export function Logo({ small }: { small?: boolean }) {
   return (
     <Link href="/" className="flex items-center gap-2.5">
@@ -88,7 +91,7 @@ export function Sidebar() {
       </nav>
       <div className="border-t border-line px-4 py-3">
         <WorkerStatus />
-        <p className="mt-1.5 text-[10px] text-faint">Everything runs locally · free & private</p>
+        <p className="mt-1.5 text-[10px] text-faint">Everything runs locally · free & private · v{APP_VERSION}</p>
       </div>
     </aside>
   );
@@ -101,6 +104,9 @@ export function MobileHeader() {
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 pt-[env(safe-area-inset-top)] md:hidden">
       <Logo small />
       <span className="text-sm font-bold tracking-tight">AI Reel Studio</span>
+      <span className="rounded-full bg-panel-3 px-2 py-0.5 text-[10px] font-medium text-muted" data-app-version>
+        v{APP_VERSION}
+      </span>
       <div className="ml-auto">
         <Button variant="primary" size="sm" disabled={busy} icon={busy ? <Spinner /> : <Plus size={15} />} onClick={start}>
           New
