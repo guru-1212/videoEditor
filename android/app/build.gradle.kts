@@ -18,6 +18,10 @@ android {
         targetSdk = 35
         versionCode = runNumber
         versionName = "1.0.$runNumber"
+        // yt-dlp for links ships Python per CPU type; phones are ARM (keeps the APK ~30 MB smaller).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -51,6 +55,12 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        // youtubedl-android runs Python from the unpacked native libraries.
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     androidResources {
         // The web build has files and folders starting with "_" (Next.js); keep them all.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
@@ -65,6 +75,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
+    // yt-dlp on the phone, to download a reference reel from a YouTube / Instagram link.
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 
     testImplementation("junit:junit:4.13.2")
 }

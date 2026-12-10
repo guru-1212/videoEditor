@@ -5,6 +5,7 @@
  * A Project is plain JSON: it can be saved, diffed, versioned and re-rendered
  * deterministically.
  */
+import type { StylePreset } from "./styles";
 
 export const SCHEMA_VERSION = 1;
 
@@ -452,7 +453,7 @@ export interface BeatMarker {
 /* Styles, generation & export                                         */
 /* ------------------------------------------------------------------ */
 
-export type StyleId =
+export type BuiltinStyleId =
   | "cinematic"
   | "dynamic"
   | "trending"
@@ -475,10 +476,19 @@ export type StyleId =
   | "lyricBeat"
   | "hypeEdit";
 
+/** A template the user made from a reference reel (saved on their device, see user-templates.ts). */
+export type UserStyleId = `my-${string}`;
+export type StyleId = BuiltinStyleId | UserStyleId;
+
 export type ReelLength = "full" | number;
 
 export interface StyleSettings {
   presetId: StyleId | "auto";
+  /**
+   * A copy of the user's own template when presetId is one ("my-…"), so the project still
+   * generates after the template is deleted or the project moves to another device.
+   */
+  custom?: StylePreset | null;
   seed: string;
   reelLength: ReelLength;
   /** Song start used when reelLength isn't "full"; null = choose automatically. */

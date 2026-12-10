@@ -11,7 +11,7 @@ import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes"
 import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
-import { STYLES } from "@/lib/engine/styles";
+import { styleOf } from "@/lib/engine/styles";
 import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
@@ -845,7 +845,7 @@ function ProjectPanel({ project }: { project: Project }) {
       {gen && (
         <Section title="Generation">
           <div className="space-y-1.5 text-xs">
-            <Row k="Style" v={STYLES[gen.styleId]?.name ?? gen.styleId} />
+            <Row k="Style" v={styleOf(gen.styleId, project.style.custom).name} />
             <Row k="Seed" v={<span className="font-mono">{gen.seed}</span>} />
             <Row k="Song window" v={`${formatTime(gen.songStart)} – ${formatTime(gen.songEnd)}`} />
             <Row k="Cuts" v={String(gen.cuts)} />

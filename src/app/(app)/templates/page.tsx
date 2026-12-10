@@ -1,27 +1,22 @@
 "use client";
-import { Clapperboard, Flame, Gauge, Sparkles, Type, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gauge, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
+import { findLink } from "@/lib/client/link-download";
+import { useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
 import { styleScene } from "@/lib/client/demo";
 import { LOOKS } from "@/lib/engine/looks";
-import { PLAIN_STYLE_IDS, STYLES, TEMPLATE_IDS, type CutRecipe } from "@/lib/engine/styles";
+import { PLAIN_STYLE_IDS, STYLES, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { getTextTemplate, TEXT_TEMPLATES } from "@/lib/engine/text-templates";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { LookId, StyleId, TransitionType } from "@/lib/engine/types";
-import { Badge, Button, Spinner } from "@/components/ui";
+import { Badge, Button, IconButton, Menu, Spinner, TextInput } from "@/components/ui";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
+import { CreateFromReel, recipeLabel } from "@/components/templates/CreateFromReel";
 
 const top = <T extends string>(w: Partial<Record<T, number>>, n: number) =>
   (Object.entries(w) as [T, number][]).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
-
-/** How a template cuts, in words. */
-function recipeLabel(r: CutRecipe): string {
-  const span = ([a, b]: [number, number]) => (a === b ? `${a}` : `${a}–${b}`);
-  if (r.holdIntro) return `Holds the first shot, then ${span(r.main)}-beat cuts from the drop`;
-  if (span(r.intro) === span(r.main)) return `A cut every ${span(r.main)} beats`;
-  return `${span(r.intro)}-beat cuts until the drop, then ${span(r.main)}`;
-}
 
 function paceLabel(target: number) {
   return target >= 3 ? "Slow" : target >= 1.8 ? "Medium" : target >= 1 ? "Fast" : "Very fast";
@@ -51,6 +46,8 @@ export default function TemplatesPage() {
           Let AI choose (Auto)
         </Button>
       </div>
+      <MyTemplates busy={busy} onUse={(id) => use(id)} />
+
       <div className="mb-4">
         <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
           <Clapperboard size={18} /> Reel templates
@@ -170,7 +167,7 @@ export default function TemplatesPage() {
                 )}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-muted">{t.description}</p>
-              <p className="mt-2 text-[11px] text-faint">Suggested style: {STYLES[t.suggestedStyle].name}</p>
+              <p className="mt-2 text-[11px] text-faint">Suggested style: {styleOf(t.suggestedStyle).name}</p>
               <Button
                 size="sm"
                 variant="outline"
@@ -184,6 +181,150 @@ export default function TemplatesPage() {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Templates the user made from a reference reel, kept on this phone and apart from the built-in
+ * ones. Opening the page with ?link=… (a link shared to the Android app) starts a new one.
+ */
+function MyTemplates({ busy, onUse }: { busy: string | null; onUse: (id: StyleId) => void }) {
+  const templates = useMyTemplates();
+  const [creating, setCreating] = useState(false);
+  const [shared, setShared] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  useEffect(() => {
+    const link = findLink(new URLSearchParams(window.location.search).get("link") ?? "");
+    if (!link) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    const t = setTimeout(() => {
+      setShared(link);
+      setCreating(true);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  return (
+    <div className="mb-10" data-testid="my-templates">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+            <Sparkles size={18} /> My templates
+          </h2>
+          <p className="text-sm text-muted">Made from reels you like: paste a YouTube or Instagram link, or pick a saved video. Saved on this phone.</p>
+        </div>
+        <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)} data-testid="create-from-reel">
+          Create from a reel
+        </Button>
+      </div>
+      {templates.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {templates.map((t) => (
+            <MyTemplateCard key={t.preset.id} t={t} busy={busy} highlight={fresh === t.preset.id} onUse={() => onUse(t.preset.id)} />
+          ))}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-line-2 bg-panel/50 px-4 py-8 text-center text-sm text-muted transition-colors hover:border-accent hover:text-fg"
+        >
+          <Plus size={22} />
+          <span className="font-medium text-fg">No templates of your own yet</span>
+          <span className="max-w-md text-xs">Give a reel whose editing you like. We copy its cut pattern, drop, effects and colour, so your photos and videos are cut the same way on your song.</span>
+        </button>
+      )}
+      <CreateFromReel
+        open={creating}
+        onOpenChange={(o) => {
+          setCreating(o);
+          if (!o) setShared(null);
+        }}
+        initialLink={shared}
+        onSaved={(id) => setFresh(id)}
+      />
+    </div>
+  );
+}
+
+function MyTemplateCard({ t, busy, highlight, onUse }: { t: UserTemplate; busy: string | null; highlight: boolean; onUse: () => void }) {
+  const { rename, remove } = useUserTemplates();
+  const [editing, setEditing] = useState(false);
+  const s = t.preset;
+  return (
+    <div className={`flex gap-4 rounded-xl border bg-panel p-3 transition-colors hover:border-line-2 ${highlight ? "border-accent" : "border-line"}`} data-testid="my-template">
+      <ScenePreview id={`my-${s.id}`} build={() => styleScene(s.id, `my-${s.id}`, 10, "", "none", {}, s)} width={126} height={224} still={2.6} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-start gap-2">
+          <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.accent }} />
+          <div className="min-w-0 flex-1">
+            {editing ? (
+              <TextInput
+                autoFocus
+                defaultValue={s.name}
+                maxLength={48}
+                onBlur={(e) => {
+                  setEditing(false);
+                  rename(s.id, e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  if (e.key === "Escape") setEditing(false);
+                }}
+              />
+            ) : (
+              <h3 className="truncate font-semibold">{s.name}</h3>
+            )}
+          </div>
+          <Menu
+            align="end"
+            trigger={
+              <IconButton label="More" size="sm">
+                <MoreHorizontal size={15} />
+              </IconButton>
+            }
+            items={[
+              { label: "Rename", icon: <Pencil size={14} />, onSelect: () => setEditing(true) },
+              { separator: true, label: "" },
+              {
+                label: "Delete",
+                icon: <Trash2 size={14} />,
+                danger: true,
+                onSelect: () => {
+                  if (confirm(`Delete “${s.name}”? Reels already made with it keep their edit.`)) remove(s.id);
+                },
+              },
+            ]}
+          />
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-muted">{s.description}</p>
+        <div className="mt-3 space-y-1.5 text-[11px] text-muted">
+          {s.recipe && (
+            <div className="flex items-center gap-1.5">
+              <Gauge size={12} className="shrink-0" /> {recipeLabel(s.recipe)}
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            {t.thumb && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={t.thumb} alt="" className="h-6 w-auto rounded-sm border border-line" />
+            )}
+            <span className="min-w-0 truncate">From {t.source.label}</span>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          variant="primary"
+          className="mt-3 self-start"
+          disabled={!!busy}
+          icon={busy === s.id ? <Spinner className="h-3 w-3" /> : <Sparkles size={13} />}
+          onClick={onUse}
+        >
+          Use template
+        </Button>
       </div>
     </div>
   );

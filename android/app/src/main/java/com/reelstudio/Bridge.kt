@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * `window.ReelStudioAndroid` in the page (see src/lib/local/mode.ts and save.ts).
  * Saving streams a file in base64 pieces: videos into Movies/Reel Studio (the gallery), other
- * files (project backups) into Download/Reel Studio.
+ * files (project backups) into Download/Reel Studio. The link* calls download a reference reel
+ * from a link to make a template from it (LinkDownloads).
  */
 class Bridge(private val activity: MainActivity) {
     private class Save(val out: OutputStream, val uri: Uri?, val file: File?, val place: String)
@@ -94,6 +95,18 @@ class Bridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun keepScreenOn(on: Boolean) = activity.keepScreenOn(on)
+
+    @JavascriptInterface
+    fun linkStart(url: String): String = activity.links.start(url)
+
+    @JavascriptInterface
+    fun linkStatus(id: String): String = activity.links.status(id)
+
+    @JavascriptInterface
+    fun linkCancel(id: String) = activity.links.cancel(id)
+
+    @JavascriptInterface
+    fun linkCleanup(id: String) = activity.links.cleanup(id)
 
     companion object {
         const val FOLDER = "Reel Studio"

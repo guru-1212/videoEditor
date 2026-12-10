@@ -142,6 +142,22 @@ Browser (Next.js + React)                  Local server (same machine / one cont
 - [x] Compare 3 styles with a variant switcher; One take (uncut) style, only when chosen
 - [x] Chunked uploads (8 MB pieces) so proxies with body limits don't return HTTP 413
 
+## Templates from a reference reel (December 2026)
+
+- [x] Templates page → **Create from a reel**: paste a YouTube / Instagram link (Android app;
+      also Share → Reel Studio from those apps) or pick a saved video
+- [x] The phone measures the reel: cuts, flashes, fades, dissolves, whips, zoom punches
+      (frame by frame while it plays at 2×), its beat, and its colour and motion
+      (`src/lib/client/reference-scan.ts`, `src/lib/engine/reference.ts`)
+- [x] Stored in beats, not seconds: shot lengths before/after the reveal, the effect on the reveal,
+      beat effects. On the user's song the cuts land on its beats and the reveal on its drop;
+      a much slower/faster song cuts in half/double time (`fitToTempo`)
+- [x] "My templates": saved on the device, apart from the built-in ones, listed in the editor's
+      style picker; each project keeps its own copy, so deleting a template never breaks a reel
+- [x] Links: yt-dlp on the phone (youtubedl-android, no ffmpeg: picture and sound are fetched
+      separately when a site splits them); it updates itself once when a site changed. This
+      is the app's only internet use (INTERNET permission added for it)
+
 ## Free deployment note
 
 Vercel's free tier cannot run FFmpeg/Python jobs or keep uploaded files. The free path is the

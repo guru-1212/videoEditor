@@ -308,7 +308,7 @@ describe("reel templates", () => {
     for (const bpm of [0, 70, 95, 115, 128, 150]) {
       for (const seed of ["q1", "q2", "q3", "q4"]) {
         const ids = styleCandidates(bpm, 0.5, seed);
-        expect(ids.some((id) => TEMPLATE_IDS.includes(id))).toBe(false);
+        expect(ids.some((id) => (TEMPLATE_IDS as string[]).includes(id))).toBe(false);
       }
     }
   });

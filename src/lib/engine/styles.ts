@@ -1,5 +1,5 @@
 import { Rng } from "./random";
-import type { ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType } from "./types";
+import type { BuiltinStyleId, ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType, UserStyleId } from "./types";
 
 export interface StylePreset {
   id: StyleId;
@@ -55,11 +55,16 @@ export interface CutRecipe {
   revealFx?: FxKind;
   /** Beat effects before the reveal too, even where the music is quiet. */
   introFx?: boolean;
+  /**
+   * Templates made from a reference reel: the reference song's tempo. A much slower or faster
+   * song cuts in half or double time, so the shots keep the reference's speed (see fitToTempo).
+   */
+  refBpm?: number;
 }
 
 const P = (p: StylePreset) => p;
 
-export const STYLES: Record<StyleId, StylePreset> = {
+export const STYLES: Record<BuiltinStyleId, StylePreset> = {
   cinematic: P({
     id: "cinematic",
     name: "Cinematic",
@@ -562,22 +567,72 @@ export const STYLES: Record<StyleId, StylePreset> = {
   }),
 };
 
-export const STYLE_IDS = Object.keys(STYLES) as StyleId[];
+export const STYLE_IDS = Object.keys(STYLES) as BuiltinStyleId[];
 /** Plain styles (pacing, motion, colour). */
 export const PLAIN_STYLE_IDS = STYLE_IDS.filter((id) => !STYLES[id].recipe);
 /** Reel templates (a style plus a cut recipe and matching text). */
 export const TEMPLATE_IDS = STYLE_IDS.filter((id) => !!STYLES[id].recipe);
 
+/* ------------------------------------------------------------------ */
+/* The user's own templates                                            */
+/* ------------------------------------------------------------------ */
+
+export function isUserStyleId(id: string | null | undefined): id is UserStyleId {
+  return typeof id === "string" && id.startsWith("my-");
+}
+
+/** Templates made on this device, registered by the app when it loads them (user-templates.ts). */
+const userStyles = new Map<string, StylePreset>();
+
+export function setUserStyles(list: StylePreset[]): void {
+  userStyles.clear();
+  for (const s of list) if (isUserStyleId(s.id)) userStyles.set(s.id, s);
+}
+
+/** A built-in style, the project's copy of a user template, or a saved user template. */
+export function findStyle(id: string | null | undefined, custom?: StylePreset | null): StylePreset | null {
+  if (!id) return null;
+  if (id in STYLES) return STYLES[id as BuiltinStyleId];
+  if (!isUserStyleId(id)) return null;
+  if (custom && custom.id === id) return custom;
+  return userStyles.get(id) ?? null;
+}
+
+/** Like findStyle, but never empty: a template deleted from this phone shows as such. */
+export function styleOf(id: StyleId, custom?: StylePreset | null): StylePreset {
+  return findStyle(id, custom) ?? { ...STYLES.trending, id, name: "Deleted template", description: "This template is no longer on this device." };
+}
+
+/**
+ * Reference templates follow the user's song in beats. When that song is much slower or faster
+ * than the reference (beyond about ×0.7 or ×1.4), count the shots in half or double time, so a
+ * cut every 2 beats at 128 BPM stays about as quick on a 64 BPM song.
+ */
+export function fitToTempo(style: StylePreset, songBpm: number): StylePreset {
+  const r = style.recipe;
+  if (!r?.refBpm || !(songBpm > 0)) return style;
+  const factor = Math.pow(2, Math.max(-2, Math.min(2, Math.round(Math.log2(songBpm / r.refBpm)))));
+  if (factor === 1) return style;
+  const scale = ([a, b]: [number, number]): [number, number] => {
+    const lo = Math.max(1, Math.round(a * factor));
+    return [lo, Math.max(lo, Math.round(b * factor))];
+  };
+  return { ...style, recipe: { ...r, intro: scale(r.intro), main: scale(r.main) } };
+}
+
 /**
  * Choose a style or template. A template brings its own text template, unless the user already
  * picked a different one by hand (anything other than "none" or another template's suggestion).
  */
-export function applyStyleChoice(style: { presetId: StyleId | "auto"; textTemplate: string }, id: StyleId | "auto"): void {
-  const prev = style.presetId !== "auto" ? STYLES[style.presetId]?.textTemplate : undefined;
+export function applyStyleChoice(style: { presetId: StyleId | "auto"; textTemplate: string; custom?: StylePreset | null }, id: StyleId | "auto"): void {
+  const prev = style.presetId !== "auto" ? findStyle(style.presetId, style.custom)?.textTemplate : undefined;
   const ownChoice = style.textTemplate && style.textTemplate !== "none" && style.textTemplate !== prev;
+  const next = id !== "auto" ? findStyle(id, style.custom) : null;
   style.presetId = id;
+  // Keep a copy of the user's own template inside the project.
+  style.custom = isUserStyleId(id) && next ? structuredClone(next) : null;
   if (ownChoice) return;
-  style.textTemplate = (id !== "auto" && STYLES[id].textTemplate) || "none";
+  style.textTemplate = next?.textTemplate || "none";
 }
 
 const ALL_TRANSITIONS: TransitionType[] = [
@@ -623,10 +678,10 @@ function randomRecipe(rng: Rng): StylePreset {
 }
 
 /** Resolve a style for a generation: applies seed-based jitter so no two reels are identical. */
-export function resolveStyle(id: StyleId, seed: string): StylePreset {
+export function resolveStyle(id: StyleId, seed: string, custom?: StylePreset | null): StylePreset {
   const rng = new Rng(`${seed}::style`);
   if (id === "random") return randomRecipe(rng);
-  const s = STYLES[id];
+  const s = styleOf(id, custom);
   const j = (v: number, spread = 0.12) => rng.jitter(v, spread);
   return {
     ...s,

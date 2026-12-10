@@ -26,7 +26,8 @@ import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { newSeed } from "@/lib/engine/random";
-import { applyStyleChoice, PLAIN_STYLE_IDS, STYLES, TEMPLATE_IDS } from "@/lib/engine/styles";
+import { applyStyleChoice, PLAIN_STYLE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
+import { useMyTemplates } from "@/lib/client/user-templates";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
 import { transitionScene } from "@/lib/client/demo";
@@ -457,8 +458,16 @@ export const LENGTHS: { value: string; label: string }[] = [
 ];
 
 export function StylePicker({ value, onChange, compact }: { value: StyleId | "auto"; onChange: (v: StyleId | "auto") => void; compact?: boolean }) {
+  // The user's own templates (from reference reels), saved on this device.
+  const mine = useMyTemplates();
   return (
     <div className="space-y-3">
+      {mine.length > 0 && (
+        <div>
+          <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">My templates</p>
+          <StyleGrid ids={mine.map((t) => t.preset.id)} value={value} onChange={onChange} compact={compact} />
+        </div>
+      )}
       <div>
         <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Templates</p>
         <StyleGrid ids={TEMPLATE_IDS} value={value} onChange={onChange} compact={compact} />
@@ -475,7 +484,7 @@ function StyleGrid({ ids, value, onChange, compact }: { ids: (StyleId | "auto")[
   return (
     <div className={cn("grid gap-1.5", compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3")}>
       {ids.map((id) => {
-        const s = id === "auto" ? { name: "Auto", description: "Picks a style from the song’s tempo and energy", accent: "#7c5cff" } : STYLES[id];
+        const s = id === "auto" ? { name: "Auto", description: "Picks a style from the song’s tempo and energy", accent: "#7c5cff" } : styleOf(id);
         return (
           <Tip key={id} label={s.description}>
             <button

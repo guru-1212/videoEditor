@@ -15,6 +15,13 @@ interface AndroidBridge {
   saveFinish(id: string): string;
   saveAbort(id: string): void;
   keepScreenOn?(on: boolean): void;
+  /** Download a reel from a link (yt-dlp on the phone), to make a template from it. */
+  linkStart?(url: string): string;
+  /** JSON: { status, progress, message, title, video, audio }. */
+  linkStatus?(id: string): string;
+  linkCancel?(id: string): void;
+  /** Delete the downloaded files. */
+  linkCleanup?(id: string): void;
 }
 
 /** The Android app's bridge (see android/), when running inside it. */

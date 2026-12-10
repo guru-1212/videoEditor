@@ -1,7 +1,7 @@
 "use client";
 import { Check, X } from "lucide-react";
 import { useEditor } from "@/lib/editor/store";
-import { STYLES } from "@/lib/engine/styles";
+import { findStyle } from "@/lib/engine/styles";
 import { cn } from "@/components/ui";
 
 const S = () => useEditor.getState();
@@ -19,7 +19,7 @@ export function VariantBar() {
       <span className="shrink-0 text-[11px] text-muted">Compare:</span>
       {variants.map((v, k) => {
         const styleId = v.generation?.styleId;
-        const style = styleId && styleId in STYLES ? STYLES[styleId] : null;
+        const style = findStyle(styleId, project.style.custom);
         const active = !!v.generation && v.generation.seed === current;
         return (
           <button

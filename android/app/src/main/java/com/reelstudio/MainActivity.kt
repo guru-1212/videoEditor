@@ -24,13 +24,15 @@ import androidx.webkit.WebViewAssetLoader
 
 /**
  * The whole app is the Reel Studio web editor (built with `npm run build:mobile`, packed into
- * assets/web), shown full screen. Everything runs on the phone: there is no server and no
- * internet use. Kotlin adds what a web page can't do alone: picking files, saving exports to
- * the gallery, and keeping the screen on during an export.
+ * assets/web), shown full screen. Everything runs on the phone: there is no server. The only
+ * internet use is downloading a reference reel from a link the user gives, to make a template
+ * from it. Kotlin adds what a web page can't do alone: picking files, saving exports to the
+ * gallery, keeping the screen on during an export, and downloading those links (LinkDownloads).
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    val links by lazy { LinkDownloads(applicationContext) }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = fileCallback
@@ -52,6 +54,8 @@ class MainActivity : ComponentActivity() {
 
         val loader = WebViewAssetLoader.Builder()
             .setDomain(AppAssets.HOST)
+            // Reference reels downloaded from a link, for the page to measure.
+            .addPathHandler("/${LinkDownloads.DIR}/", WebViewAssetLoader.InternalStoragePathHandler(this, links.dir))
             .addPathHandler("/", AppAssets(this))
             .build()
 
@@ -115,8 +119,25 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        if (web.url == null) web.loadUrl("https://${AppAssets.HOST}/")
+        val shared = sharedLink(intent)
+        if (savedInstanceState != null && shared == null) web.restoreState(savedInstanceState)
+        if (shared != null) web.loadUrl(templatePage(shared))
+        else if (web.url == null) web.loadUrl("https://${AppAssets.HOST}/")
+    }
+
+    /** A link shared to the app (Share → Reel Studio in YouTube or Instagram): make a template from it. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sharedLink(intent)?.let { web.loadUrl(templatePage(it)) }
+    }
+
+    private fun templatePage(link: String) = "https://${AppAssets.HOST}/templates?link=" + Uri.encode(link)
+
+    private fun sharedLink(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+        return Regex("https?://\\S+").find(text)?.value
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

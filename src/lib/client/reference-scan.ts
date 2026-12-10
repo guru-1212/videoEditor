@@ -1,0 +1,281 @@
+"use client";
+/**
+ * Measure a reference reel in the browser: play it (muted, at double speed) and summarise every
+ * frame the browser shows (brightness, colour histogram, change since the last frame), and run
+ * the beat analyzer on its sound. engine/reference.ts turns that into a template.
+ */
+import { HIST_BINS, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
+import { analyzeInBackground } from "@/lib/local/analyze-runner";
+import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/local/media";
+
+/** Longest stretch of a reference that is measured (reels are shorter; long videos are cut). */
+export const MAX_REFERENCE_S = 180;
+const PIXELS = 48 * 48;
+const SR = 22050;
+
+export interface ScanResult {
+  scan: ReferenceScan;
+  music: RefMusic;
+  thumb: string | null;
+  warnings: string[];
+}
+
+type Progress = (fraction: number, message: string) => void;
+
+/**
+ * `video` is the reference; `audio` its sound when a site gave it as a separate file.
+ * `mount`, when given, shows the reference playing while it is measured.
+ */
+export async function scanReference(video: Blob, audio: Blob | null, onProgress: Progress, signal: AbortSignal, mount?: HTMLElement | null): Promise<ScanResult> {
+  const warnings: string[] = [];
+  let videoPart = 0;
+  let audioPart = 0;
+  let audioMsg = "Finding the beat";
+  const report = (msg?: string) => onProgress(Math.min(0.99, videoPart * 0.75 + audioPart * 0.25), msg ?? (videoPart < 1 ? "Watching the edit" : audioMsg));
+
+  // The sound and the picture are measured at the same time (the beat analyzer runs in a worker).
+  const musicP = measureMusic(audio ?? video, signal, (f, m) => {
+    audioPart = f;
+    audioMsg = m;
+    report();
+  }).catch((e) => {
+    if (signal.aborted) throw e;
+    console.warn("[reference] no music", e);
+    return null;
+  });
+  const frames = await measureFrames(video, signal, (f) => {
+    videoPart = f;
+    report();
+  }, mount);
+  report("Finding the beat");
+  const music = await musicP;
+  if (signal.aborted) throw new Error("Cancelled");
+  if (frames.duration > MAX_REFERENCE_S) warnings.push(`Only the first ${Math.round(MAX_REFERENCE_S / 60)} minutes were measured.`);
+  onProgress(1, "Done");
+  return { scan: { duration: Math.min(frames.duration, MAX_REFERENCE_S), frames: frames.frames }, music, thumb: frames.thumb, warnings };
+}
+
+async function measureMusic(file: Blob, signal: AbortSignal, onProgress: Progress): Promise<RefMusic> {
+  onProgress(0.05, "Reading the sound");
+  const buf = await decodeAudio(file, SR, 1);
+  let mono = monoOf(buf);
+  if (mono.length > MAX_REFERENCE_S * SR) mono = mono.slice(0, MAX_REFERENCE_S * SR);
+  // Silent (or nearly): nothing to follow.
+  let sum = 0;
+  for (let i = 0; i < mono.length; i += 16) sum += mono[i] * mono[i];
+  if (!mono.length || Math.sqrt(sum / (mono.length / 16)) < 0.003) return null;
+  const a = await analyzeInBackground(mono, SR, { sensitivity: 0.5, manualBpm: null }, (f, m) => onProgress(0.1 + f * 0.9, m || "Finding the beat"), signal);
+  return { bpm: a.bpm, beats: a.beats, downbeats: a.downbeats, sections: a.sections, energy: a.energy };
+}
+
+/* ------------------------------------------------------------------ */
+/* Frames                                                              */
+/* ------------------------------------------------------------------ */
+
+interface FrameRun {
+  frames: RefFrame[];
+  duration: number;
+  thumb: string | null;
+}
+
+/** The video element; frame callbacks are missing in older browsers. */
+type VideoWithFrames = HTMLVideoElement;
+
+async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: number) => void, mount?: HTMLElement | null): Promise<FrameRun> {
+  const url = URL.createObjectURL(file);
+  let v: VideoWithFrames | null = null;
+  try {
+    v = (await openVideo(url).catch(() => {
+      throw new Error("This phone can't play this video. Try an MP4 file.");
+    })) as VideoWithFrames;
+    const duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    if (!duration) throw new Error("Couldn't read the video's length.");
+    const end = Math.min(duration, MAX_REFERENCE_S);
+    const ar = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 9 / 16;
+    const w = Math.max(8, Math.round(Math.sqrt(PIXELS * ar)));
+    const h = Math.max(8, Math.round(PIXELS / w));
+    const meter = new FrameMeter(w, h);
+    let thumb: string | null = null;
+    const grabThumb = (t: number) => {
+      if (thumb || t < end * 0.3) return;
+      thumb = snapshot(v!, ar);
+    };
+
+    // Show it playing where the page asked (and so the browser surely draws its frames).
+    if (mount) {
+      v.className = "h-full w-full object-contain";
+      mount.replaceChildren(v);
+    } else {
+      Object.assign(v.style, { position: "fixed", left: "0", bottom: "0", width: "2px", height: "2px", opacity: "0.01", pointerEvents: "none" });
+      document.body.appendChild(v);
+    }
+
+    const played = "requestVideoFrameCallback" in v ? await byPlaying(v, meter, end, signal, onProgress, grabThumb) : false;
+    if (!played) {
+      // No frame callbacks (or the video wouldn't play): step through it instead, 10 frames a second.
+      meter.reset();
+      for (let t = 0; t < end; t += 0.1) {
+        if (signal.aborted) throw new Error("Cancelled");
+        await seekVideo(v, t);
+        meter.add(v, t);
+        grabThumb(t);
+        onProgress(t / end);
+      }
+    }
+    if (!thumb) thumb = snapshot(v, ar);
+    if (meter.frames.length < 10) throw new Error("Couldn't read the video's frames.");
+    return { frames: meter.frames, duration, thumb };
+  } finally {
+    if (v) {
+      closeVideo(v);
+      v.remove();
+    }
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Play at double speed and measure each frame the browser presents. False if it never played. */
+function byPlaying(v: VideoWithFrames, meter: FrameMeter, end: number, signal: AbortSignal, onProgress: (f: number) => void, grabThumb: (t: number) => void): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    let handle = 0;
+    let settled = false;
+    let last = -1;
+    const finish = (ok: boolean, err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(watch);
+      if (handle) v.cancelVideoFrameCallback(handle);
+      v.removeEventListener("ended", onEnded);
+      signal.removeEventListener("abort", onAbort);
+      v.pause();
+      if (err) reject(err);
+      else resolve(ok);
+    };
+    const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      const t = meta.mediaTime;
+      if (t > last + 1e-4) {
+        meter.add(v, t);
+        grabThumb(t);
+        last = t;
+        onProgress(Math.min(1, t / end));
+      }
+      if (t >= end - 0.02) return finish(true);
+      handle = v.requestVideoFrameCallback(onFrame);
+    };
+    const onEnded = () => finish(meter.frames.length >= 10);
+    const onAbort = () => finish(false, new Error("Cancelled"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    v.addEventListener("ended", onEnded);
+    // Stalled: no new frame for 4 s.
+    let lastSeen = Date.now();
+    let seen = -1;
+    const watch = setInterval(() => {
+      if (last !== seen) {
+        seen = last;
+        lastSeen = Date.now();
+      } else if (Date.now() - lastSeen > 4000) finish(meter.frames.length >= 10 && last >= end * 0.9);
+    }, 500);
+    handle = v.requestVideoFrameCallback(onFrame);
+    v.muted = true;
+    v.currentTime = 0;
+    v.playbackRate = 2;
+    v.play().catch(() => finish(false));
+  });
+}
+
+/** A small frame of the reference for its card (JPEG data URL). */
+function snapshot(v: HTMLVideoElement, ar: number): string | null {
+  try {
+    const h = 240;
+    const w = Math.round(h * ar);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    c.getContext("2d")!.drawImage(v, 0, 0, w, h);
+    return c.toDataURL("image/jpeg", 0.7);
+  } catch {
+    return null;
+  }
+}
+
+/** Summarises frames into RefFrame values on a tiny canvas. */
+class FrameMeter {
+  readonly frames: RefFrame[] = [];
+  private readonly ctx: CanvasRenderingContext2D;
+  private prev: Float32Array | null = null;
+
+  constructor(
+    private readonly w: number,
+    private readonly h: number,
+  ) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    this.ctx = c.getContext("2d", { willReadFrequently: true })!;
+  }
+
+  reset() {
+    this.frames.length = 0;
+    this.prev = null;
+  }
+
+  add(v: HTMLVideoElement, t: number) {
+    const { w, h } = this;
+    this.ctx.drawImage(v, 0, 0, w, h);
+    const d = this.ctx.getImageData(0, 0, w, h).data;
+    const n = w * h;
+    const lum = new Float32Array(n);
+    const hist = new Array<number>(HIST_BINS).fill(0);
+    let sy = 0;
+    let sy2 = 0;
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let ss = 0;
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      const r = d[p] / 255;
+      const g = d[p + 1] / 255;
+      const b = d[p + 2] / 255;
+      const y = 0.299 * r + 0.587 * g + 0.114 * b;
+      lum[i] = y;
+      sy += y;
+      sy2 += y * y;
+      sr += r;
+      sg += g;
+      sb += b;
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      ss += mx > 0 ? (mx - mn) / mx : 0;
+      hist[(Math.min(3, (r * 4) | 0) << 4) | (Math.min(3, (g * 4) | 0) << 2) | Math.min(3, (b * 4) | 0)]++;
+    }
+    let diff = 0;
+    if (this.prev) {
+      for (let i = 0; i < n; i++) diff += Math.abs(lum[i] - this.prev[i]);
+      diff /= n;
+    }
+    this.prev = lum;
+    // Cinema bars: the top and bottom eighths black while the middle isn't.
+    const band = Math.max(1, Math.round(h / 8));
+    const rowsMean = (from: number, to: number) => {
+      let s = 0;
+      for (let yy = from; yy < to; yy++) for (let x = 0; x < w; x++) s += lum[yy * w + x];
+      return s / Math.max(1, (to - from) * w);
+    };
+    const top = rowsMean(0, band);
+    const bottom = rowsMean(h - band, h);
+    const middle = rowsMean(band, h - band);
+    const meanY = sy / n;
+    this.frames.push({
+      t: Math.round(t * 1000) / 1000,
+      y: meanY,
+      ySd: Math.sqrt(Math.max(0, sy2 / n - meanY * meanY)),
+      r: sr / n,
+      g: sg / n,
+      b: sb / n,
+      sat: ss / n,
+      diff,
+      bars: top < 0.05 && bottom < 0.05 && middle > 0.12 ? 1 : 0,
+      hist: hist.map((c) => c / n),
+    });
+  }
+}

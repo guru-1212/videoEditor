@@ -6,7 +6,7 @@ import { styleScene } from "@/lib/client/demo";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
-import { applyStyleChoice, STYLES } from "@/lib/engine/styles";
+import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type AspectRatio, type ReelLength } from "@/lib/engine/types";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
@@ -358,8 +358,8 @@ function StepStyle() {
           <StylePicker value={id} onChange={(v) => S().update((d) => applyStyleChoice(d.style, v))} />
         </div>
         <div className="shrink-0 text-center">
-          <ScenePreview key={`${preview}:${project.style.textTemplate}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : STYLES[preview].name, project.style.textTemplate ?? "none")} width={150} height={266} autoplay />
-          <p className="mt-2 text-[11px] text-muted">{id === "auto" ? "Auto picks per song" : STYLES[preview].description}</p>
+          <ScenePreview key={`${preview}:${project.style.textTemplate}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : styleOf(preview, project.style.custom).name, project.style.textTemplate ?? "none", {}, project.style.custom)} width={150} height={266} autoplay />
+          <p className="mt-2 text-[11px] text-muted">{id === "auto" ? "Auto picks per song" : styleOf(preview, project.style.custom).description}</p>
         </div>
       </div>
     </>
@@ -397,7 +397,7 @@ function StepText() {
           <ScenePreview
             key={words}
             id={`wiz-text-${preview}-${words}`}
-            build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {})}
+            build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {}, st.custom)}
             width={132}
             height={234}
             autoplay
@@ -531,7 +531,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {shots} shots · {gen ? `${STYLES[gen.styleId]?.name ?? gen.styleId} style · seed ${gen.seed}` : ""}
+          {shots} shots · {gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">

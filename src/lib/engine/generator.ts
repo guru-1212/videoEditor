@@ -24,7 +24,7 @@ import {
   uid,
 } from "./project";
 import { Rng } from "./random";
-import { autoStyle, resolveStyle, type StylePreset } from "./styles";
+import { autoStyle, fitToTempo, resolveStyle, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { TRANSITIONS } from "./transitions";
 import type {
@@ -217,7 +217,8 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   const bpm = a?.bpm ?? 120;
   const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
   const styleId: StyleId = opts.styleId === "auto" ? autoStyle(bpm, meanE, opts.seed) : opts.styleId;
-  const style = resolveStyle(styleId, opts.seed);
+  // A reference template counts in the song's beats, in half or double time when the tempos differ a lot.
+  const style = fitToTempo(resolveStyle(styleId, opts.seed, project.style.custom), bpm);
 
   // Visual signature: a small palette of transitions/motions this reel favours.
   const sig = new Rng(`${opts.seed}::signature`);

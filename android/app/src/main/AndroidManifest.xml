@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No INTERNET permission: the whole app (editor, beat analysis, export) runs on the phone. -->
+    <!-- The editor, beat analysis and export all run on the phone. Internet is used only to
+         download a reference reel from a link the user gives, to make a template from it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Saving exports to the gallery on Android 8–9 (newer versions need no permission). -->
     <uses-permission
@@ -10,6 +12,7 @@
 
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -22,10 +25,17 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share a YouTube / Instagram link to the app to make a template from that reel. -->
+            <intent-filter android:label="Make a template">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
     </application>

@@ -5,8 +5,8 @@ import { useState } from "react";
 import { fileUrl } from "@/lib/client/api";
 import { editorHref } from "@/lib/local/mode";
 import { formatTime } from "@/lib/engine/formats";
-import { STYLES } from "@/lib/engine/styles";
-import type { ProjectSummary, StyleId } from "@/lib/engine/types";
+import { findStyle } from "@/lib/engine/styles";
+import type { ProjectSummary } from "@/lib/engine/types";
 import { Badge, cn, IconButton, Menu, TextInput } from "@/components/ui";
 
 export function timeAgo(iso: string): string {
@@ -35,7 +35,7 @@ export function ProjectCard({
   onBackup?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const style = p.styleId && p.styleId in STYLES ? STYLES[p.styleId as StyleId] : null;
+  const style = findStyle(p.styleId);
   return (
     <div className="group relative overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-line-2">
       <Link href={editorHref(p.id)} className="block">
