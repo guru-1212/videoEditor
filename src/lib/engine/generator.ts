@@ -25,7 +25,7 @@ import {
 } from "./project";
 import { Rng } from "./random";
 import { autoStyle, resolveStyle, type StylePreset } from "./styles";
-import { BASE_TEXT, buildTemplateLayers, getTextTemplate } from "./text-templates";
+import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { TRANSITIONS } from "./transitions";
 import type {
   Asset,
@@ -48,7 +48,8 @@ import { ASPECT_RATIOS, DEFAULT_COLOR, DEFAULT_TRANSFORM } from "./types";
 export interface GenerateOptions {
   seed: string;
   styleId: StyleId | "auto";
-  mode: "full" | "section" | "clips";
+  /** "text": only rebuild the generated text (template words, title); cuts and shots stay. */
+  mode: "full" | "section" | "clips" | "text";
   /** Timeline range for mode "section". */
   range?: [number, number];
   /** Clip ids for mode "clips". */
@@ -932,7 +933,7 @@ function templateClips(ctx: Ctx, main: Clip[]): Clip[] {
       portrait: ctx.frameAR <= 1,
       now: new Date(),
     },
-    ctx.project.style.templateText ?? {},
+    templateValues(ctx.project.style.templateText, tpl.id),
   );
   return layers.map((l, k) =>
     makeClip({
@@ -1006,6 +1007,8 @@ const isGenerated = (c: Clip) => !!c.gen;
 export function generateReel(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
   videoCursor.clear();
   usedRanges.clear();
+  // Text only: keep the style the reel was made with, so template text lands on the same reveal.
+  if (opts.mode === "text" && project.generation) opts = { ...opts, styleId: project.generation.styleId };
   const { ctx, warnings } = buildContext(project, assets, opts);
   const rng = new Rng(`${opts.seed}::${opts.mode}`);
   const main = project.clips.filter((c) => c.trackId === TRACK_IDS.main).sort((a, b) => a.start - b.start);
@@ -1051,6 +1054,17 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     const music = musicClip(ctx);
     if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
     clips = [...keepOther, ...allMain, ...fx, ...extras];
+  } else if (opts.mode === "text") {
+    // Replace the generated text (title or template) and keep everything else as it is.
+    const keep = project.clips.filter((c) => !(c.trackId === TRACK_IDS.text && isGenerated(c) && !c.locked));
+    const lockedText = keep.filter((c) => c.trackId === TRACK_IDS.text && c.locked);
+    const text: Clip[] = [];
+    const title = titleClip(ctx);
+    if (title && !lockedText.length) text.push(title);
+    for (const t of templateClips(ctx, main)) {
+      if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) text.push(t);
+    }
+    clips = [...keep, ...text];
   } else if (opts.mode === "section") {
     const [ra, rb] = opts.range ?? [0, ctx.duration];
     const affected = main.filter((c) => !c.locked && c.start < rb && c.start + c.duration > ra);

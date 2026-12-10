@@ -19,7 +19,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor, type LeftTab } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
@@ -497,10 +497,31 @@ function StyleGrid({ ids, value, onChange, compact }: { ids: (StyleId | "auto")[
   );
 }
 
+/**
+ * Puts text changes (text style, words, title) on the reel right away, without touching its cuts
+ * or shots. Waits until typing pauses.
+ */
+function useLiveText() {
+  const project = useEditor((s) => s.project)!;
+  const st = project.style;
+  const sig = JSON.stringify([st.textTemplate ?? "none", st.templateText ?? {}, st.title ?? ""]);
+  const last = useRef(sig);
+  useEffect(() => {
+    if (sig === last.current) return;
+    const t = setTimeout(() => {
+      last.current = sig;
+      const p = S().project;
+      if (p && p.generation && p.clips.length && p.analysisStatus !== "pending") S().generate({ mode: "text" });
+    }, 500);
+    return () => clearTimeout(t);
+  }, [sig]);
+}
+
 function StyleTab() {
   const project = useEditor((s) => s.project)!;
   const generating = useEditor((s) => s.generating);
   const st = project.style;
+  useLiveText();
   const set = (fn: (d: typeof project.style) => void) => S().update((d) => fn(d.style as typeof project.style));
   const pending = project.analysisStatus === "pending";
   return (
@@ -508,7 +529,8 @@ function StyleTab() {
       <Section title="Style">
         <StylePicker value={st.presetId} onChange={(v) => set((s) => applyStyleChoice(s, v))} compact />
       </Section>
-      <Section title="Text template">
+      <Section title="Text on the reel">
+        {project.clips.length > 0 && <p className="-mt-1 text-[11px] text-faint">Changes show on your reel right away; the cuts stay as they are.</p>}
         <TextTemplatePicker
           compact
           value={st.textTemplate ?? "none"}

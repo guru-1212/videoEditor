@@ -485,7 +485,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const p = get().project;
       if (!p) return false;
       const mode = opts.mode ?? "full";
-      const seed = opts.seed ?? (mode === "full" ? p.style.seed : newSeed());
+      const seed = opts.seed ?? (mode === "full" ? p.style.seed : mode === "text" ? (p.generation?.seed ?? p.style.seed) : newSeed());
       try {
         set({ generating: true });
         const res = generateReel(p, get().assets, { styleId: p.style.presetId, ...opts, seed, mode });
@@ -497,7 +497,7 @@ export const useEditor = create<Editor>()((set, get) => {
           }
         });
         if (mode === "full") set({ selection: [], time: 0 });
-        for (const w of res.warnings) get().notify(w, "info");
+        if (mode !== "text") for (const w of res.warnings) get().notify(w, "info");
         return true;
       } catch (e) {
         get().notify((e as Error).message, "error");

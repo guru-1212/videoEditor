@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AudioLines, Check, Download, Film, FolderOpen, ImagePlus, Loader2, Music4, PartyPopper, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Download, Film, FolderOpen, ImagePlus, Loader2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
@@ -13,17 +13,35 @@ import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS, SONG_PARTS, StylePicker } from "./LeftPanel";
-import { TextTemplatePicker } from "./TextTemplatePicker";
+import { getTextTemplate, templateValues } from "@/lib/engine/text-templates";
+import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
 
 const S = () => useEditor.getState();
 
-const STEPS = ["Name", "Music", "Beats", "Media", "Style", "Details", "Generate", "Done"] as const;
+/**
+ * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
+ * reopen on the same step ("Text" came later, so it has id 8).
+ */
+const STEPS = [
+  { id: 0, name: "Name" },
+  { id: 1, name: "Music" },
+  { id: 2, name: "Beats" },
+  { id: 3, name: "Media" },
+  { id: 4, name: "Style" },
+  { id: 8, name: "Text" },
+  { id: 5, name: "Details" },
+  { id: 6, name: "Generate" },
+  { id: 7, name: "Done" },
+] as const;
+type StepName = (typeof STEPS)[number]["name"];
+const at = (name: StepName) => STEPS.findIndex((s) => s.name === name);
 
 export function Wizard() {
   const open = useEditor((s) => s.wizardOpen);
   const project = useEditor((s) => s.project)!;
-  const step = Math.min(STEPS.length - 1, Math.max(0, project.wizardStep));
-  const setStep = (n: number) => S().update((d) => void (d.wizardStep = Math.max(0, Math.min(STEPS.length - 1, n))), { history: false });
+  const step = Math.max(0, STEPS.findIndex((s) => s.id === project.wizardStep));
+  const cur = STEPS[step].name;
+  const setStep = (n: number) => S().update((d) => void (d.wizardStep = STEPS[Math.max(0, Math.min(STEPS.length - 1, n))].id), { history: false });
   const close = () => S().set({ wizardOpen: false });
 
   return (
@@ -40,7 +58,7 @@ export function Wizard() {
             <Sparkles size={16} className="text-accent-2" />
             <span className="hidden text-sm font-semibold sm:inline">Create your reel</span>
             <ol className="mx-auto flex items-center gap-1">
-              {STEPS.map((s, i) => (
+              {STEPS.map(({ name: s }, i) => (
                 <li key={s} className="flex items-center gap-1">
                   <button
                     type="button"
@@ -62,14 +80,15 @@ export function Wizard() {
             </D.Close>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
-            {step === 0 && <StepName />}
-            {step === 1 && <StepMusic onSkip={() => setStep(3)} />}
-            {step === 2 && <StepBeats />}
-            {step === 3 && <StepMedia />}
-            {step === 4 && <StepStyle />}
-            {step === 5 && <StepDetails />}
-            {step === 6 && <StepGenerate onDone={() => setStep(7)} />}
-            {step === 7 && <StepDone onClose={close} onRedo={() => setStep(6)} />}
+            {cur === "Name" && <StepName />}
+            {cur === "Music" && <StepMusic onSkip={() => setStep(at("Media"))} />}
+            {cur === "Beats" && <StepBeats />}
+            {cur === "Media" && <StepMedia />}
+            {cur === "Style" && <StepStyle />}
+            {cur === "Text" && <StepText />}
+            {cur === "Details" && <StepDetails />}
+            {cur === "Generate" && <StepGenerate onDone={() => setStep(at("Done"))} />}
+            {cur === "Done" && <StepDone onClose={close} onRedo={() => setStep(at("Generate"))} />}
           </div>
           <Footer step={step} setStep={setStep} close={close} />
         </D.Content>
@@ -83,25 +102,26 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   const assets = useEditor((s) => s.assets);
   const readyMedia = project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
   const processing = project.media.some((m) => assets[m.assetId]?.status === "processing");
+  const cur = STEPS[step].name;
   let canNext = true;
   let hint = "";
-  if (step === 2 && project.audioAssetId && project.analysisStatus === "pending") {
+  if (cur === "Beats" && project.audioAssetId && project.analysisStatus === "pending") {
     canNext = false;
     hint = "Analysing the music…";
   }
-  if (step === 3 && readyMedia === 0) {
+  if (cur === "Media" && readyMedia === 0) {
     canNext = false;
     hint = processing ? "Processing your files…" : "Add at least one photo or video";
   }
-  if (step >= 6) return null;
+  if (step >= at("Generate")) return null;
   const next = () => {
-    if (step === 1 && !project.audioAssetId) return setStep(3);
+    if (cur === "Music" && !project.audioAssetId) return setStep(at("Media"));
     setStep(step + 1);
   };
   return (
     <div className="flex items-center gap-3 border-t border-line px-6 py-3">
       {step > 0 ? (
-        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => setStep(step === 3 && !project.audioAssetId ? 1 : step - 1)}>
+        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => setStep(cur === "Media" && !project.audioAssetId ? at("Music") : step - 1)}>
           Back
         </Button>
       ) : (
@@ -111,7 +131,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
       )}
       <span className="ml-auto text-xs text-muted">{hint}</span>
       <Button variant="primary" disabled={!canNext} onClick={next}>
-        {step === 5 ? "Generate" : "Next"} <ArrowRight size={15} />
+        {cur === "Details" ? "Generate" : "Next"} <ArrowRight size={15} />
       </Button>
     </div>
   );
@@ -346,13 +366,77 @@ function StepStyle() {
   );
 }
 
+/** Waits `ms` after the last change before passing a value on (for previews while typing). */
+function useSettled<T>(value: T, ms = 450): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+function StepText() {
+  const project = useEditor((s) => s.project)!;
+  const st = project.style;
+  const tplId = st.textTemplate ?? "none";
+  const tpl = getTextTemplate(tplId);
+  const [more, setMore] = useState(!tpl);
+  const preview = st.presetId === "auto" ? "dynamic" : st.presetId;
+  const words = useSettled(JSON.stringify([tplId, tpl ? templateValues(st.templateText, tpl.id) : st.title]));
+  const onText = (k: string, v: string) => S().update((d) => void (d.style.templateText = { ...(d.style.templateText ?? {}), [k]: v }));
+  return (
+    <>
+      <Hero
+        icon={<Type size={20} />}
+        title={tpl ? "Add your words" : "Text on your reel"}
+        text={tpl ? "These words go on your reel, timed to the music. Change them to your own." : "Pick a text style for your reel, or just add a title. You can also skip this."}
+      />
+      <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start">
+        <div className="shrink-0 self-center text-center sm:self-start">
+          <ScenePreview
+            key={words}
+            id={`wiz-text-${preview}-${words}`}
+            build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {})}
+            width={132}
+            height={234}
+            autoplay
+          />
+          <p className="mt-1.5 text-[11px] text-muted">Preview with your words</p>
+        </div>
+        <div className="min-w-0 flex-1 space-y-5">
+          {tpl ? (
+            <TextTemplateFields big template={tplId} values={st.templateText ?? {}} onText={onText} />
+          ) : (
+            <Field label="Title (optional)">
+              <TextInput value={st.title} placeholder="e.g. Summer ’26" className="h-11 text-base" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
+            </Field>
+          )}
+          <div>
+            {tpl && (
+              <button type="button" onClick={() => setMore(!more)} className="flex items-center gap-1 text-xs font-medium text-muted hover:text-fg">
+                Use a different text style <ChevronDown size={13} className={cn("transition-transform", more && "rotate-180")} />
+              </button>
+            )}
+            {more && (
+              <div className="mt-2">
+                <TextTemplateGrid value={tplId} onChange={(id) => S().update((d) => void (d.style.textTemplate = id))} />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function StepDetails() {
   const project = useEditor((s) => s.project)!;
   const st = project.style;
   const a = project.analysis;
   return (
     <>
-      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be, and does it need a title? The song plays from its start, as is, unless you pick its best part." />
+      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be? The song plays from its start, as is, unless you pick its best part." />
       <div className="max-w-lg space-y-5">
         <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
           <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
@@ -360,19 +444,6 @@ function StepDetails() {
         {st.reelLength !== "full" && (
           <Field label="Song part">
             <Segmented className="w-full" value={st.songPart ?? "start"} onChange={(v) => S().update((d) => void ((d.style.songPart = v), (d.style.songStart = null)))} options={SONG_PARTS} />
-          </Field>
-        )}
-        <Field label="On-screen text">
-          <TextTemplatePicker
-            value={st.textTemplate ?? "none"}
-            values={st.templateText ?? {}}
-            onChange={(id) => S().update((d) => void (d.style.textTemplate = id))}
-            onText={(k, v) => S().update((d) => void (d.style.templateText = { ...(d.style.templateText ?? {}), [k]: v }))}
-          />
-        </Field>
-        {(st.textTemplate ?? "none") === "none" && (
-          <Field label="Title text (optional)">
-            <TextInput value={st.title} placeholder="e.g. Summer ’26" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
           </Field>
         )}
         <Field label="Media order">
@@ -421,7 +492,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
       {failed ? (
         <>
           <p className="text-sm text-bad">Generation failed — see the message in the corner. Check that media finished processing.</p>
-          <Button onClick={() => S().update((d) => void (d.wizardStep = 3), { history: false })}>Back to media</Button>
+          <Button onClick={() => S().update((d) => void (d.wizardStep = STEPS[at("Media")].id), { history: false })}>Back to media</Button>
         </>
       ) : project.analysisStatus === "pending" ? (
         <>

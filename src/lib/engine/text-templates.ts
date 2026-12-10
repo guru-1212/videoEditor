@@ -315,6 +315,21 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
 
 export const TEXT_TEMPLATE_IDS = TEXT_TEMPLATES.map((t) => t.id);
 
+/** Where a template's field is stored in `style.templateText`: each template keeps its own words. */
+export const templateKey = (tplId: string, key: string) => `${tplId}.${key}`;
+
+/**
+ * The user's words for one template, by field key. Older projects stored plain keys shared by
+ * every template; those still apply until the user types this template's own words.
+ */
+export function templateValues(all: Record<string, string> | undefined, tplId: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const prefix = `${tplId}.`;
+  for (const [k, v] of Object.entries(all ?? {})) if (!k.includes(".")) out[k] = v;
+  for (const [k, v] of Object.entries(all ?? {})) if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
+  return out;
+}
+
 export function getTextTemplate(id: string | undefined): TextTemplate | null {
   if (!id || id === "none") return null;
   return TEXT_TEMPLATES.find((t) => t.id === id) ?? null;

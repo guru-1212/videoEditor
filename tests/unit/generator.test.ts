@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chooseSongWindow, generateReel } from "@/lib/engine/generator";
+import { templateKey, templateValues } from "@/lib/engine/text-templates";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { applyStyleChoice, STYLE_IDS, STYLES, styleCandidates, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { timelineBeats } from "@/lib/engine/timeline-ops";
@@ -323,5 +324,48 @@ describe("reel templates", () => {
     style.textTemplate = "pov";
     applyStyleChoice(style, "memories");
     expect(style.textTemplate).toBe("pov");
+  });
+});
+
+describe("template words", () => {
+  const texts = (clips: Clip[]) => clips.filter((c) => c.trackId === TRACK_IDS.text).map((c) => c.text!.content);
+
+  it("each template keeps its own words; old shared words still apply until replaced", () => {
+    const all = { text: "old shared", [templateKey("pov", "text")]: "my pov", [templateKey("countdown", "text")]: "" };
+    expect(templateValues(all, "pov")).toEqual({ text: "my pov" });
+    expect(templateValues(all, "countdown")).toEqual({ text: "" });
+    expect(templateValues(all, "smallTextZoom")).toEqual({ text: "old shared" });
+    expect(templateValues(undefined, "pov")).toEqual({});
+  });
+
+  it("a text-only update swaps the words and keeps every cut, shot and effect", () => {
+    const { project, assets } = fakeProject();
+    applyStyleChoice(project.style, "dayInLife");
+    const res = gen(project, assets, "words-1", "dayInLife");
+    project.clips = res.clips;
+    project.generation = res.generation;
+    expect(texts(project.clips).join(" ")).toContain("you finally booked the trip");
+
+    project.style.templateText = { [templateKey("pov", "text")]: "my own words" };
+    const after = generateReel(project, assets, { seed: "words-1", styleId: "dayInLife", mode: "text" });
+    expect(texts(after.clips).join(" ")).toContain("my own words");
+    expect(texts(after.clips).join(" ")).not.toContain("you finally booked the trip");
+    const rest = (cs: Clip[]) => cs.filter((c) => c.trackId !== TRACK_IDS.text);
+    expect(rest(after.clips)).toEqual(rest(project.clips));
+  });
+
+  it("a text-only update keeps text the user locked and can switch to a title", () => {
+    const { project, assets } = fakeProject();
+    applyStyleChoice(project.style, "lyricBeat");
+    const res = gen(project, assets, "words-2", "lyricBeat");
+    project.clips = res.clips.map((c, k) => (c.trackId === TRACK_IDS.text && k === res.clips.findIndex((x) => x.trackId === TRACK_IDS.text) ? { ...c, locked: true } : c));
+    project.generation = res.generation;
+    const locked = project.clips.find((c) => c.trackId === TRACK_IDS.text && c.locked)!;
+    project.style.textTemplate = "none";
+    project.style.title = "Hello";
+    const after = generateReel(project, assets, { seed: "words-2", styleId: "lyricBeat", mode: "text" });
+    expect(after.clips.find((c) => c.id === locked.id)).toEqual(locked);
+    // A title never covers locked text, and the template's other words are gone.
+    expect(after.clips.filter((c) => c.trackId === TRACK_IDS.text)).toEqual([locked]);
   });
 });
