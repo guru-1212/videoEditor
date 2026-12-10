@@ -78,6 +78,28 @@ npm start
 
 Then open `http://<your-computer's-IP>:3000` in Chrome on the phone (`ipconfig` on Windows shows the IP). Allow Node.js through the firewall if Windows asks. Use `npm start`, not `npm run dev`: the development server only serves its scripts to `localhost`.
 
+## Android app (everything on the phone)
+
+The `android/` folder is a small Kotlin app that contains the whole editor. Uploads, beat analysis, best-moment detection and MP4 export all run on the phone: no server, no account, no internet.
+
+**Install:** open the repository's **Releases** page on the phone, tap the newest `ReelStudio-….apk`, and allow installing from the browser when Android asks. GitHub Actions builds a new APK on every push (`.github/workflows/android.yml`); nothing needs to be installed on a computer.
+
+**How it differs from the server version:**
+
+| | Server version | Android app |
+| --- | --- | --- |
+| Beat analysis | Python (librosa) | Same algorithm, ported to TypeScript |
+| Export | FFmpeg, several processes | The phone's own H.264/AAC encoder; slower (roughly 1–3 minutes for a 30-second reel) |
+| Videos the phone can't play (some HEVC/MKV) | Converted automatically | Not supported: use MP4 (H.264) |
+| Finished video | Download | **Save to gallery** (Movies/Reel Studio) |
+| Storage | `data/` folder | The app's private storage (deleted if the app is uninstalled) |
+
+Android System WebView 94 or newer is needed (it updates through the Play Store).
+
+**Signing:** add the same three secrets as PaisaTrack/PhoneGuard to this repository (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`) so every version installs over the previous one. Without them CI builds a debug APK, and each new version must be installed after uninstalling the old one (which deletes the app's projects).
+
+**Build the phone web app yourself:** `npm run build:mobile` writes a static site to `out-mobile/`. CI copies it into `android/app/src/main/assets/web` and runs Gradle.
+
 ## Deploy for free
 
 The app needs FFmpeg, Python and a background worker, so it can't run on Vercel's free tier. Instead, the included `Dockerfile` packages everything into one container.
@@ -129,6 +151,7 @@ All settings are optional. Copy `.env.example` to `.env.local` to change them lo
 | `npm run setup` | One-time setup: FFmpeg check, Python environment, librosa |
 | `npm run dev` | Development: web app (hot reload) + worker |
 | `npm run build` / `npm start` | Production build / run web app + worker |
+| `npm run build:mobile` | Static phone build in `out-mobile/` (used by the Android app) |
 | `npm run test:all` | Type check + unit & integration tests + Python tests |
 | `npm run lint` | ESLint |
 | `npm run smoke` | End-to-end check over the API against a running server: upload → analyse → generate → export → verify (`SMOKE_URL`, `SMOKE_PASSWORD`) |

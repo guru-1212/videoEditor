@@ -16,6 +16,18 @@
 # next.js
 /.next/
 /out/
+/out-mobile/
+
+# android app (built by GitHub Actions)
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/assets/web/
+/android/local.properties
+/android/.kotlin/
+*.jks
+*.keystore
+*.p12
 
 # production
 /build

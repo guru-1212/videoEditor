@@ -10,6 +10,7 @@ const eslintConfig = defineConfig([
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",
+    "out-mobile/**",
     "build/**",
     "next-env.d.ts",
     // Local-only folders

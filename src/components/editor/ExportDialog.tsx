@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Download, Film, Loader2, X } from "lucide-
 import { useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "@/lib/client/api";
 import { useEditor } from "@/lib/editor/store";
+import { androidBridge, LOCAL_MODE } from "@/lib/local/mode";
 import { formatBytes, formatTime } from "@/lib/engine/formats";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
 import { ASPECT_RATIOS, frameSize, type AspectRatio, type ExportQuality, type ExportSettings, type Job } from "@/lib/engine/types";
@@ -38,7 +39,18 @@ export function ExportDialog() {
   const [history, setHistory] = useState<Job[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const es = project.exportSettings;
+
+  /** Phone build: the file lives in device storage, so it's saved through the app (or a blob download). */
+  const saveLocal = (e: React.MouseEvent, key: string) => {
+    if (!LOCAL_MODE) return;
+    e.preventDefault();
+    setSaved("Saving…");
+    import("@/lib/local/save")
+      .then(({ saveToDevice }) => saveToDevice(key, (f) => setSaved(`Saving… ${Math.round(f * 100)}%`)))
+      .then(setSaved, (err: Error) => setSaved(`Could not save: ${err.message}`));
+  };
   const set = (patch: Partial<ExportSettings>) => useEditor.getState().update((d) => void Object.assign(d.exportSettings, patch), { history: false });
 
   useEffect(() => {
@@ -165,11 +177,12 @@ export function ExportDialog() {
               <p className="text-[11px] text-muted">
                 {String(latest.result.width)}×{String(latest.result.height)} · {String(latest.result.fps)} fps · {formatBytes(Number(latest.result.size))}
               </p>
-              <a href={fileUrl(String(latest.result.file), true)} download>
+              <a href={fileUrl(String(latest.result.file), true)} download onClick={(e) => saveLocal(e, String(latest.result!.file))}>
                 <Button variant="primary" size="sm" className="w-full" icon={<Download size={14} />}>
-                  Download
+                  {LOCAL_MODE && androidBridge() ? "Save to gallery" : "Download"}
                 </Button>
               </a>
+              {saved && <p className="text-[11px] text-muted">{saved}</p>}
             </div>
           ) : latest?.status === "error" ? (
             <p className="rounded-lg bg-bad/10 p-2.5 text-[11px] text-bad">Export failed: {latest.error}</p>
@@ -183,7 +196,7 @@ export function ExportDialog() {
               {renders
                 .filter((j) => j.status === "done" && j !== latest && j.result?.file)
                 .map((j) => (
-                  <a key={j.id} href={fileUrl(String(j.result!.file), true)} className="flex items-center gap-2 rounded px-1.5 py-1 text-[11px] text-muted hover:bg-panel-3 hover:text-fg">
+                  <a key={j.id} href={fileUrl(String(j.result!.file), true)} onClick={(e) => saveLocal(e, String(j.result!.file))} className="flex items-center gap-2 rounded px-1.5 py-1 text-[11px] text-muted hover:bg-panel-3 hover:text-fg">
                     <Download size={11} />
                     <span className="flex-1 truncate">{new Date(j.createdAt).toLocaleString()}</span>
                     <span>{formatBytes(Number(j.result!.size))}</span>

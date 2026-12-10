@@ -1,0 +1,110 @@
+name: Android APK
+
+# Builds the phone app: the static web build (npm run build:mobile) packed into a Kotlin WebView
+# app (android/). Nothing has to be installed locally; download the APK from the Releases page.
+on:
+  push:
+    branches: [main, feature/ai-reel-studio]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Build the phone web app
+        run: npm run build:mobile
+
+      - name: Pack it into the Android app
+        run: |
+          rm -rf android/app/src/main/assets/web
+          mkdir -p android/app/src/main/assets
+          cp -r out-mobile android/app/src/main/assets/web
+          ls android/app/src/main/assets/web | head -50
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # Same signing key as PaisaTrack / PhoneGuard, so new versions install over old ones.
+      # The check prints only a short fingerprint and the password LENGTH, never the secrets.
+      - name: Prepare signing key
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          RAW_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          RAW_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signing.p12"
+          export PW=$(printf '%s' "$RAW_PASSWORD" | tr -d '[:space:]')
+          ALIAS=$(printf '%s' "$RAW_ALIAS" | tr -d '[:space:]')
+          echo "::add-mask::$PW"
+          echo "Key file fingerprint: $(sha256sum "$RUNNER_TEMP/signing.p12" | cut -c1-16)"
+          echo "Password length: ${#PW}   Alias: $ALIAS"
+          if ! openssl pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:PW -noout 2>/dev/null; then
+            echo "::error::Signing key could not be opened. Re-paste KEYSTORE_BASE64 / SIGNING_STORE_PASSWORD."
+            exit 1
+          fi
+          {
+            echo "SIGNING_STORE_FILE=$RUNNER_TEMP/signing.p12"
+            echo "SIGNING_STORE_PASSWORD=$PW"
+            echo "SIGNING_KEY_PASSWORD=$PW"
+            echo "SIGNING_KEY_ALIAS=$ALIAS"
+          } >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          if [ -n "${SIGNING_STORE_FILE:-}" ]; then
+            gradle --no-daemon assembleRelease
+          else
+            echo "::warning::No signing key secrets set. Building a debug APK (updating may need uninstalling first)."
+            gradle --no-daemon assembleDebug
+          fi
+          mkdir -p ../apk
+          find app/build/outputs/apk -name "*.apk" -exec cp {} ../apk/ \;
+          for f in ../apk/*.apk; do mv "$f" "../apk/ReelStudio-1.0.${{ github.run_number }}.apk"; break; done
+          ls -la ../apk
+
+      - name: Unit tests
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Upload APK (Actions artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelStudio-1.0.${{ github.run_number }}
+          path: apk/*.apk
+
+      # Easiest download on the phone: Releases page -> tap the .apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v1.0.${{ github.run_number }}
+          name: Reel Studio (Android) 1.0.${{ github.run_number }}
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          body: |
+            Download the .apk below on your Android phone and install it.
+            Everything runs on the phone: no server, no account, no internet needed.
+            ${{ env.KEYSTORE_BASE64 == '' && 'Debug build (no signing key set): uninstall the previous version before installing this one.' || '' }}
+          files: apk/*.apk

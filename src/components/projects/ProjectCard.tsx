@@ -3,6 +3,7 @@ import { Copy, Film, MoreHorizontal, Music2, Pencil, Trash2 } from "lucide-react
 import Link from "next/link";
 import { useState } from "react";
 import { fileUrl } from "@/lib/client/api";
+import { editorHref } from "@/lib/local/mode";
 import { formatTime } from "@/lib/engine/formats";
 import { STYLES } from "@/lib/engine/styles";
 import type { ProjectSummary, StyleId } from "@/lib/engine/types";
@@ -34,7 +35,7 @@ export function ProjectCard({
   const style = p.styleId && p.styleId in STYLES ? STYLES[p.styleId as StyleId] : null;
   return (
     <div className="group relative overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-line-2">
-      <Link href={`/editor/${p.id}`} className="block">
+      <Link href={editorHref(p.id)} className="block">
         <div className="relative flex aspect-[4/5] items-center justify-center overflow-hidden bg-panel-2">
           {p.thumb ? (
             <div className={cn("h-full max-w-full overflow-hidden", ASPECT_CLASS[p.aspectRatio] ?? "aspect-[9/16]")}>
@@ -67,7 +68,7 @@ export function ProjectCard({
               }}
             />
           ) : (
-            <Link href={`/editor/${p.id}`} className="block truncate text-sm font-medium hover:text-accent-2">
+            <Link href={editorHref(p.id)} className="block truncate text-sm font-medium hover:text-accent-2">
               {p.name}
             </Link>
           )}

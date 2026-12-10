@@ -3,6 +3,11 @@
  * server's message, so UI code can show it directly.
  */
 import type { Asset, ExportSettings, Job, Project, ProjectSummary } from "@/lib/engine/types";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { urlFor } from "@/lib/local/opfs";
+
+/** The phone build's on-device backend (never loaded by the server build). */
+const local = () => import("@/lib/local/backend");
 
 export class ApiError extends Error {
   constructor(
@@ -14,6 +19,14 @@ export class ApiError extends Error {
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  if (LOCAL_MODE) {
+    const { localFetch, LocalError } = await local();
+    try {
+      return await localFetch<T>(url, init);
+    } catch (e) {
+      throw new ApiError((e as Error).message || "Something went wrong", e instanceof LocalError ? e.status : 500);
+    }
+  }
   let res: Response;
   try {
     res = await fetch(url, { cache: "no-store", ...init, headers: { ...(init?.body && typeof init.body === "string" ? { "content-type": "application/json" } : {}), ...init?.headers } });
@@ -36,6 +49,7 @@ const json = (b: unknown) => JSON.stringify(b);
 /** URL of a stored file (asset original/preview/thumb, render output, …). */
 export function fileUrl(key: string | null | undefined, download = false): string {
   if (!key) return "";
+  if (LOCAL_MODE) return urlFor(key);
   return `/api/files/${key.split("/").map(encodeURIComponent).join("/")}${download ? "?download=1" : ""}`;
 }
 
@@ -116,6 +130,15 @@ function send<T>(url: string, body: Blob | null, headers: Record<string, string>
  * and phone connections — the pieces get smaller and that piece is sent again.
  */
 export function uploadFile(file: File, opts: { folder?: string | null; replaceId?: string; onProgress?: (fraction: number) => void } = {}): UploadHandle {
+  if (LOCAL_MODE) {
+    // Phone build: copy the file into device storage (no network involved).
+    const promise = local().then(({ localUpload, LocalError }) =>
+      localUpload(file, opts).catch((e) => {
+        throw new ApiError((e as Error).message, e instanceof LocalError ? e.status : 0);
+      }),
+    );
+    return { promise, abort: () => undefined };
+  }
   let current: XMLHttpRequest | null = null;
   let aborted = false;
   const track = (x: XMLHttpRequest) => (current = x);

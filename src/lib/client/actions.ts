@@ -1,5 +1,6 @@
 "use client";
 import type { StyleId } from "@/lib/engine/types";
+import { editorHref } from "@/lib/local/mode";
 import { api } from "./api";
 import { usePrefs } from "./prefs";
 
@@ -13,5 +14,5 @@ export async function createReel(opts: { name?: string; styleId?: StyleId | "aut
     style: { ...p.style, presetId: opts.styleId ?? prefs.styleId, reelLength: prefs.reelLength, textTemplate: opts.textTemplate ?? p.style.textTemplate },
     exportSettings: { ...p.exportSettings, resolution: prefs.resolution, fps: prefs.fps, quality: prefs.quality, aspectRatio: prefs.aspectRatio },
   });
-  return `/editor/${p.id}`;
+  return editorHref(p.id);
 }
