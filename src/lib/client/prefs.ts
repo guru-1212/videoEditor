@@ -15,6 +15,8 @@ export interface Prefs {
   safeZones: boolean;
   snapping: boolean;
   showWizard: boolean;
+  /** "My templates" previews play by themselves (phones have no hover). */
+  autoplayMyTemplates: boolean;
   set: (p: Partial<Omit<Prefs, "set">>) => void;
 }
 
@@ -31,6 +33,7 @@ export const usePrefs = create<Prefs>()(
       safeZones: false,
       snapping: true,
       showWizard: true,
+      autoplayMyTemplates: true,
       set: (p) => set(p),
     }),
     { name: "reel-prefs", version: 1 },

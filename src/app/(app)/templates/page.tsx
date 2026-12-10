@@ -3,6 +3,7 @@ import { Clapperboard, Flame, Gauge, MoreHorizontal, Pencil, Plus, Sparkles, Tra
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
+import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
 import { styleScene } from "@/lib/client/demo";
@@ -11,7 +12,7 @@ import { PLAIN_STYLE_IDS, STYLES, styleOf, TEMPLATE_IDS } from "@/lib/engine/sty
 import { getTextTemplate, TEXT_TEMPLATES } from "@/lib/engine/text-templates";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { LookId, StyleId, TransitionType } from "@/lib/engine/types";
-import { Badge, Button, IconButton, Menu, Spinner, TextInput } from "@/components/ui";
+import { Badge, Button, IconButton, Menu, Spinner, TextInput, Toggle } from "@/components/ui";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { CreateFromReel, recipeLabel } from "@/components/templates/CreateFromReel";
 
@@ -192,6 +193,8 @@ export default function TemplatesPage() {
  */
 function MyTemplates({ busy, onUse }: { busy: string | null; onUse: (id: StyleId) => void }) {
   const templates = useMyTemplates();
+  const autoplay = usePrefs((p) => p.autoplayMyTemplates);
+  const setPrefs = usePrefs((p) => p.set);
   const [creating, setCreating] = useState(false);
   const [shared, setShared] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
@@ -215,14 +218,21 @@ function MyTemplates({ busy, onUse }: { busy: string | null; onUse: (id: StyleId
           </h2>
           <p className="text-sm text-muted">Made from reels you like: paste a YouTube or Instagram link, or pick a saved video. Saved on this phone.</p>
         </div>
-        <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)} data-testid="create-from-reel">
-          Create from a reel
-        </Button>
+        <div className="flex flex-wrap items-center gap-4">
+          {templates.length > 0 && (
+            <div data-testid="autoplay-my-templates">
+              <Toggle label="Auto-play" checked={autoplay} onChange={(v) => setPrefs({ autoplayMyTemplates: v })} />
+            </div>
+          )}
+          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)} data-testid="create-from-reel">
+            Create from a reel
+          </Button>
+        </div>
       </div>
       {templates.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {templates.map((t) => (
-            <MyTemplateCard key={t.preset.id} t={t} busy={busy} highlight={fresh === t.preset.id} onUse={() => onUse(t.preset.id)} />
+            <MyTemplateCard key={t.preset.id} t={t} busy={busy} highlight={fresh === t.preset.id} autoplay={autoplay} onUse={() => onUse(t.preset.id)} />
           ))}
         </div>
       ) : (
@@ -249,13 +259,13 @@ function MyTemplates({ busy, onUse }: { busy: string | null; onUse: (id: StyleId
   );
 }
 
-function MyTemplateCard({ t, busy, highlight, onUse }: { t: UserTemplate; busy: string | null; highlight: boolean; onUse: () => void }) {
+function MyTemplateCard({ t, busy, highlight, autoplay, onUse }: { t: UserTemplate; busy: string | null; highlight: boolean; autoplay: boolean; onUse: () => void }) {
   const { rename, remove } = useUserTemplates();
   const [editing, setEditing] = useState(false);
   const s = t.preset;
   return (
     <div className={`flex gap-4 rounded-xl border bg-panel p-3 transition-colors hover:border-line-2 ${highlight ? "border-accent" : "border-line"}`} data-testid="my-template">
-      <ScenePreview id={`my-${s.id}`} build={() => styleScene(s.id, `my-${s.id}`, 10, "", "none", {}, s)} width={126} height={224} still={2.6} />
+      <ScenePreview id={`my-${s.id}`} build={() => styleScene(s.id, `my-${s.id}`, 10, "", "none", {}, s)} width={126} height={224} still={2.6} autoplay={autoplay} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-start gap-2">
           <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.accent }} />
