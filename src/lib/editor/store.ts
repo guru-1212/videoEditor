@@ -20,7 +20,7 @@ export type SaveState = "saved" | "dirty" | "saving" | "error";
 /** Which panel fills the lower half of the editor on phones. */
 export type MobilePanel = "timeline" | "media" | "edit";
 export type LeftTab = "media" | "music" | "styles" | "transitions" | "effects" | "text" | "versions";
-export type InspectorTab = "clip" | "transform" | "animation" | "effects" | "transition" | "audio" | "project";
+export type InspectorTab = "clip" | "transform" | "animation" | "effects" | "fx" | "transition" | "audio" | "project";
 
 export interface Upload {
   id: string;

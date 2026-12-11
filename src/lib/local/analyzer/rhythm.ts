@@ -613,6 +613,21 @@ function peakPick(x: Float64Array, preMax: number, postMax: number, preAvg: numb
 }
 
 /** Percussive onsets; higher sensitivity -> lower threshold, shorter wait. */
+/**
+ * Every small percussive hit, however close together (the onsets above keep ~70 ms apart and
+ * skip quiet ones). Only used to find drum rolls: their hits come every 40–80 ms.
+ */
+export function fineHits(feat: Features): number[] {
+  const env = feat.percEnv;
+  let mx = 0;
+  for (let i = 0; i < env.length; i++) if (env[i] > mx) mx = env[i];
+  if (mx <= 0) return [];
+  const x = new Float64Array(env.length);
+  for (let i = 0; i < env.length; i++) x[i] = Math.max(0, env[i]) / mx;
+  const frames = peakPick(x, 1, 1, 3, 3, 0.02, 1);
+  return frames.filter((f) => feat.active[f] && x[f] >= 0.03).map((f) => frameTime(feat, f));
+}
+
 export function detectOnsets(feat: Features, sensitivity: number): { times: number[]; strengths: number[] } {
   const env = feat.percEnv;
   const empty = { times: [], strengths: [] };

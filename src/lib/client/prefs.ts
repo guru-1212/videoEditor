@@ -24,6 +24,11 @@ export interface Prefs {
   /** Phone editor: height of the panel under the preview (% of the screen), and the size to go back to. */
   mobilePanelH: number;
   mobilePanelOpenH: number;
+  /** After picking photos/videos, ask how many times to use each (1×/2×/3×/★). */
+  askUses: boolean;
+  /** Your name on reels: new reels start with it on when the text is set. */
+  watermarkText: string;
+  watermarkOn: boolean;
   set: (p: Partial<Omit<Prefs, "set">>) => void;
 }
 
@@ -45,6 +50,9 @@ export const usePrefs = create<Prefs>()(
       rowSize: {},
       mobilePanelH: 44,
       mobilePanelOpenH: 44,
+      askUses: true,
+      watermarkText: "",
+      watermarkOn: true,
       set: (p) => set(p),
     }),
     { name: "reel-prefs", version: 1 },

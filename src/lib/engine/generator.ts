@@ -12,6 +12,7 @@
  * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
  * independent streams keep regenerating one aspect from disturbing the others.
  */
+import { findBuildUps, type BuildUp } from "./buildups";
 import { CROP_IDS, CROPS, cropSpec } from "./crops";
 import { hasHighlights, pickMoment } from "./highlights";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
@@ -32,6 +33,7 @@ import { TRANSITIONS } from "./transitions";
 import type {
   Asset,
   BeatMarker,
+  BuildUpMode,
   Clip,
   ClipEffect,
   ColorAdjust,
@@ -101,6 +103,9 @@ interface Ctx {
   sections: TSection[];
   frameAR: number;
   pool: Asset[];
+  /** How many times each pooled asset is used (from the media bin's 1×/2×/3×/★), only when some differ from 1. */
+  uses: Map<string, number> | null;
+  stars: Set<string>;
   intensity: number;
   sigTransitions: TransitionType[];
   sigMotions: MotionPreset[];
@@ -143,6 +148,22 @@ export function mediaPool(project: Project, assets: Record<string, Asset>): Asse
     .filter(({ a }) => a && a.status === "ready" && (a.kind === "image" || a.kind === "video"));
   const selected = usable.filter(({ m }) => m.selected);
   return (selected.length ? selected : usable).map(({ a }) => a!);
+}
+
+/** Times each photo/video is used: 1–3 from the media bin, ★ = 3. Null when all are used once. */
+export function mediaUses(project: Project, pool: Asset[]): { uses: Map<string, number> | null; stars: Set<string> } {
+  const ids = new Set(pool.map((a) => a.id));
+  const uses = new Map<string, number>();
+  const stars = new Set<string>();
+  let any = false;
+  for (const m of project.media) {
+    if (!ids.has(m.assetId)) continue;
+    const n = m.star ? 3 : clamp(Math.round(m.uses ?? 1), 1, 3);
+    if (m.star) stars.add(m.assetId);
+    if (n !== 1) any = true;
+    uses.set(m.assetId, n);
+  }
+  return { uses: any ? uses : null, stars };
 }
 
 /** Pick the best window of the song for the requested reel length. */
@@ -264,6 +285,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     sections,
     frameAR: fw / fh,
     pool,
+    ...mediaUses(project, pool),
     intensity: clamp(project.style.intensity ?? 1, 0.4, 1.6),
     sigTransitions: takeWeighted(style.transitions, sig.int(2, 4)),
     sigMotions: takeWeighted(style.motions, sig.int(3, 5)),
@@ -710,6 +732,59 @@ function assetAR(a: Asset): number {
   return rot ? h / w : w / h;
 }
 
+/**
+ * Media order when the user set how many times each photo/video is used (1×/2×/3×/★).
+ * Each item gets its count (fewer, dropping the weakest singles first, when the reel has fewer
+ * shots; the whole set repeated when it has more). Repeats come in later "passes", so the
+ * copies of one photo are spread out instead of back to back.
+ */
+function countedSequence(ctx: Ctx, pool: Asset[], n: number, rng: Rng, mode: string, score: (a: Asset) => number): Asset[] {
+  const count = new Map(pool.map((a) => [a.id, ctx.uses?.get(a.id) ?? 1]));
+  const total = () => [...count.values()].reduce((s, v) => s + v, 0);
+  // Too many: drop the weakest plain (1×, unstarred) items, then trim the biggest counts.
+  if (total() > n) {
+    const plain = pool.filter((a) => count.get(a.id) === 1 && !ctx.stars.has(a.id)).sort((x, y) => score(x) - score(y));
+    for (const a of plain) {
+      if (total() <= n) break;
+      count.delete(a.id);
+    }
+    while (total() > n) {
+      const [id] = [...count.entries()].sort((x, y) => y[1] - x[1] || (ctx.stars.has(x[0]) ? 1 : 0) - (ctx.stars.has(y[0]) ? 1 : 0))[0];
+      if (count.get(id)! <= 1) count.delete(id);
+      else count.set(id, count.get(id)! - 1);
+    }
+  }
+  const items = pool.filter((a) => count.has(a.id));
+  // One round of every item at its count, each copy near its evenly spaced spot in the round
+  // (a 3× photo near the start, middle and end), never the same one twice in a row if avoidable.
+  const seq: Asset[] = [];
+  while (seq.length < n && items.length) {
+    const order = mode === "library" ? items : rng.shuffle(items);
+    const L = order.reduce((s, a) => s + count.get(a.id)!, 0);
+    const used = new Map<string, number>();
+    for (let k = 0; k < L; k++) {
+      const last = seq[seq.length - 1]?.id;
+      let best: Asset | null = null;
+      let bestAt = Infinity;
+      for (let i = 0; i < order.length; i++) {
+        const a = order[i];
+        const c = count.get(a.id)!;
+        const u = used.get(a.id) ?? 0;
+        if (u >= c || (a.id === last && items.length > 1)) continue;
+        const at = ((u + 0.5) * L) / c + i * 1e-3;
+        if (at < bestAt) {
+          best = a;
+          bestAt = at;
+        }
+      }
+      const pick: Asset = best ?? order.find((a) => (used.get(a.id) ?? 0) < count.get(a.id)!)!;
+      used.set(pick.id, (used.get(pick.id) ?? 0) + 1);
+      seq.push(pick);
+    }
+  }
+  return seq.slice(0, n);
+}
+
 function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string; after?: string } = {}): Asset[] {
   let pool = ctx.pool.slice();
   const mode = ctx.project.style.orderMode;
@@ -718,7 +793,9 @@ function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string
   const score = (a: Asset) => a.score?.overall ?? 0.5;
 
   let seq: Asset[] = [];
-  if (pool.length >= n) {
+  if (ctx.uses) {
+    seq = countedSequence(ctx, pool, n, rng, mode, score);
+  } else if (pool.length >= n) {
     if (pool.length > n) {
       if (mode === "shuffle") pool = pool.slice(0, n);
       else {
@@ -743,8 +820,25 @@ function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string
     }
   }
 
+  // Starred photos/videos go on the strongest moments (the drop, chorus starts), in any order mode.
+  if (ctx.stars.size && n >= 3) {
+    const heroSlots = slots
+      .map((s, i) => ({ i, w: s.energy + (s.sectionStart ? 0.5 : 0) }))
+      .sort((x, y) => y.w - x.w)
+      .map((x) => x.i);
+    const starIdx = seq.map((a, i) => (ctx.stars.has(a.id) ? i : -1)).filter((i) => i >= 0);
+    const placed = new Set<number>();
+    for (const src of starIdx) {
+      const target = heroSlots.find((h) => !placed.has(h) && !ctx.stars.has(seq[h].id) && seq[h - 1]?.id !== seq[src].id && seq[h + 1]?.id !== seq[src].id);
+      if (target == null) break;
+      if (heroSlots.indexOf(target) > Math.max(2, Math.round(n * 0.3))) break; // only real highlights
+      [seq[target], seq[src]] = [seq[src], seq[target]];
+      placed.add(target);
+    }
+  }
+
   // Smart: put the strongest shots on high-energy moments (drops, chorus starts).
-  if (mode === "smart" && n >= 4 && ctx.pool.some((a) => a.score)) {
+  if (mode === "smart" && n >= 4 && !ctx.uses && ctx.pool.some((a) => a.score)) {
     const heroSlots = slots
       .map((s, i) => ({ i, w: s.energy + (s.sectionStart ? 0.5 : 0) }))
       .sort((x, y) => y.w - x.w)
@@ -1054,10 +1148,27 @@ function repeatCrops(built: Built[], assets: Asset[], rng: Rng) {
 /* Beat FX, grade, title, music                                        */
 /* ------------------------------------------------------------------ */
 
+/** What auto-edit puts on build-ups for this project ("off" when nothing). */
+export function buildUpMode(style: { buildUps?: BuildUpMode; beatFx: boolean }, styleHasBeatFx: boolean): Exclude<BuildUpMode, "auto"> {
+  const m = style.buildUps ?? "auto";
+  if (m !== "auto") return m;
+  return style.beatFx && styleHasBeatFx ? "both" : "off";
+}
+
+/** Build-ups (drum rolls, rises before a drop) on the timeline, in timeline time. */
+export function timelineBuildUps(ctx: Pick<Ctx, "project" | "songStart" | "duration">): BuildUp[] {
+  return findBuildUps(ctx.project.analysis)
+    .map((b) => ({ ...b, start: r3(Math.max(0, b.start - ctx.songStart)), end: r3(Math.min(ctx.duration, b.end - ctx.songStart)) }))
+    .filter((b) => b.end - b.start >= 0.5);
+}
+
 function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
   const kinds = Object.entries(ctx.style.beatFx).filter(([, p]) => (p ?? 0) > 0) as [FxKind, number][];
-  if (!ctx.project.style.beatFx || !kinds.length) return [];
   const out: Clip[] = [];
+  // "auto" only for styles that really hit the beats (not the odd soft flash of calm styles).
+  const build = buildUpMode(ctx.project.style, kinds.reduce((s, [, p]) => s + p, 0) >= 0.2);
+  if (build !== "off" && !(ctx.cues && ctx.cues.end >= to - 0.5)) out.push(...buildUpFx(ctx, rng.fork("buildups"), from, to, existing, build, kinds));
+  if (!ctx.project.style.beatFx || !kinds.length) return out;
   const busy = (a: number, b: number) => [...existing, ...out].some((c) => a < c.start + c.duration && b > c.start);
   const transitionAt = (t: number) => main.find((c) => c.transitionIn && Math.abs(c.start - t) < 0.12 && ["flash", "glitch", "zoomBlur", "fadeWhite"].includes(c.transitionIn.type));
 
@@ -1070,11 +1181,12 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       rgbSplit: clamp(period * 0.4, 0.12, 0.3),
       blurPulse: clamp(period * 0.5, 0.15, 0.4),
       strobe: clamp(period * 1, 0.3, 0.8),
+      buildUp: 0,
       adjust: 0,
       letterbox: 0,
     };
     const d = r3(len[kind]);
-    if (t + d > ctx.duration || busy(t, t + d)) return false;
+    if (!d || t + d > ctx.duration || busy(t, t + d)) return false;
     if (kind === "flash" && transitionAt(t)) return false;
     out.push(
       makeClip({
@@ -1118,6 +1230,49 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       if (rng.chance(p * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
         if (place(b.t, kind, e, b.downbeat)) break;
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * Drum rolls and rises before a drop: one "buildUp" block over each (shake and/or zoom that grow
+ * stronger), then a punch exactly where it ends, on the drop.
+ */
+function buildUpFx(ctx: Ctx, rng: Rng, from: number, to: number, existing: Clip[], mode: "both" | "shake" | "zoom", kinds: [FxKind, number][]): Clip[] {
+  const out: Clip[] = [];
+  const busy = (a: number, b: number) => [...existing, ...out].some((c) => a < c.start + c.duration - 1e-3 && b > c.start + 1e-3);
+  const punch: FxKind = kinds.some(([k]) => k === "zoomPunch") || !kinds.some(([k]) => k === "flash") ? "zoomPunch" : "flash";
+  for (const b of timelineBuildUps(ctx)) {
+    if (b.start < from || b.start >= to) continue;
+    const end = Math.min(b.end, to);
+    if (end - b.start < 0.5 || busy(b.start, end)) continue;
+    out.push(
+      makeClip({
+        trackId: TRACK_IDS.fx,
+        type: "fx",
+        start: r3(b.start),
+        duration: r3(end - b.start),
+        fx: { kind: "buildUp", build: mode, intensity: r3(clamp((0.7 + b.strength * 0.5) * ctx.intensity * rng.range(0.92, 1.05), 0.4, 1.3)), color: "#ffffff" },
+        label: b.kind === "roll" ? "Build-up (roll)" : "Build-up",
+        gen: { seed: ctx.seed, slot: -1, energy: r3(b.strength), reason: b.kind },
+      }),
+    );
+    // The hit it builds towards.
+    const period = beatPeriod(ctx, end);
+    const d = r3(punch === "flash" ? clamp(period * 0.45, 0.12, 0.3) : clamp(period * 0.6, 0.15, 0.45));
+    if (end + d <= ctx.duration && end < to && !busy(end, end + d)) {
+      out.push(
+        makeClip({
+          trackId: TRACK_IDS.fx,
+          type: "fx",
+          start: r3(end),
+          duration: d,
+          fx: { kind: punch, intensity: r3(clamp(1.05 * ctx.intensity, 0.5, 1.3)), color: "#ffffff" },
+          label: punch,
+          gen: { seed: ctx.seed, slot: -1, energy: 1 },
+        }),
+      );
     }
   }
   return out;

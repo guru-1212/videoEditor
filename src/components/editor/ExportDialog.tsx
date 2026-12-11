@@ -1,4 +1,5 @@
 "use client";
+import { WatermarkFields } from "./WatermarkFields";
 import { AlertTriangle, CheckCircle2, Download, Film, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "@/lib/client/api";
@@ -128,6 +129,10 @@ export function ExportDialog() {
             <Field label="File name">
               <TextInput value={es.fileName} placeholder={project.name} onChange={(e) => set({ fileName: e.target.value })} />
             </Field>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted">Your name (watermark)</p>
+            <WatermarkFields />
           </div>
           <Slider label="Audio volume" value={es.audioVolume} min={0} max={2} step={0.05} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set({ audioVolume: v })} />
           {es.aspectRatio !== project.settings.aspectRatio && (

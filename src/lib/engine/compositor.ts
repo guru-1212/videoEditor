@@ -11,7 +11,7 @@ import { sourceTimeAt, transformAt } from "./keyframes";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
 import { Rng } from "./random";
 import { renderTransition } from "./transitions";
-import type { Asset, Clip, Project, TextSpec, Track, Transform } from "./types";
+import type { Asset, Clip, Project, TextSpec, Track, Transform, Watermark } from "./types";
 
 export interface FrameSource {
   image: CanvasImageSource;
@@ -102,8 +102,60 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
       for (const c of list) if (t >= c.start && t < c.start + c.duration) drawText(ctx, c, t - c.start, W, H);
     }
   }
+  const wm = project.settings.watermark;
+  if (wm?.text.trim() && (wm.corner || wm.endCard)) drawWatermark(ctx, wm, t, projectDuration(project), W, H);
   env.pool.releaseAll();
   env.small?.releaseAll();
+}
+
+/** End card length (seconds). */
+export const END_CARD_S = 1.5;
+
+/** Your name: small in a corner, and big in the middle over the last 1.5 s (the picture dims). */
+export function drawWatermark(ctx: Ctx, wm: Watermark, t: number, duration: number, W: number, H: number) {
+  const text = wm.text.trim();
+  const m = Math.min(W, H);
+  const cardStart = duration - END_CARD_S;
+  const card = wm.endCard && duration > END_CARD_S + 1 && t >= cardStart ? clamp((t - cardStart) / 0.4, 0, 1) : 0;
+  resetCtx(ctx);
+  ctx.save();
+  ctx.textBaseline = "middle";
+  if (wm.corner && card < 1) {
+    // Inside Instagram's safe area: clear of the top bar, and of the buttons and caption at the bottom.
+    const size = Math.round(m * 0.034);
+    ctx.font = `700 ${size}px ${fontStack("Inter")}`;
+    const left = wm.position === "tl" || wm.position === "bl";
+    const top = wm.position === "tl" || wm.position === "tr";
+    const x = left ? W * 0.05 : W * 0.95;
+    const y = top ? H * (H > W ? 0.1 : 0.07) : H * (H > W ? 0.8 : 0.92);
+    ctx.textAlign = left ? "left" : "right";
+    ctx.globalAlpha = 0.72 * (1 - card);
+    ctx.shadowColor = "rgba(0,0,0,0.6)";
+    ctx.shadowBlur = size * 0.35;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(text, x, y);
+  }
+  if (card > 0) {
+    ctx.shadowColor = "transparent";
+    ctx.globalAlpha = 0.7 * card;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+    let size = Math.round(m * 0.085);
+    ctx.font = `800 ${size}px ${fontStack("Inter")}`;
+    const w = ctx.measureText(text).width;
+    if (w > W * 0.86) {
+      size = Math.max(10, Math.floor((size * W * 0.86) / w));
+      ctx.font = `800 ${size}px ${fontStack("Inter")}`;
+    }
+    ctx.textAlign = "center";
+    ctx.globalAlpha = card;
+    ctx.fillStyle = "#ffffff";
+    const s = 0.85 + 0.15 * ease("backOut", card);
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(s, s);
+    ctx.fillText(text, 0, 0);
+  }
+  ctx.restore();
 }
 
 function renderVideoTrack(target: Surface, list: Clip[], t: number, env: RenderEnv, frame: number) {
@@ -436,6 +488,22 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, W, h);
       ctx.fillRect(0, H - h, W, h);
+      break;
+    }
+    case "buildUp": {
+      // Grows from nothing to full strength at the end of the block (the drop).
+      const grow = q * q;
+      const shake = fx.build !== "zoom";
+      const zoom = fx.build !== "shake";
+      const amp = shake ? k * grow : 0;
+      const r = new Rng(`${clip.id}-${frame}`);
+      const copy = snapshot(target, env);
+      drawSurface(ctx, copy, {
+        x: r.range(-1, 1) * W * 0.022 * amp,
+        y: r.range(-1, 1) * H * 0.016 * amp,
+        rotation: rad(r.range(-1.2, 1.2) * amp),
+        scale: 1 + (zoom ? 0.16 * k * ease("easeIn", q) : 0) + (shake ? 0.05 * amp : 0),
+      });
       break;
     }
     case "strobe": {

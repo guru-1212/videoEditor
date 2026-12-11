@@ -224,7 +224,7 @@ export interface ClipEffect {
 }
 
 /** Effects placed on the FX track (they affect everything below them). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe" | "buildUp";
 
 export interface FxSpec {
   kind: FxKind;
@@ -234,6 +234,8 @@ export interface FxSpec {
   colorAdjust?: ColorAdjust; // for "adjust"
   /** Cinematic bars for "adjust" layers, 0..1. */
   letterbox?: number;
+  /** "buildUp": what grows over the block (default both). */
+  build?: "both" | "shake" | "zoom";
 }
 
 /** How text enters. "smallZoom": starts tiny and slowly grows (the "small text zoom" reel trend). */
@@ -437,6 +439,8 @@ export interface BeatAnalysis {
   tempoCurve: { time: number; bpm: number }[];
   tempoChanges: { time: number; fromBpm: number; toBpm: number }[];
   sections: AnalysisSection[];
+  /** Drum rolls (many fast hits), found from every small hit. Missing in analyses made before. */
+  rolls?: { start: number; end: number; strength: number }[];
   params: { sensitivity: number; manualBpm: number | null };
   analyzedAt: string;
 }
@@ -515,9 +519,32 @@ export interface StyleSettings {
   autoColor: boolean;
   /** How often to cut: "auto" lets the style decide, a number cuts every that many beats. */
   cutEvery?: CutEvery;
+  /** Drum rolls and build-ups before a drop: what auto-edit puts on them ("auto": shake + zoom when the style has beat effects). */
+  buildUps?: BuildUpMode;
 }
 
 export type CutEvery = "auto" | 1 | 2 | 4;
+
+export type BuildUpMode = "auto" | "both" | "shake" | "zoom" | "off";
+
+export interface Watermark {
+  text: string;
+  /** Small, see-through name in a corner through the whole reel. */
+  corner: boolean;
+  /** The last 1.5 s: the picture dims and the name shows big in the middle. */
+  endCard: boolean;
+  position: "tl" | "tr" | "bl" | "br";
+}
+
+/** A photo/video in the project's media bin. */
+export interface MediaItem {
+  assetId: string;
+  selected: boolean;
+  /** How many times auto-edit uses it (1–3, default 1). Repeats get a different crop. */
+  uses?: number;
+  /** Star: used 3 times and put on the strongest moments (the drop). */
+  star?: boolean;
+}
 
 export type CropId = "closeUp" | "left" | "right" | "top" | "bottom";
 
@@ -579,6 +606,8 @@ export interface Project {
     fps: 30 | 60;
     background: string;
     safeZones: boolean;
+    /** Your name on the reel: small in a corner all the way, and/or a short end card. */
+    watermark?: Watermark;
   };
   /** The music asset (also present as a clip on the music track). */
   audioAssetId: string | null;
@@ -589,7 +618,7 @@ export interface Project {
   beatSettings: { sensitivity: number; manualBpm: number | null };
   beats: BeatMarker[];
   /** Ordered media bin. */
-  media: { assetId: string; selected: boolean }[];
+  media: MediaItem[];
   tracks: Track[];
   clips: Clip[];
   style: StyleSettings;

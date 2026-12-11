@@ -7,6 +7,7 @@ export const FX_KINDS: Record<FxKind, { label: string; description: string; beat
   rgbSplit: { label: "RGB split", description: "Chromatic glitch offset", beat: true },
   blurPulse: { label: "Blur pulse", description: "Soft blur that clears on the beat", beat: true },
   strobe: { label: "Strobe", description: "Rapid flicker for drops", beat: true },
+  buildUp: { label: "Build-up", description: "Shake and zoom that grow stronger until the drop", beat: true },
   letterbox: { label: "Letterbox", description: "Cinematic bars slide in", beat: false },
   adjust: { label: "Adjustment layer", description: "Colour look applied to everything below", beat: false },
 };

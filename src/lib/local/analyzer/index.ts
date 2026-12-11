@@ -16,6 +16,7 @@ import {
   completeGrid,
   fixPhase,
   detectOnsets,
+  fineHits,
   detectTempoChanges,
   estimateMeter,
   estimateTempo,
@@ -24,6 +25,7 @@ import {
   smoothCurve,
   trackBeats,
 } from "./rhythm";
+import { findRolls } from "../../engine/buildups";
 import { buildSections, energyBoundaries, mergeBoundaries, MIN_SECTION_S, segmentBoundaries, snapToDownbeats, type Section } from "./sections";
 
 export const SCHEMA_VERSION = 1;
@@ -205,8 +207,11 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
   bounds = snapToDownbeats(bounds, downbeats, 0.75 * barLen);
   const sections = buildSections(bounds, duration, energy, ENERGY_HOP_S);
 
+  const rolls = findRolls({ onsets: fineHits(feat).map((t) => ({ time: t, strength: 1 })), bpm, duration }).map((r) => ({ start: r.start, end: r.end, strength: r.strength }));
+
   report(100, "Done");
   return result({
+    rolls,
     bpm: pyRound(bpm, 1),
     bpmConfidence: r3(confidence),
     meter,

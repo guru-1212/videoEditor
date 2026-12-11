@@ -21,6 +21,7 @@ export function AssetTile({
   onDragStart,
   onClick,
   dim,
+  extra,
 }: {
   asset: Asset;
   selected?: boolean;
@@ -32,6 +33,8 @@ export function AssetTile({
   onDragStart?: (e: React.DragEvent) => void;
   onClick?: (e: React.MouseEvent) => void;
   dim?: boolean;
+  /** Shown at the right of the name row (e.g. the 1×/2×/3× counter). */
+  extra?: ReactNode;
 }) {
   const [scrub, setScrub] = useState<number | null>(null);
   const Icon = KIND_ICON[asset.kind];
@@ -125,9 +128,18 @@ export function AssetTile({
         )}
         {actions && <div className="absolute bottom-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:bottom-auto pointer-coarse:top-8 pointer-coarse:opacity-100">{actions}</div>}
       </div>
-      <div className="truncate px-2 py-1.5 text-[11px] text-fg/85" title={asset.name}>
-        {asset.name}
-      </div>
+      {extra ? (
+        <div className="flex items-center gap-1 py-1 pl-2 pr-1">
+          <span className="min-w-0 flex-1 truncate text-[11px] text-fg/85" title={asset.name}>
+            {asset.name}
+          </span>
+          {extra}
+        </div>
+      ) : (
+        <div className="truncate px-2 py-1.5 text-[11px] text-fg/85" title={asset.name}>
+          {asset.name}
+        </div>
+      )}
     </div>
   );
 }

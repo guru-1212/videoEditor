@@ -41,6 +41,7 @@ import { cn, IconButton, Menu, Tip } from "@/components/ui";
 import { useIsMobile } from "@/lib/client/media-query";
 import { usePrefs } from "@/lib/client/prefs";
 import { beatPlan } from "@/lib/engine/beat-plan";
+import { findBuildUps } from "@/lib/engine/buildups";
 
 /** Width of the sticky track-name column: narrower on phones to leave room for clips. */
 const useHeaderW = () => (useIsMobile() ? 76 : 150);
@@ -830,6 +831,7 @@ function BeatLane({
   onSection: (a: number, b: number) => void;
 }) {
   const sections = project.analysis?.sections ?? [];
+  const buildUps = useMemo(() => findBuildUps(project.analysis), [project.analysis]);
   const energy = project.analysis?.energy;
   const status = project.analysisStatus;
   const lane = useRef<HTMLDivElement>(null);
@@ -884,6 +886,33 @@ function BeatLane({
           <span key={`l${i}`} className="pointer-events-none absolute top-[8px] text-[9px] font-semibold uppercase tracking-wide" style={{ left: Math.max(0, a) * zoom + 4, color: SECTION_COLORS[s.label] ?? "#888" }}>
             {s.label}
           </span>
+        );
+      })}
+      {buildUps.map((b, i) => {
+        const a = b.start + songOffset;
+        const e = b.end + songOffset;
+        if (e < range[0] || a > range[1]) return null;
+        return (
+          <Tip key={`bu${i}`} label={`Build-up (${b.kind === "roll" ? "drum roll" : "rising"}) · tap to shake + zoom this part until the drop`}>
+            <button
+              type="button"
+              data-buildup={i}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                cmd.addBuildUp(Math.max(0, a), e);
+                useEditor.getState().notify("Shake + zoom added over this build-up, with a punch on the drop. Undo removes it.", "ok");
+              }}
+              className="absolute bottom-0 top-[7px] rounded-sm border-2 border-[#fb923c] opacity-80 hover:opacity-100"
+              style={{
+                left: Math.max(0, a) * zoom,
+                width: Math.max(4, (e - Math.max(0, a)) * zoom),
+                // Stripes, so it does not look like the orange "drop" section bar above it.
+                background: "repeating-linear-gradient(135deg, rgba(251,146,60,0.45) 0 5px, rgba(251,146,60,0.08) 5px 10px)",
+              }}
+            >
+              <span className="sr-only">Build-up</span>
+            </button>
+          </Tip>
         );
       })}
       {energyPath && (

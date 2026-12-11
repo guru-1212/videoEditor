@@ -9,6 +9,8 @@ import { Button, cn, Spinner, TipProvider } from "@/components/ui";
 import { ExportDialog } from "./ExportDialog";
 import { Inspector } from "./Inspector";
 import { LeftPanel } from "./LeftPanel";
+import { UsesSheet } from "./MediaUses";
+import { AskSearch } from "./AskSearch";
 import { Notices, RecoveryBanner } from "./Notices";
 import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
@@ -65,6 +67,8 @@ export function Editor({ id }: { id: string }) {
   const dialogs = (
     <>
       <Wizard />
+      <UsesSheet />
+      <AskSearch />
       <ExportDialog />
       <ShortcutsDialog />
       <Notices />

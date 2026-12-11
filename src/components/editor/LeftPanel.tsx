@@ -29,7 +29,8 @@ import { newSeed } from "@/lib/engine/random";
 import { applyStyleChoice, PLAIN_STYLE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { useMyTemplates } from "@/lib/client/user-templates";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
-import type { ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
+import type { BuildUpMode, ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
+import type { FillKind } from "@/lib/engine/beat-fill";
 import { transitionScene } from "@/lib/client/demo";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
@@ -38,6 +39,7 @@ import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, 
 import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
+import { askUsesFor, setUses, UsesBadge } from "./MediaUses";
 
 const S = () => useEditor.getState();
 
@@ -130,8 +132,8 @@ function MediaTab() {
 
   return (
     <>
-      <Section title={`Project media · ${items.length}`} actions={<Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>Library</Button>}>
-        <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.all} compact title="Add photos & videos" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
+      <Section help="media" title={`Project media · ${items.length}`} actions={<Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>Library</Button>}>
+        <DropZone onFiles={(f) => void S().upload(f).then(askUsesFor)} accept={ACCEPT.all} compact title="Add photos & videos" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
         <BeatPlanCard />
         {items.length > 0 && (
           <div className="flex items-center justify-between text-[11px] text-muted">
@@ -189,6 +191,7 @@ function MediaTab() {
                     })
                   }
                   badge={used.has(m.assetId) ? <span className="rounded bg-black/60 px-1 text-[9px] text-ok">used</span> : undefined}
+                  extra={m.asset!.kind !== "audio" ? <UsesBadge assetId={m.assetId} /> : undefined}
                   actions={
                     <>
                     {m.asset!.status === "ready" && (
@@ -233,6 +236,17 @@ function MediaTab() {
                 />
               </div>
             ))}
+          </div>
+        )}
+        {items.length > 0 && (
+          <div data-uses-all className="flex items-center gap-1.5 text-[11px] text-muted">
+            <span className="shrink-0">Use all</span>
+            {([1, 2, 3] as const).map((v) => (
+              <button key={v} type="button" data-uses-all-set={v} onClick={() => setUses(items.map((x) => x.assetId), v)} className="rounded bg-panel-3 px-2 py-0.5 font-semibold text-muted hover:text-fg">
+                {v}×
+              </button>
+            ))}
+            <span className="ml-auto text-faint">tap 1× on a photo to change it</span>
           </div>
         )}
         {items.length > 1 && <p className="text-[10px] text-faint">Drag to reorder (used by “Library order”) or onto the timeline to place — or tap + to add at the playhead. Unselected items are skipped when generating.</p>}
@@ -313,7 +327,7 @@ function MusicTab() {
 
   return (
     <>
-      <Section title="Music">
+      <Section help="music" title="Music">
         {music ? (
           <div className="flex items-center gap-3 rounded-lg border border-line bg-panel-2 p-2.5">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-audio/15 text-audio">
@@ -347,7 +361,7 @@ function MusicTab() {
       </Section>
 
       {project.audioAssetId && (
-        <Section title="Beat analysis">
+        <Section help="beat-analysis" title="Beat analysis">
           {status === "pending" && (
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs text-muted">
@@ -540,10 +554,10 @@ function StyleTab() {
   const pending = project.analysisStatus === "pending";
   return (
     <>
-      <Section title="Style">
+      <Section help="style" title="Style">
         <StylePicker value={st.presetId} onChange={(v) => set((s) => applyStyleChoice(s, v))} compact />
       </Section>
-      <Section title="Text on the reel">
+      <Section help="text-template" title="Text on the reel">
         {project.clips.length > 0 && <p className="-mt-1 text-[11px] text-faint">Changes show on your reel right away; the cuts stay as they are.</p>}
         <TextTemplatePicker
           compact
@@ -553,8 +567,8 @@ function StyleTab() {
           onText={(k, v) => set((s) => void (s.templateText = { ...(s.templateText ?? {}), [k]: v }))}
         />
       </Section>
-      <Section title="Edit settings">
-        <Field label="Reel length">
+      <Section help="edit-settings" title="Edit settings">
+        <Field help="reel-length" label="Reel length">
           <Segmented
             size="sm"
             className="w-full"
@@ -563,7 +577,7 @@ function StyleTab() {
             options={LENGTHS}
           />
         </Field>
-        <Field label="Song part" hint={st.reelLength === "full" ? "whole song" : undefined}>
+        <Field help="song-part" label="Song part" hint={st.reelLength === "full" ? "whole song" : undefined}>
           <Segmented
             size="sm"
             className="w-full"
@@ -572,10 +586,10 @@ function StyleTab() {
             options={SONG_PARTS}
           />
         </Field>
-        <Field label="Beats and shots">
+        <Field help="cut-speed" label="Beats and shots">
           <BeatPlanCard />
         </Field>
-        <Field label="Media order">
+        <Field help="media-order" label="Media order">
           <Segmented
             size="sm"
             className="w-full"
@@ -590,6 +604,15 @@ function StyleTab() {
         </Field>
         <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
         <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
+        <Field help="buildups" label="On build-ups (drum rolls, rising sound before the drop)" hint="orange on the Beats row">
+          <Segmented
+            size="sm"
+            className="w-full"
+            value={st.buildUps ?? "auto"}
+            onChange={(v) => set((s) => void (s.buildUps = v))}
+            options={BUILDUP_OPTIONS}
+          />
+        </Field>
         <Toggle label="Best moments from videos (skips dull or shaky parts)" checked={st.smartMoments !== false} onChange={(v) => set((s) => void (s.smartMoments = v))} />
         <Toggle label="Match colour and brightness between clips" checked={st.autoColor !== false} onChange={(v) => set((s) => void (s.autoColor = v))} />
         {(st.textTemplate ?? "none") === "none" && (
@@ -597,7 +620,7 @@ function StyleTab() {
             <TextInput value={st.title} placeholder="e.g. Summer in Lisbon" onChange={(e) => set((s) => void (s.title = e.target.value))} />
           </Field>
         )}
-        <Field label="Seed" hint="same seed = same edit">
+        <Field help="seed" label="Seed" hint="same seed = same edit">
           <div className="flex gap-1.5">
             <TextInput value={st.seed} onChange={(e) => set((s) => void (s.seed = e.target.value || newSeed()))} className="font-mono" />
             <IconButton label="New random seed" onClick={() => set((s) => void (s.seed = newSeed()))}>
@@ -649,6 +672,50 @@ function StyleTab() {
 /* ------------------------------------------------------------------ */
 
 /** The selected photo/video clips, for showing which options they already use. */
+export const BUILDUP_OPTIONS: { value: BuildUpMode; label: string; title: string }[] = [
+  { value: "auto", label: "Auto", title: "Shake + zoom when the style has beat effects" },
+  { value: "both", label: "Shake+zoom", title: "Shake and zoom in that grow until the drop" },
+  { value: "shake", label: "Shake", title: "A shake that grows until the drop" },
+  { value: "zoom", label: "Zoom", title: "A zoom in that grows until the drop" },
+  { value: "off", label: "Off", title: "Nothing extra on build-ups" },
+];
+
+const FILL_OPTIONS: { value: FillKind; label: string; title: string }[] = [
+  { value: "match", label: "Match the music", title: "Build-ups: growing shake + zoom; strong beats: flash or zoom punch; soft beats: a small pulse" },
+  { value: "flash", label: "Flash", title: "A flash on every empty beat" },
+  { value: "zoomPunch", label: "Zoom", title: "A zoom punch on every empty beat" },
+  { value: "shake", label: "Shake", title: "A short shake on every empty beat" },
+  { value: "rgbSplit", label: "RGB", title: "An RGB split on every empty beat" },
+  { value: "blurPulse", label: "Blur", title: "A blur pulse on every empty beat" },
+];
+
+function FillBeats() {
+  const [kind, setKind] = useState<FillKind>("match");
+  const hasBeats = useEditor((s) => !!s.project?.analysis && !!s.project.beats.length);
+  return (
+    <div data-fill-beats className="space-y-1.5">
+      <div className="flex flex-wrap gap-1">
+        {FILL_OPTIONS.map((o) => (
+          <Tip key={o.value} label={o.title}>
+            <button
+              type="button"
+              data-fill-kind={o.value}
+              onClick={() => setKind(o.value)}
+              className={cn("rounded-md px-2 py-1 text-[11px]", kind === o.value ? "bg-fx/25 text-fg ring-1 ring-fx/60" : "bg-panel-3 text-muted hover:text-fg")}
+            >
+              {o.label}
+            </button>
+          </Tip>
+        ))}
+      </div>
+      <Button size="sm" variant="primary" className="w-full" data-fill-go disabled={!hasBeats} onClick={() => cmd.fillBeats(kind)}>
+        Fill missing beats
+      </Button>
+      <p className="text-[10px] text-faint">{hasBeats ? "Adds an effect on every beat that has none on the Beat FX row. Your own effects stay." : "Add a song first."}</p>
+    </div>
+  );
+}
+
 function useSelectedMedia() {
   const project = useEditor((s) => s.project);
   const selection = useEditor((s) => s.selection);
@@ -660,7 +727,7 @@ function TransitionsTab() {
   const media = useSelectedMedia();
   const used = countBy(media, (c) => (c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn.type : null));
   return (
-    <Section title="Transitions">
+    <Section help="transitions" title="Transitions">
       <p className="-mt-1 text-[11px] text-muted">{selCount ? `Click to apply to the ${selCount} selected clip${selCount > 1 ? "s" : ""}.` : "Select clips on the timeline, then click a transition. Hover to preview."}</p>
       <div className="grid grid-cols-3 gap-2">
         {TRANSITION_TYPES.filter((t) => t !== "cut").map((t) => (
@@ -695,7 +762,7 @@ function EffectsTab() {
           <CopyFromNeighbors ids={media.map((c) => c.id)} />
         </Section>
       )}
-      <Section title="Motion">
+      <Section help="motion-list" title="Motion">
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Select clips first."}</p>
         <div className="grid grid-cols-2 gap-1.5">
           {MOTION_PRESETS.map((m) => (
@@ -714,11 +781,14 @@ function EffectsTab() {
           ))}
         </div>
       </Section>
-      <Section title="Colour look">
+      <Section help="looks" title="Colour look">
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Nothing selected: applies to the whole reel."}</p>
         <LookGrid value="" onPick={(l) => cmd.applyLook(l)} marks={media.length ? countBy(media, (c) => c.look) : { [wholeLook]: 1 }} of={media.length || 1} />
       </Section>
-      <Section title="Beat effects at playhead">
+      <Section help="fill-beats" title="Fill missing beats">
+        <FillBeats />
+      </Section>
+      <Section help="beat-fx" title="Beat effects at playhead">
         <div className="grid grid-cols-2 gap-1.5">
           {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "strobe", "letterbox"] as const).map((k) => (
             <Tip key={k} label={FX_KINDS[k].description}>
@@ -751,7 +821,7 @@ function TextTab() {
   const texts = project.clips.filter((c) => c.type === "text").sort((a, b) => a.start - b.start);
   return (
     <>
-      <Section title="Add text at playhead">
+      <Section help="add-text" title="Add text at playhead">
         <div className="grid grid-cols-2 gap-2">
           {TEXT_PRESETS.map((p) => (
             <button
@@ -797,7 +867,7 @@ function VersionsTab() {
   const generating = useEditor((s) => s.generating);
   return (
     <>
-      <Section title="Versions & alternatives">
+      <Section help="versions" title="Versions & alternatives">
         <div className="grid grid-cols-2 gap-2">
           <Button size="sm" icon={<History size={13} />} disabled={!project.clips.length} onClick={() => S().saveVersion()}>
             Save current

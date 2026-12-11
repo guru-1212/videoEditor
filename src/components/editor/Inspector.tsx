@@ -15,6 +15,7 @@ import { styleOf } from "@/lib/engine/styles";
 import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
+import { WatermarkFields } from "./WatermarkFields";
 import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { CROP_IDS, CROPS, cropSpec } from "@/lib/engine/crops";
@@ -97,11 +98,12 @@ export function Inspector() {
         { value: "transform", label: "Transform" },
         { value: "animation", label: "Motion" },
         { value: "effects", label: "Look" },
+        { value: "fx", label: "Effects" },
         { value: "transition", label: "Transition" },
       ];
       const t = tabs.some((x) => x.value === tab) ? tab : "clip";
       body =
-        t === "clip" ? <ClipPanel clip={c} /> : t === "transform" ? <TransformPanel clip={c} /> : t === "animation" ? <MotionPanel clip={c} /> : t === "effects" ? <LookPanel clip={c} /> : <TransitionPanel clip={c} />;
+        t === "clip" ? <ClipPanel clip={c} /> : t === "transform" ? <TransformPanel clip={c} /> : t === "animation" ? <MotionPanel clip={c} /> : t === "effects" ? <LookPanel clip={c} /> : t === "fx" ? <ClipEffectsPanel clip={c} /> : <TransitionPanel clip={c} />;
     } else if (c.type === "text") {
       tabs = [
         { value: "clip", label: "Text" },
@@ -185,7 +187,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
   const isVideo = asset?.kind === "video";
   return (
     <>
-      <Section title="Timing">
+      <Section help="timing" title="Timing">
         <TimingFields clip={clip} />
         {clip.gen && (
           <p className="text-[11px] text-faint">
@@ -195,7 +197,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
           </p>
         )}
       </Section>
-      <Section title="Framing">
+      <Section help="framing" title="Framing">
         <Segmented
           value={clip.fit}
           onChange={(v) => patchClip(clip.id, (c) => void (c.fit = v))}
@@ -208,7 +210,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
         />
       </Section>
       {clip.type === "media" && (
-        <Section title="Part of the picture">
+        <Section help="crop" title="Part of the picture">
           <p className="-mt-1 text-[11px] text-faint">A photo used again gets a different part, so it looks like a new shot.</p>
           <div data-crop-choice className="grid grid-cols-3 gap-1.5">
             {[null, ...CROP_IDS].map((id) => {
@@ -239,7 +241,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
         </Section>
       )}
       {isVideo && (
-        <Section title="Speed & sound">
+        <Section help="speed" title="Speed & sound">
           <ClipSlider label="Speed" value={clip.speed} min={0.25} max={4} step={0.05} format={(v) => `${v.toFixed(2)}×`} defaultValue={1} onChange={(v) => patchClip(clip.id, (c) => void (c.speed = r3(v)))} />
           <Field label="Source in" hint={asset?.duration ? `of ${formatTime(asset.duration)}` : undefined}>
             <NumberInput value={clip.sourceIn} min={0} max={asset?.duration} step={0.1} suffix="s" onChange={(v) => patchClip(clip.id, (c) => void (c.sourceIn = r3(v)))} />
@@ -453,7 +455,7 @@ function MotionPanel({ clip }: { clip: Clip }) {
       <Section title="Copy from a neighbour">
         <CopyFromNeighbors ids={[clip.id]} />
       </Section>
-      <Section title="Motion preset">
+      <Section help="motion" title="Motion preset">
         {current === "custom" && <Badge className="bg-beat/15 text-beat">Custom keyframes</Badge>}
         <div className="grid grid-cols-2 gap-1.5">
           {MOTION_PRESETS.map((m) => (
@@ -608,7 +610,7 @@ function LookPanel({ clip }: { clip: Clip }) {
       <Section title="Copy from a neighbour">
         <CopyFromNeighbors ids={[clip.id]} />
       </Section>
-      <Section title="Look">
+      <Section help="look" title="Look">
         <LookGrid value={clip.look} onPick={(l) => patchClip(clip.id, (c) => void (c.look = l))} />
       </Section>
       <Section
@@ -633,7 +635,21 @@ function LookPanel({ clip }: { clip: Clip }) {
           />
         ))}
       </Section>
-      <Section title="Effects">
+    </>
+  );
+}
+
+/** Effects that stay on for the whole clip (shake, glow…). One-beat hits live on the Beat FX row. */
+function ClipEffectsPanel({ clip }: { clip: Clip }) {
+  return (
+    <>
+      <Section title="Copy from a neighbour">
+        <CopyFromNeighbors ids={[clip.id]} />
+      </Section>
+      <Section help="clip-effects-list" title="Effects on the whole clip">
+        <p data-help="clip-effects" className="-mt-1 text-[11px] text-faint">
+          On for the whole clip, from start to end. For a hit on one beat, use Media &amp; style → Effects → Beat effects, or tap an orange build-up on the Beats row.
+        </p>
         {CLIP_EFFECT_IDS.map((type) => {
           const fx = clip.effects.find((e) => e.type === type);
           return (
@@ -691,7 +707,7 @@ function TransitionPanel({ clip }: { clip: Clip }) {
   const period = project.analysis?.bpm ? 60 / project.analysis.bpm : 0.5;
   return (
     <>
-      <Section title="Transition into this clip">
+      <Section help="transition" title="Transition into this clip">
         <div className="grid grid-cols-2 gap-1.5">
           {TRANSITION_TYPES.map((t) => (
             <Tip key={t} label={TRANSITIONS[t].description}>
@@ -821,6 +837,21 @@ function FxPanel({ clip }: { clip: Clip }) {
           </Field>
         )}
         <ClipSlider label="Intensity" value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+        {fx.kind === "buildUp" && (
+          <Field label="What grows">
+            <Segmented
+              size="sm"
+              className="w-full"
+              value={fx.build ?? "both"}
+              onChange={(v) => set((x) => void (x.build = v))}
+              options={[
+                { value: "both", label: "Shake + zoom" },
+                { value: "shake", label: "Shake" },
+                { value: "zoom", label: "Zoom in" },
+              ]}
+            />
+          </Field>
+        )}
         {(fx.kind === "flash" || fx.kind === "strobe") && (
           <Field label="Colour">
             <input type="color" value={fx.color ?? "#ffffff"} onChange={(e) => set((x) => void (x.color = e.target.value))} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
@@ -972,7 +1003,10 @@ function ProjectPanel({ project }: { project: Project }) {
           </Field>
         </div>
       </Section>
-      <Section title="Whole-reel look">
+      <Section help="watermark" title="Your name (watermark)">
+        <WatermarkFields />
+      </Section>
+      <Section help="reel-look" title="Whole-reel look">
         <LookGrid value={project.clips.find((c) => c.trackId === "grade" && c.fx?.kind === "adjust")?.fx?.look ?? "none"} onPick={(l) => cmd.applyGlobalLook(l)} />
       </Section>
       {gen && (

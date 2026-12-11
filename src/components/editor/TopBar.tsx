@@ -1,4 +1,5 @@
 "use client";
+import { AskButton } from "./AskSearch";
 import { AlertCircle, Check, ChevronDown, CloudOff, Dices, Download, History, Keyboard, Loader2, Play, Redo2, RefreshCw, Shuffle, Sparkles, Undo2, Wand2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cmd } from "@/lib/editor/commands";
@@ -105,6 +106,7 @@ export function TopBar() {
       </div>
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <AskButton />
         <div className="hidden items-center gap-2 md:flex">
           <WorkerStatus compact />
           <IconButton label="Keyboard shortcuts (?)" onClick={() => S().set({ shortcutsOpen: true })}>

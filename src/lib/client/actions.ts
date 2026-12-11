@@ -15,7 +15,12 @@ export async function createReel(opts: { name?: string; styleId?: StyleId | "aut
   if (opts.textTemplate) style.textTemplate = opts.textTemplate;
   await api.saveProject({
     ...p,
-    settings: { ...p.settings, aspectRatio: prefs.aspectRatio, safeZones: prefs.safeZones },
+    settings: {
+      ...p.settings,
+      aspectRatio: prefs.aspectRatio,
+      safeZones: prefs.safeZones,
+      ...(prefs.watermarkText.trim() ? { watermark: { text: prefs.watermarkText.trim(), corner: prefs.watermarkOn, endCard: prefs.watermarkOn, position: "tl" as const } } : {}),
+    },
     style,
     exportSettings: { ...p.exportSettings, resolution: prefs.resolution, fps: prefs.fps, quality: prefs.quality, aspectRatio: prefs.aspectRatio },
   });

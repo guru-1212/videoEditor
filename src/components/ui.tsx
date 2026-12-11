@@ -101,9 +101,9 @@ export function TipProvider({ children }: { children: ReactNode }) {
 /* Form controls                                                       */
 /* ------------------------------------------------------------------ */
 
-export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
+export function Field({ label, hint, children, className, help }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; help?: string }) {
   return (
-    <label className={cn("block space-y-1.5", className)}>
+    <label data-help={help} className={cn("block space-y-1.5", className)}>
       <span className="flex items-center justify-between text-xs font-medium text-muted">
         {label}
         {hint && <span className="font-normal text-faint">{hint}</span>}
@@ -332,9 +332,9 @@ export function Segmented<T extends string | number>({
   );
 }
 
-export function Section({ title, children, actions, className }: { title?: ReactNode; children: ReactNode; actions?: ReactNode; className?: string }) {
+export function Section({ title, children, actions, className, help }: { title?: ReactNode; children: ReactNode; actions?: ReactNode; className?: string; help?: string }) {
   return (
-    <section className={cn("space-y-3 border-b border-line px-4 py-4 last:border-b-0", className)}>
+    <section data-help={help} className={cn("space-y-3 border-b border-line px-4 py-4 last:border-b-0", className)}>
       {title && (
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">{title}</h3>

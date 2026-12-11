@@ -89,3 +89,20 @@ input[type="number"]::-webkit-inner-spin-button {
 .animate-pulse-soft {
   animation: pulse-soft 1.6s ease-in-out infinite;
 }
+
+/* "Show me" from the search: the setting it points at glows for a few seconds. */
+@keyframes help-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(124, 92, 255, 0.95), 0 0 18px 4px rgba(124, 92, 255, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(245, 197, 66, 0.95), 0 0 22px 6px rgba(245, 197, 66, 0.45);
+  }
+}
+.help-glow {
+  position: relative;
+  z-index: 5;
+  border-radius: 10px;
+  animation: help-glow 0.9s ease-in-out 4;
+}

@@ -5,6 +5,7 @@ import { useEditor } from "@/lib/editor/store";
 import { beatPlan } from "@/lib/engine/beat-plan";
 import type { CutEvery } from "@/lib/engine/types";
 import { cn, Segmented } from "@/components/ui";
+import { fillWithUses } from "./MediaUses";
 
 export const CUT_EVERY_OPTIONS: { value: string; label: string; title: string }[] = [
   { value: "auto", label: "Auto", title: "The style decides: slower in calm parts, faster on the drop" },
@@ -45,7 +46,8 @@ export function BeatPlanCard({ showCutSetting = true, className }: { showCutSett
   if (!plan) {
     return <p className={cn("rounded-lg border border-line bg-panel-2 p-2.5 text-[11px] text-muted", className)}>Add a song first: once its beats are found, you will see how many photos and videos the reel needs.</p>;
   }
-  const each = plan.media ? plan.shots / plan.media : 0;
+  const each = plan.uses ? plan.shots / plan.uses : 0;
+  const counted = plan.uses !== plan.media;
   return (
     <div data-beat-plan className={cn("space-y-2 rounded-lg border border-line bg-panel-2 p-2.5 text-[11px]", className)}>
       <div className="flex items-center gap-1.5 text-fg">
@@ -61,7 +63,17 @@ export function BeatPlanCard({ showCutSetting = true, className }: { showCutSett
         </p>
       ) : plan.forNoRepeats > 0 ? (
         <p data-plan-advice className="text-muted">
-          You have <b className="text-fg">{plural(plan.media, "photo/video", "photos/videos")}</b>, so each is used about <b className="text-fg">{Math.round(each * 10) / 10}×</b>. Add{" "}
+          You have <b className="text-fg">{plural(plan.media, "photo/video", "photos/videos")}</b>
+          {counted ? (
+            <>
+              {" "}
+              (with your 1×/2×/3× counts: <b className="text-fg">{plan.uses} shots</b>), so the rest repeat about <b className="text-fg">{Math.round(each * 10) / 10}×</b>. Add{" "}
+            </>
+          ) : (
+            <>
+              , so each is used about <b className="text-fg">{Math.round(each * 10) / 10}×</b>. Add{" "}
+            </>
+          )}
           <b className="text-beat">{plan.forNoRepeats} more</b> for no repeats
           {plan.forEveryBeat > plan.forNoRepeats && (
             <>
@@ -71,7 +83,23 @@ export function BeatPlanCard({ showCutSetting = true, className }: { showCutSett
           . Repeats get a different crop (close-up, left, right…) so they look like new shots.
         </p>
       ) : (
-        <p data-plan-advice className="text-ok">✓ Enough photos/videos: no repeats.{plan.forEveryBeat > 0 ? ` (${plan.forEveryBeat} more would give every beat its own.)` : ""}</p>
+        <p data-plan-advice className="text-ok">
+          {counted ? `✓ Your 1×/2×/3× counts fill all ${plan.shots} shots.` : "✓ Enough photos/videos: no repeats."}
+          {!counted && plan.forEveryBeat > 0 ? ` (${plan.forEveryBeat} more would give every beat its own.)` : ""}
+        </p>
+      )}
+      {plan.media > 0 && plan.forNoRepeats > 0 && (
+        <button
+          type="button"
+          data-plan-uses
+          onClick={() => {
+            const msg = fillWithUses();
+            if (msg) useEditor.getState().notify(msg);
+          }}
+          className="w-full rounded-md border border-line-2 px-2 py-1.5 text-[11px] font-semibold text-fg hover:bg-panel-3"
+        >
+          Use my photos more times (choose which: tap 1× on a photo)
+        </button>
       )}
       {showCutSetting && (
         <div className="space-y-1">

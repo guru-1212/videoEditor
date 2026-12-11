@@ -3,6 +3,7 @@
  * Editing commands shared by the toolbar, context menus and keyboard shortcuts.
  * Each reads the current state, applies a pure timeline operation and commits one undo step.
  */
+import { fillMissingBeats, type FillKind } from "@/lib/engine/beat-fill";
 import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
@@ -259,6 +260,46 @@ export const cmd = {
     const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(time), duration: dur, fx: { kind, intensity: 1, ...(kind === "letterbox" ? { letterbox: 1 } : {}) } });
     S().update((d) => {
       d.clips.push(clip);
+    });
+    S().select([clip.id]);
+  },
+
+  /** An effect on every beat that has none on the Beat FX row ("match": follows the music). */
+  fillBeats(kind: FillKind = "match") {
+    const p = S().project;
+    if (!p) return 0;
+    if (!p.analysis || !p.beats.length) {
+      S().notify("Add a song first, so the beats can be found.", "error");
+      return 0;
+    }
+    const add = fillMissingBeats(p, kind);
+    if (!add.length) {
+      S().notify("Every beat already has an effect.");
+      return 0;
+    }
+    S().update((d) => {
+      d.clips.push(...add);
+    });
+    S().notify(`Added ${add.length} effect${add.length === 1 ? "" : "s"} on the empty beats. Undo removes them all.`, "ok");
+    return add.length;
+  },
+
+  /** Growing shake + zoom from `start` to `end` (a build-up), with nothing else on the Beat FX row there. */
+  addBuildUp(start: number, end: number) {
+    const p = S().project;
+    if (!p) return;
+    // Never past the end of the reel (the last photo/video).
+    const reelEnd = p.clips.filter((c) => c.trackId === TRACK_IDS.main).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    if (reelEnd > 0) end = Math.min(end, reelEnd);
+    if (end - start < 0.2) return;
+    const mode = p.style.buildUps && p.style.buildUps !== "auto" && p.style.buildUps !== "off" ? p.style.buildUps : "both";
+    const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(start), duration: r3(end - start), fx: { kind: "buildUp", build: mode, intensity: 1 }, label: "Build-up" });
+    const hasHit = end > reelEnd - 0.1 || p.clips.some((c) => c.trackId === TRACK_IDS.fx && Math.abs(c.start - end) < 0.05);
+    const punch = hasHit ? null : makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(end), duration: 0.3, fx: { kind: "zoomPunch", intensity: 1 }, label: "zoomPunch" });
+    S().update((d) => {
+      d.clips = d.clips.filter((c) => c.locked || !(c.trackId === TRACK_IDS.fx && c.start < end - 1e-3 && c.start + c.duration > start + 1e-3));
+      d.clips.push(clip);
+      if (punch) d.clips.push(punch);
     });
     S().select([clip.id]);
   },

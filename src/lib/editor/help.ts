@@ -1,0 +1,273 @@
+/**
+ * "Ask Reel Studio": every feature, where it is, and what "Do it" does — plus a small offline
+ * matcher (synonyms, Hinglish words, typos). No network, no AI model.
+ */
+import type { InspectorTab, LeftTab, MobilePanel } from "./store";
+
+export type HelpAction =
+  | "pickMedia"
+  | "fillUses"
+  | "fillBeats"
+  | "allBuildUps"
+  | "beatFlash"
+  | "beatZoom"
+  | "beatShake"
+  | "beatRgb"
+  | "beatStrobe"
+  | "beatBlur"
+  | "beatLetterbox"
+  | "clipShake"
+  | "clipGlow"
+  | "clipRgb"
+  | "clipBlur"
+  | "clipPixelate"
+  | "motionKenBurns"
+  | "motionZoomIn"
+  | "copyLeft"
+  | "copyRight"
+  | "addText"
+  | "regenerate"
+  | "variation"
+  | "compare"
+  | "undo"
+  | "redo"
+  | "export"
+  | "wizard"
+  | "randomTransitions"
+  | "split"
+  | "duplicate"
+  | "delete"
+  | "lock"
+  | "watermark"
+  | "everyBeat"
+  | "addBeat"
+  | "preview"
+  | "resetRows";
+
+export interface HelpEntry {
+  id: string;
+  title: string;
+  /** Where it is, as the user sees it. */
+  where: string;
+  /** One line: how to use it. */
+  say: string;
+  /** Extra words people may type (comma separated phrases are fine). */
+  words: string;
+  go: {
+    panel?: MobilePanel;
+    left?: LeftTab;
+    inspector?: InspectorTab;
+    /** Needs a photo/video clip selected (the one under the white line is picked if none). */
+    clip?: boolean;
+    /** Clear the selection first (project settings show when nothing is selected). */
+    clear?: boolean;
+    /** Another page of the app. */
+    page?: string;
+    /** CSS selector of what to make glow. */
+    target?: string;
+  };
+  act?: { label: string; id: HelpAction };
+}
+
+const H = (id: string) => `[data-help="${id}"]`;
+
+export const HELP: HelpEntry[] = [
+  // Photos & videos
+  { id: "add-media", title: "Add photos and videos", where: "Media & style › Media", say: "Tap “Add photos & videos” and pick from your phone.", words: "upload, import, gallery, pick, choose, images, pictures, clips, files, add more", go: { left: "media", target: H("media") }, act: { label: "Pick now", id: "pickMedia" } },
+  { id: "use-times", title: "Use a photo 2 or 3 times (1× 2× 3× ★)", where: "Media & style › Media › 1× under each photo", say: "Tap 1× under a photo: 1× → 2× → 3× → ★. Or “Use all 2×”. Repeats show a different part of the photo.", words: "twice, two times, 2x, 3x, repeat, again, same photo, multiple times, more times, duplicate photo, count, do baar, teen baar", go: { left: "media", target: "[data-uses-all]" }, act: { label: "Fill the beats for me", id: "fillUses" } },
+  { id: "star", title: "Star a photo to show it on the drop", where: "Media & style › Media › tap 1× until ★", say: "Tap the 1× under a photo until it shows ★: used 3 times and on the strongest moment.", words: "favourite, favorite, best photo, hero, important, drop, highlight, main photo", go: { left: "media", target: "[data-uses]" } },
+  { id: "beat-count", title: "How many photos do I need?", where: "Media & style › Media › beat card", say: "The card counts the song's beats and tells you how many photos/videos to add.", words: "beats count, how many beats, how many photos, enough photos, suggestion, number of images, kitne photo", go: { left: "media", target: "[data-beat-plan]" } },
+  { id: "media-order", title: "Change the order of photos", where: "Media & style › Media (drag) and Style › Media order", say: "Drag photos in the Media list, then set Media order to “As ordered”.", words: "order, sequence, arrange, sort, first photo, shuffle, rearrange", go: { left: "styles", target: H("media-order") } },
+  { id: "replace", title: "Replace a photo in the reel", where: "Select the clip › Media & style › tap ⇄ on a photo", say: "Tap the clip on the timeline, then tap ⇄ on the photo you want instead.", words: "swap photo, change photo, replace image, different photo, badlo", go: { left: "media", clip: true, target: H("media") } },
+  { id: "link", title: "Download a reel from a link (Instagram)", where: "Library › Download a reel from a link", say: "Open Library › “Download a reel from a link” and paste the link.", words: "instagram, insta, link, url, download reel, youtube, save from link", go: { page: "/library" } },
+  { id: "copy-style", title: "Copy the style of a reel you like", where: "Templates › Make a template from a reel", say: "Open Templates › “Make a template from a reel”: same cuts and effects with your photos.", words: "template, same as, copy reel, like this reel, reference, recreate", go: { page: "/templates" } },
+  // Music & beats
+  { id: "music", title: "Add or change the song", where: "Media & style › Music", say: "Open Music and add a song (or a video: its sound is used).", words: "song, music, audio, track, bgm, background music, gaana, gana, sound, mp3", go: { left: "music", target: H("music") } },
+  { id: "beats", title: "Beats (yellow lines)", where: "Timeline › Beats row (bottom)", say: "Yellow lines are beats. Double-tap the Beats row to add one, drag to move.", words: "beat, beats, rhythm, bpm, tempo, yellow lines, taal", go: { panel: "timeline", target: "[data-beat-row]" } },
+  { id: "add-beat", title: "Add a missing beat", where: "Timeline › Beats row", say: "Move the white line to the spot, then use “Do it” (or double-tap the Beats row there).", words: "missing beat, add beat, manual beat, beat not detected", go: { panel: "timeline", target: "[data-beat-row]" }, act: { label: "Add at the white line", id: "addBeat" } },
+  { id: "beat-detect", title: "Beat detection settings", where: "Media & style › Music › Beat analysis", say: "Change sensitivity or type the BPM, then detect again.", words: "sensitivity, detect again, wrong beats, bpm manual, reanalyze", go: { left: "music", target: H("beat-analysis") } },
+  { id: "buildups", title: "Shake on drum rolls / build-ups (triiii)", where: "Timeline › orange parts of the Beats row; Style › On build-ups", say: "Orange stretches on the Beats row are build-ups. Tap one to shake + zoom it until the drop.", words: "build up, buildup, roll, drum roll, riser, rising, tension, before drop, triii, shake until drop, long shake", go: { panel: "timeline", target: "[data-buildup]" }, act: { label: "Shake + zoom all build-ups", id: "allBuildUps" } },
+  { id: "song-part", title: "Use the best part of the song", where: "Media & style › Style › Song part", say: "Pick “Best part” to start from the most energetic part (the drop).", words: "start of song, best part, chorus, drop, song start, which part", go: { left: "styles", target: H("song-part") } },
+  { id: "length", title: "Reel length (15 s, 30 s, full)", where: "Media & style › Style › Reel length", say: "Pick 10–60 s or the full song.", words: "duration, length, seconds, long, short, 15, 30, 60, time", go: { left: "styles", target: H("reel-length") } },
+  // Cuts and style
+  { id: "cut-speed", title: "New shot on every beat", where: "Media & style › Style › Beats and shots", say: "Choose Every beat / Every 2 / Every 4, then “Re-cut the reel”.", words: "fast cuts, every beat, cut speed, faster, slower, pace, change photo on beat, beat sync, har beat", go: { left: "styles", target: H("cut-speed") }, act: { label: "Every beat, re-cut now", id: "everyBeat" } },
+  { id: "style", title: "Change the style", where: "Media & style › Style", say: "Pick a style (Trending, Cinematic, Hype…), then Regenerate.", words: "style, theme, preset, vibe, trending, cinematic, hype, template style, mood", go: { left: "styles", target: H("style") } },
+  { id: "regenerate", title: "Make the reel again (regenerate)", where: "Top bar › Regenerate", say: "Makes the edit again. Locked clips stay. The old edit is saved in Versions.", words: "generate, regenerate, auto edit, redo edit, make reel, again, remake, auto", go: { left: "styles", target: H("edit-settings") }, act: { label: "Regenerate now", id: "regenerate" } },
+  { id: "variation", title: "Try a different version", where: "Top bar › Regenerate › New variation", say: "Same style, new random choices.", words: "variation, different, another, random, new version, shuffle edit", go: { left: "styles", target: H("seed") }, act: { label: "New variation", id: "variation" } },
+  { id: "compare", title: "Compare 3 styles", where: "Top bar › Regenerate › Compare 3 styles", say: "Makes 3 versions to choose from.", words: "compare, options, choose style, alternatives", go: { left: "versions", target: H("versions") }, act: { label: "Make 3", id: "compare" } },
+  { id: "versions", title: "Go back to an earlier version", where: "Media & style › Versions", say: "Every regenerate saves the old edit here. Tap one to restore it.", words: "history, restore, previous, old version, backup edit, versions, pehle wala", go: { left: "versions", target: H("versions") } },
+  { id: "undo", title: "Undo", where: "Top bar › ↶", say: "Undo the last change (↷ to redo).", words: "undo, mistake, revert, back, galti, cancel change", go: {}, act: { label: "Undo now", id: "undo" } },
+  { id: "redo", title: "Redo", where: "Top bar › ↷", say: "Redo what you undid.", words: "redo", go: {}, act: { label: "Redo now", id: "redo" } },
+  { id: "wizard", title: "Guided setup (start step by step)", where: "Top bar › ✨", say: "Song → photos → style → generate, one step at a time.", words: "guide, wizard, setup, step by step, beginner, start, help me start, new reel", go: {}, act: { label: "Open it", id: "wizard" } },
+  // Beat FX row
+  { id: "fill-beats", title: "Fill missing beats with effects", where: "Media & style › Effects › Fill missing beats", say: "Adds an effect on every beat that has none. “Match the music” picks them for you.", words: "missing beats, empty beats, all beats, every beat effect, fill, auto effects, beats not covered", go: { left: "effects", target: H("fill-beats") }, act: { label: "Fill now (match the music)", id: "fillBeats" } },
+  { id: "flash", title: "Flash on the beat", where: "Media & style › Effects › Beat effects › + Flash", say: "Move the white line to the beat and tap “+ Flash”.", words: "flash, white flash, blink, chamak, light", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatFlash" } },
+  { id: "zoom-punch", title: "Zoom punch on the beat", where: "Media & style › Effects › Beat effects › + Zoom punch", say: "Move the white line to the beat and tap “+ Zoom punch”.", words: "zoom punch, punch, zoom on beat, kick, bump, pulse", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatZoom" } },
+  { id: "beat-shake", title: "Camera shake on one beat", where: "Media & style › Effects › Beat effects › + Camera shake", say: "A short shake at the white line. For the whole photo use Edit › Effects › Shake.", words: "camera shake, shake beat, short shake, jolt, jhatka", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatShake" } },
+  { id: "rgb", title: "RGB split / glitch on the beat", where: "Media & style › Effects › Beat effects › + RGB split", say: "A colour glitch at the white line.", words: "rgb, glitch, chromatic, split colour, vhs", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatRgb" } },
+  { id: "strobe", title: "Strobe (flicker)", where: "Media & style › Effects › Beat effects › + Strobe", say: "Fast flicker, good on drops.", words: "strobe, flicker, blinking, party", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatStrobe" } },
+  { id: "blur-pulse", title: "Blur pulse on the beat", where: "Media & style › Effects › Beat effects › + Blur pulse", say: "A soft blur that clears on the beat.", words: "blur pulse, blur, soft, dreamy hit", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatBlur" } },
+  { id: "letterbox", title: "Cinema bars (letterbox)", where: "Media & style › Effects › Beat effects › + Letterbox", say: "Black bars top and bottom, like a film.", words: "letterbox, black bars, cinematic bars, movie bars", go: { left: "effects", target: H("beat-fx") }, act: { label: "Add at the white line", id: "beatLetterbox" } },
+  { id: "match-under", title: "Edit an effect on the Beat FX row", where: "Tap the block on the Beat FX row › Edit", say: "Tap a block on the Beat FX row, then Edit: change type, strength, length.", words: "beat fx row, edit effect, change effect type, effect strength, fx block, intensity", go: { panel: "timeline", target: '[data-row="fx"]' } },
+  // Clip: motion, look, effects
+  { id: "clip-shake", title: "Shake the whole photo", where: "Tap the photo › Edit › Effects › Shake", say: "Tap the photo on the timeline, open Edit › Effects and turn on Shake. It shakes from start to end.", words: "shake photo, shake whole, shake image, continuous shake, vibrate, tremble, hilao, hilana, photo hilao, shaking, jitter", go: { inspector: "fx", clip: true, target: H("clip-effects-list") }, act: { label: "Turn on Shake", id: "clipShake" } },
+  { id: "clip-glow", title: "Glow on a photo", where: "Tap the photo › Edit › Effects › Glow", say: "Turn on Glow for a dreamy look.", words: "glow, bloom, dreamy, shine, soft light", go: { inspector: "fx", clip: true, target: H("clip-effects-list") }, act: { label: "Turn on Glow", id: "clipGlow" } },
+  { id: "clip-rgb", title: "RGB split on a whole photo", where: "Tap the photo › Edit › Effects › RGB split", say: "A colour split for the whole clip.", words: "rgb photo, chromatic aberration, colour split clip", go: { inspector: "fx", clip: true, target: H("clip-effects-list") }, act: { label: "Turn on RGB split", id: "clipRgb" } },
+  { id: "clip-blur", title: "Motion blur", where: "Tap the photo › Edit › Effects › Motion blur", say: "Smooths fast moves like a real camera.", words: "motion blur, smooth, smear", go: { inspector: "fx", clip: true, target: H("clip-effects-list") }, act: { label: "Turn on Motion blur", id: "clipBlur" } },
+  { id: "clip-pixel", title: "Pixelate", where: "Tap the photo › Edit › Effects › Pixelate", say: "Big pixels, retro look.", words: "pixelate, pixel, mosaic, censor, retro", go: { inspector: "fx", clip: true, target: H("clip-effects-list") }, act: { label: "Turn on Pixelate", id: "clipPixelate" } },
+  { id: "motion", title: "Motion: zoom, pan, Ken Burns", where: "Tap the photo › Edit › Motion", say: "Pick how the photo moves: zoom in/out, pan, Ken Burns, pulse…", words: "motion, movement, zoom in, zoom out, pan, ken burns, move photo, animate photo, slow zoom, animation", go: { inspector: "animation", clip: true, target: H("motion") }, act: { label: "Slow zoom in", id: "motionZoomIn" } },
+  { id: "look", title: "Colour filter / look on a photo", where: "Tap the photo › Edit › Look", say: "Pick a look; adjust brightness, contrast and colour below it.", words: "filter, look, colour, color, grade, lut, vintage, black and white, warm, cool, rang, brightness, contrast, saturation", go: { inspector: "effects", clip: true, target: H("look") } },
+  { id: "reel-look", title: "Filter on the whole reel", where: "Edit (nothing selected) › Whole-reel look", say: "With nothing selected, pick a look for the whole reel.", words: "whole reel filter, all photos filter, global look, every clip colour", go: { inspector: "project", clear: true, target: H("reel-look") } },
+  { id: "copy-left", title: "Copy effects/motion from the left clip", where: "Tap the photo › Edit › Effects (or Motion/Look) › From left clip", say: "Copies motion, look and effects from the clip on the left.", words: "copy, same as left, copy left, previous clip, same effect, paste effect, copy motion", go: { inspector: "fx", clip: true, target: "[data-copy-from]" }, act: { label: "Copy from left", id: "copyLeft" } },
+  { id: "copy-right", title: "Copy effects/motion from the right clip", where: "Tap the photo › Edit › Effects › From right clip", say: "Copies motion, look and effects from the clip on the right.", words: "copy right, next clip, same as right", go: { inspector: "fx", clip: true, target: "[data-copy-from]" }, act: { label: "Copy from right", id: "copyRight" } },
+  { id: "crop", title: "Show only part of the photo (crop)", where: "Tap the photo › Edit › Clip › Part of the picture", say: "Pick Close-up, Left, Right, Top or Bottom.", words: "crop, close up, closeup, zoom part, cut photo, left side, right side, face", go: { inspector: "clip", clip: true, target: H("crop") } },
+  { id: "framing", title: "Fit or fill the frame", where: "Tap the photo › Edit › Clip › Framing", say: "Fill (crop to frame), fit with blur, or fit with bars.", words: "fit, fill, black bars, blur background, framing, full screen photo", go: { inspector: "clip", clip: true, target: H("framing") } },
+  { id: "transform", title: "Move, resize or rotate a photo", where: "Tap the photo › Edit › Transform", say: "Change position, size and rotation.", words: "move, position, size, scale, rotate, resize, bigger photo, smaller photo, flip", go: { inspector: "transform", clip: true } },
+  { id: "timing", title: "Change how long a photo shows", where: "Tap the photo › Edit › Clip › Timing (or drag its edges)", say: "Drag a clip's edge on the timeline, or type the duration.", words: "duration, longer, shorter, trim, length of photo, time of photo", go: { inspector: "clip", clip: true, target: H("timing") } },
+  { id: "speed", title: "Video speed and sound", where: "Tap the video › Edit › Clip › Speed & sound", say: "Slow motion, fast, and the clip's own sound.", words: "speed, slow motion, slowmo, fast forward, video sound, mute, volume", go: { inspector: "clip", clip: true, target: H("speed") } },
+  { id: "transition", title: "Transition between photos", where: "Tap the photo › Edit › Transition (or Media & style › Transitions)", say: "Pick how this clip comes in: fade, slide, zoom, glitch…", words: "transition, fade, slide, wipe, dissolve, between clips, crossfade", go: { inspector: "transition", clip: true, target: H("transition") }, act: { label: "Random transitions on all", id: "randomTransitions" } },
+  // Timeline
+  { id: "select-many", title: "Select several clips", where: "Timeline › long-press a clip, then tap others", say: "Long-press one clip, then tap more. Edit applies to all of them.", words: "multiple select, select many, select all, several clips, bulk, many photos at once, ek saath", go: { panel: "timeline", target: '[data-row="v1"]' } },
+  { id: "split", title: "Split a clip", where: "Timeline › clip menu › Split", say: "Move the white line, then split the clip there.", words: "split, cut clip, divide, break, kaato", go: { panel: "timeline" }, act: { label: "Split at the white line", id: "split" } },
+  { id: "duplicate", title: "Duplicate a clip", where: "Timeline › clip menu › Duplicate", say: "Copies the selected clip next to it.", words: "duplicate, copy clip, clone", go: { panel: "timeline" }, act: { label: "Duplicate selected", id: "duplicate" } },
+  { id: "delete", title: "Delete a clip", where: "Tap the clip › 🗑", say: "Tap the clip, then the bin icon.", words: "delete, remove, erase, hatao, trash", go: { panel: "timeline" }, act: { label: "Delete selected", id: "delete" } },
+  { id: "lock", title: "Keep a clip when regenerating (lock)", where: "Tap the clip › Edit › 🔒", say: "Locked clips stay when you regenerate.", words: "lock, keep, protect, fix clip, dont change", go: { panel: "edit", clip: true }, act: { label: "Lock selected", id: "lock" } },
+  { id: "rows", title: "Move timeline rows / make them small", where: "Timeline › ⋮⋮ grip and ⋯ menu on a row", say: "Drag the ⋮⋮ grip to move a row; ⋯ to make it small or big.", words: "row order, move row, rows, track order, small row, big row, rearrange tracks", go: { panel: "timeline", target: "[data-row-grip]" }, act: { label: "Reset row order", id: "resetRows" } },
+  { id: "panel-size", title: "Bigger editing area / bigger preview", where: "Bar above the panel", say: "Drag the bar up for more editing room, down for a bigger preview. Tap to fold.", words: "bigger panel, small preview, resize, more space, full timeline, expand", go: { target: "[data-panel-handle]" } },
+  // Text, name, export
+  { id: "text", title: "Add text or a title", where: "Media & style › Text", say: "Move the white line, then tap a text style. Edit the words in Edit.", words: "text, title, caption, words, write, font, likho, likhna, heading, quote, subtitle", go: { left: "text", target: H("add-text") }, act: { label: "Add a title here", id: "addText" } },
+  { id: "text-template", title: "Text templates", where: "Media & style › Style › Text on the reel", say: "Ready-made text that changes with the music.", words: "text template, animated text, words template, lyrics", go: { left: "styles", target: H("text-template") } },
+  { id: "watermark", title: "Your name / watermark", where: "Edit (nothing selected) › Your name; also in Export", say: "Type your name: small in a corner, plus an end card in the last 1.5 s.", words: "watermark, name, my name, write my name, name text, logo, signature, handle, brand, credit, naam, end card, credits", go: { inspector: "project", clear: true, target: H("watermark") }, act: { label: "Use my saved name", id: "watermark" } },
+  { id: "export", title: "Save the video (export)", where: "Top bar › Export", say: "Tap Export, pick Reels / feed, and save.", words: "save, download, export, render, mp4, share, gallery save, video save, post, instagram upload", go: {}, act: { label: "Open Export", id: "export" } },
+  { id: "preview", title: "Play the reel", where: "Preview › ▶", say: "Play from the start.", words: "play, preview, watch, full screen, dekho", go: {}, act: { label: "Play from start", id: "preview" } },
+  { id: "backup", title: "Back up or restore a reel", where: "Projects › ⋯ on a reel › Back up to phone", say: "On the Projects page, tap ⋯ on a reel › “Back up to phone”. “Restore backup” brings it back.", words: "backup, restore, save project, move to new phone, reinstall, transfer", go: { page: "/projects" } },
+  { id: "settings", title: "App settings (defaults)", where: "Settings", say: "Default style, length, quality and your name for new reels.", words: "settings, defaults, preferences, quality default", go: { page: "/settings" } },
+];
+
+/* ------------------------------------------------------------------ */
+/* Matching                                                            */
+/* ------------------------------------------------------------------ */
+
+const STOP = new Set(
+  "how do i to the a an my can where is want wanna add make me on in of for please it this that with and or be get put use using should find show tell what which kaise kare karo kar karna hai ka ki ke mein me se ko wala wali chahiye mujhe hoga kya kahan".split(" "),
+);
+
+/** Words that mean the same thing (first one is what is matched). */
+const SYNONYMS: string[][] = [
+  ["photo", "photos", "pic", "pics", "picture", "pictures", "image", "images", "img", "foto", "tasveer", "tasvir", "selfie"],
+  ["video", "videos", "clip", "clips", "vid"],
+  ["music", "song", "songs", "audio", "gaana", "gana", "gane", "track", "bgm", "sound", "mp3"],
+  ["shake", "shaking", "hilao", "hilana", "hila", "jhatka", "vibrate", "tremble", "jitter", "shaky", "wobble"],
+  ["text", "title", "caption", "likho", "likhna", "words", "heading"],
+  ["name", "naam", "watermark", "logo", "signature", "handle"],
+  ["save", "download", "export", "render", "mp4"],
+  ["colour", "color", "rang", "filter", "look", "grade"],
+  ["zoom", "zooming", "zoomin"],
+  ["delete", "remove", "hatao", "hata", "erase"],
+  ["twice", "2x", "double", "two"],
+  ["beat", "beats", "taal", "rhythm"],
+  ["bigger", "bada", "badi", "large", "expand"],
+  ["smaller", "chhota", "choti", "small"],
+  ["effect", "effects", "fx"],
+  ["change", "badlo", "badal", "switch", "replace", "swap"],
+  ["cut", "cuts", "kaato", "kato"],
+  ["again", "regenerate", "redo"],
+];
+const CANON = new Map<string, string>();
+for (const g of SYNONYMS) for (const w of g) CANON.set(w, g[0]);
+
+export function normalize(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[×]/g, "x")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function rawTokens(s: string): string[] {
+  return normalize(s)
+    .split(" ")
+    .filter((w) => w && !STOP.has(w));
+}
+
+function tokens(s: string): string[] {
+  return rawTokens(s)
+    .map((w) => CANON.get(w) ?? (w.length > 4 && w.endsWith("s") ? CANON.get(w.slice(0, -1)) : undefined) ?? w);
+}
+
+/** Edit distance with a cap (cheap for short words). */
+function distance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+interface Indexed {
+  entry: HelpEntry;
+  title: Set<string>;
+  all: Set<string>;
+  text: string;
+}
+
+let INDEX: Indexed[] | null = null;
+function index(): Indexed[] {
+  INDEX ??= HELP.map((entry) => {
+    const title = new Set(tokens(entry.title));
+    // Both the words as written and their shared meaning, so typos of either still match.
+    const all = new Set([...title, ...tokens(entry.words), ...tokens(entry.where), ...rawTokens(entry.title), ...rawTokens(entry.words)]);
+    return { entry, title, all, text: normalize(`${entry.title} ${entry.words}`) };
+  });
+  return INDEX;
+}
+
+function wordScore(q: string, vocab: Set<string>): number {
+  if (vocab.has(q)) return 1;
+  let best = 0;
+  for (const w of vocab) {
+    if (q.length >= 3 && w.startsWith(q)) best = Math.max(best, 0.75);
+    else if (w.length >= 4 && q.startsWith(w)) best = Math.max(best, 0.6);
+    else if (q.length >= 4 && w.length >= 4 && q[0] === w[0]) {
+      const max = q.length >= 7 ? 2 : 1;
+      const d = distance(q, w, max);
+      if (d <= max) best = Math.max(best, d === 1 ? 0.7 : 0.5);
+    }
+  }
+  return best;
+}
+
+/** Best matching features for what the user typed (empty → nothing). */
+export function searchHelp(query: string, limit = 6): HelpEntry[] {
+  const q = tokens(query);
+  const raw = normalize(query);
+  if (!q.length) return [];
+  const scored = index().map((x) => {
+    let s = 0;
+    for (const w of q) {
+      const inAll = wordScore(w, x.all);
+      s += inAll + (inAll && x.title.has(w) ? 0.35 : 0);
+    }
+    s /= q.length;
+    if (raw.length >= 4 && x.text.includes(raw)) s += 0.6;
+    return { entry: x.entry, s };
+  });
+  return scored
+    .filter((x) => x.s >= 0.55)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, limit)
+    .map((x) => x.entry);
+}
+
+/** Shown before typing. */
+export const POPULAR = ["clip-shake", "use-times", "fill-beats", "buildups", "text", "watermark", "cut-speed", "export"].map((id) => HELP.find((h) => h.id === id)!);

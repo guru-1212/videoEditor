@@ -59,6 +59,19 @@ export default function SettingsPage() {
             <div className="flex flex-col justify-end gap-3">
               <Toggle checked={prefs.showWizard} onChange={(v) => prefs.set({ showWizard: v })} label="Open the guided setup for empty projects" />
             </div>
+            <Field label="Your name on new reels (watermark)">
+              <input
+                data-pref-watermark
+                value={prefs.watermarkText}
+                maxLength={40}
+                placeholder="Your name or @handle (empty = none)"
+                onChange={(e) => prefs.set({ watermarkText: e.target.value })}
+                className="h-9 w-full rounded-lg border border-line bg-panel-2 px-3 text-sm outline-none focus:border-accent"
+              />
+            </Field>
+            <div className="flex flex-col justify-end gap-3">
+              <Toggle checked={prefs.watermarkOn} onChange={(v) => prefs.set({ watermarkOn: v })} label="Corner name + end card on new reels" />
+            </div>
           </div>
         </Section>
         <Section title="Export defaults">
