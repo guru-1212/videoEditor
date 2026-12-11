@@ -13,6 +13,7 @@
  * independent streams keep regenerating one aspect from disturbing the others.
  */
 import { findBuildUps, type BuildUp } from "./buildups";
+import { SURE, type CamShot } from "./camera-motion";
 import { CROP_IDS, CROPS, cropSpec } from "./crops";
 import { hasHighlights, pickMoment } from "./highlights";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
@@ -42,6 +43,7 @@ import type {
   GenerationInfo,
   LookId,
   MotionPreset,
+  MotionSpec,
   Project,
   StyleId,
   TransitionSpec,
@@ -126,6 +128,8 @@ interface Ctx {
     start: number;
     end: number;
     reveal: number | null;
+    /** Timeline time − reference time. */
+    shift: number;
   } | null;
 }
 
@@ -348,6 +352,7 @@ export function placeCues(ctx: Pick<Ctx, "beats" | "duration">, cues: ReferenceC
     start: Math.max(0, shift),
     end,
     reveal,
+    shift,
   };
 }
 
@@ -982,6 +987,37 @@ function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode
   return rng.weighted(weights) ?? (isVideo ? "zoomIn" : "kenBurns");
 }
 
+/**
+ * Templates from a reference reel: the reference shot a slot copies, by position. On the
+ * reference's own song, the shot playing at that moment; otherwise counted from the reveal (the
+ * main shots repeat after it, the intro shots end on it), or from the start without a reveal.
+ * `starts` are the starts of every shot on the main row, sorted.
+ */
+function refShotFor(ctx: Ctx, slot: Slot, starts: number[]): { shot: CamShot; index: number } | null {
+  const cam = ctx.style.camera;
+  if (!cam?.shots.length || ctx.project.style.copyMoves === false) return null;
+  const n = cam.shots.length;
+  const mid = (slot.start + slot.end) / 2;
+  const at = (k: number) => ({ shot: cam.shots[((k % n) + n) % n], index: ((k % n) + n) % n });
+  if (ctx.cues && ctx.style.cues && mid < ctx.cues.end) {
+    const refT = mid - ctx.cues.shift;
+    return at(ctx.style.cues.cuts.filter((c) => c.t <= refT).length);
+  }
+  const before = (t: number) => starts.filter((s) => s < t - 0.02).length;
+  const r = ctx.reveal;
+  if (r != null && cam.reveal != null) {
+    if (slot.start >= r - 0.02) {
+      const main = n - cam.reveal;
+      const j = before(slot.start) - before(r);
+      return main > 0 ? at(cam.reveal + (j % main)) : at(j);
+    }
+    const intro = cam.reveal;
+    const j = before(r) - before(slot.start) - 1; // 0: the shot just before the reveal
+    return intro > 0 ? at(intro - 1 - (j % intro)) : at(-1 - j);
+  }
+  return at(before(slot.start));
+}
+
 /* ------------------------------------------------------------------ */
 /* Clip construction                                                   */
 /* ------------------------------------------------------------------ */
@@ -989,6 +1025,8 @@ function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode
 interface Built {
   clip: Clip;
   motion: MotionPreset;
+  /** The reference shot's move, when the motion is copied from it. */
+  path?: CamShot;
 }
 
 function fitFor(ctx: Ctx, rng: Rng, asset: Asset): FitMode {
@@ -1029,7 +1067,22 @@ function videoTiming(ctx: Ctx, rng: Rng, asset: Asset, dur: number, energy = 0.5
   return { sourceIn: r3(cursor), speed };
 }
 
-function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, nextHalf: number) {
+function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, nextHalf: number, path?: CamShot) {
+  if (preset === "copied" && path) {
+    // The reference shot's own move, over the clip (it holds its first pose through the transition in).
+    const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+    const spec: MotionSpec = {
+      preset,
+      intensity: r3(clamp(ctx.intensity * (asset?.kind === "video" ? 0.6 : 1), 0.2, 1.6)),
+      focusX: asset?.score?.focusX,
+      focusY: asset?.score?.focusY,
+      path: { keys: path.keys, shake: path.shake, conf: path.conf, tags: path.tags },
+    };
+    clip.motion = spec;
+    clip.keyframes = buildMotionKeyframes(spec, { duration: clip.duration });
+    if (path.shake >= 0.15 && !clip.effects.some((e) => e.type === "shake")) clip.effects.push({ id: uid("fx"), type: "shake", enabled: true, amount: r3(Math.min(1, path.shake)) });
+    return;
+  }
   const halfIn = clip.transitionIn ? clip.transitionIn.duration / 2 : 0;
   const span = clip.duration + halfIn + nextHalf;
   const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
@@ -1082,13 +1135,26 @@ function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: C
       }
     : null;
 
+  // Every shot start on the main row (this batch and the clips kept around it), for copied moves.
+  const lo = slots[0]?.start ?? 0;
+  const hi = slots[slots.length - 1]?.end ?? 0;
+  const starts = [
+    ...ctx.project.clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media" && (c.start < lo - 0.02 || c.start >= hi - 0.02)).map((c) => c.start),
+    ...slots.map((s) => s.start),
+  ].sort((a, b) => a - b);
+
   slots.forEach((slot, i) => {
     const asset = assets[i];
     const dur = r3(slot.end - slot.start);
     const fit = fitFor(ctx, mRng, asset);
     const timing: { sourceIn: number; speed: number; luma?: number } = asset.kind === "video" ? videoTiming(ctx, mRng, asset, dur, slot.energy) : { sourceIn: 0, speed: 1 };
     const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot);
-    const motion = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
+    const chosen = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
+    // Templates from a reel: copy the reference shot's camera move when it was measured clearly.
+    const ref = refShotFor(ctx, slot, starts);
+    // A still camera isn't copied: a photo needs some move (a video already has its own).
+    const copy = ref && ref.shot.conf >= SURE && !(ref.shot.tags.length === 1 && ref.shot.tags[0] === "still") ? ref.shot : undefined;
+    const motion: MotionPreset = copy ? "copied" : chosen;
     const clip = makeClip({
       trackId: TRACK_IDS.main,
       type: "media",
@@ -1104,9 +1170,16 @@ function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: C
       look: "none",
       effects: clipEffects(ctx, mRng, slot.energy),
       label: asset.name,
-      gen: { seed: ctx.seed, slot: slot.index, section: slot.section?.label, energy: r3(slot.energy), reason: slot.sectionStart ? "section change" : undefined },
+      gen: {
+        seed: ctx.seed,
+        slot: slot.index,
+        section: slot.section?.label,
+        energy: r3(slot.energy),
+        reason: slot.sectionStart ? "section change" : undefined,
+        ...(ref ? { refShot: ref.index, refSure: ref.shot.conf } : {}),
+      },
     });
-    built.push({ clip, motion });
+    built.push({ clip, motion, path: copy });
     prevInfo = { slot, motion, transition: transitionIn?.type ?? null, halfIn: transitionIn ? transitionIn.duration / 2 : 0 };
   });
 
@@ -1114,7 +1187,7 @@ function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: C
   built.forEach((b, i) => {
     const next = built[i + 1]?.clip ?? neighbours.next;
     const nextHalf = next?.transitionIn && Math.abs(next.start - (b.clip.start + b.clip.duration)) < 0.05 ? next.transitionIn.duration / 2 : 0;
-    motionKeyframes(ctx, b.clip, b.motion, mRng.fork(`kf${i}`), nextHalf);
+    motionKeyframes(ctx, b.clip, b.motion, mRng.fork(`kf${i}`), nextHalf, b.path);
   });
   repeatCrops(built, assets, rng.fork("crops"));
   return built;

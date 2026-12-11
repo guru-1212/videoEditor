@@ -25,6 +25,7 @@ import { useEditor, type LeftTab } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
+import { SURE } from "@/lib/engine/camera-motion";
 import { newSeed } from "@/lib/engine/random";
 import { applyStyleChoice, PLAIN_STYLE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { useMyTemplates } from "@/lib/client/user-templates";
@@ -613,6 +614,18 @@ function StyleTab() {
             options={BUILDUP_OPTIONS}
           />
         </Field>
+        {st.custom?.camera && (
+          <div data-help="copied-move" className="space-y-1">
+            <Toggle
+              label="Copy the reel's camera moves (zoom, pan, turn, shake)"
+              checked={st.copyMoves !== false}
+              onChange={(v) => set((s) => void (s.copyMoves = v))}
+            />
+            <p className="pl-1 text-[10px] text-faint">
+              {st.custom.camera.shots.filter((c) => c.conf >= SURE).length} of {st.custom.camera.shots.length} shots read clearly. Regenerate to apply.
+            </p>
+          </div>
+        )}
         <Toggle label="Best moments from videos (skips dull or shaky parts)" checked={st.smartMoments !== false} onChange={(v) => set((s) => void (s.smartMoments = v))} />
         <Toggle label="Match colour and brightness between clips" checked={st.autoColor !== false} onChange={(v) => set((s) => void (s.autoColor = v))} />
         {(st.textTemplate ?? "none") === "none" && (

@@ -4,6 +4,7 @@
  * frame the browser shows (brightness, colour histogram, change since the last frame), and run
  * the beat analyzer on its sound. engine/reference.ts turns that into a template.
  */
+import { estimateStep, lumaOf, motionSize, NO_STEP } from "@/lib/engine/camera-motion";
 import { detectEvents, HIST_BINS, histDistance, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
 import { analyzeInBackground } from "@/lib/local/analyze-runner";
 import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/local/media";
@@ -52,7 +53,7 @@ export async function scanReference(video: Blob, audio: Blob | null, onProgress:
   if (signal.aborted) throw new Error("Cancelled");
   if (frames.duration > MAX_REFERENCE_S) warnings.push(`Only the first ${Math.round(MAX_REFERENCE_S / 60)} minutes were measured.`);
   onProgress(1, "Done");
-  return { scan: { duration: Math.min(frames.duration, MAX_REFERENCE_S), frames: frames.frames }, music, thumb: frames.thumb, warnings };
+  return { scan: { duration: Math.min(frames.duration, MAX_REFERENCE_S), frames: frames.frames, aspect: frames.aspect }, music, thumb: frames.thumb, warnings };
 }
 
 async function measureMusic(file: Blob, signal: AbortSignal, onProgress: Progress): Promise<RefMusic> {
@@ -76,6 +77,7 @@ interface FrameRun {
   frames: RefFrame[];
   duration: number;
   thumb: string | null;
+  aspect: number;
 }
 
 /** The video element; frame callbacks are missing in older browsers. */
@@ -94,7 +96,7 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     const ar = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 9 / 16;
     const w = Math.max(8, Math.round(Math.sqrt(PIXELS * ar)));
     const h = Math.max(8, Math.round(PIXELS / w));
-    const meter = new FrameMeter(w, h);
+    const meter = new FrameMeter(w, h, motionSize(ar));
     let thumb: string | null = null;
     const grabThumb = (t: number) => {
       if (thumb || t < end * 0.3) return;
@@ -127,7 +129,7 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     if (meter.frames.length < 10) throw new Error("Couldn't read the video's frames.");
     const frames = meter.frames.slice();
     await sharpenCuts(v, meter, frames, played, signal, (f) => onProgress(0.9 + f * 0.1));
-    return { frames, duration, thumb };
+    return { frames, duration, thumb, aspect: ar };
   } finally {
     if (v) {
       closeVideo(v);
@@ -243,20 +245,47 @@ class FrameMeter {
   readonly frames: RefFrame[] = [];
   private readonly ctx: CanvasRenderingContext2D;
   private prev: Float32Array | null = null;
+  /** Larger grey frames for the camera moves (zoom, pan, turn, shake). */
+  private readonly mctx: CanvasRenderingContext2D;
+  private mPrev: { t: number; lum: Float32Array } | null = null;
 
   constructor(
     private readonly w: number,
     private readonly h: number,
+    private readonly m: { w: number; h: number },
   ) {
     const c = document.createElement("canvas");
     c.width = w;
     c.height = h;
     this.ctx = c.getContext("2d", { willReadFrequently: true })!;
+    const mc = document.createElement("canvas");
+    mc.width = m.w;
+    mc.height = m.h;
+    this.mctx = mc.getContext("2d", { willReadFrequently: true })!;
   }
 
   reset() {
     this.frames.length = 0;
     this.prev = null;
+    this.mPrev = null;
+  }
+
+  /**
+   * The camera move since the last frame measured for it, about every 60 ms of video: each step
+   * then moves enough to measure well, and a phone playing at double speed keeps up.
+   */
+  private motion(v: HTMLVideoElement, t: number): RefFrame["cam"] {
+    if (this.mPrev && t - this.mPrev.t < 0.055) return undefined;
+    const { w, h } = this.m;
+    this.mctx.drawImage(v, 0, 0, w, h);
+    const lum = lumaOf(this.mctx.getImageData(0, 0, w, h).data, w * h);
+    const prev = this.mPrev;
+    this.mPrev = { t, lum };
+    if (!prev) return undefined;
+    // A long gap (a busy phone skipped frames) is still one step: matched if it can be, otherwise
+    // bridged later with the speed around it.
+    const step = (t - prev.t <= 0.5 ? estimateStep(prev.lum, lum, w, h) : null) ?? NO_STEP;
+    return { ...step, from: Math.round(prev.t * 1000) / 1000 };
   }
 
   /** The colour histogram of what the video shows now (not added to the frames). */
@@ -318,7 +347,9 @@ class FrameMeter {
     const bottom = rowsMean(h - band, h);
     const middle = rowsMean(band, h - band);
     const meanY = sy / n;
+    const cam = this.motion(v, t);
     this.frames.push({
+      ...(cam ? { cam } : {}),
       t: Math.round(t * 1000) / 1000,
       y: meanY,
       ySd: Math.sqrt(Math.max(0, sy2 / n - meanY * meanY)),

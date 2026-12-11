@@ -161,7 +161,9 @@ export const cmd = {
     S().update((d) => {
       for (const c of d.clips) {
         if (!targets.includes(c.id)) continue;
-        c.motion = preset === "none" ? null : { preset, intensity, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
+        // A copied move keeps its measured path (only a clip that already has one can take it).
+        if (preset === "copied" && c.motion?.preset !== "copied") continue;
+        c.motion = preset === "none" ? null : { preset, intensity, focusX: c.motion?.focusX, focusY: c.motion?.focusY, ...(preset === "copied" ? { path: c.motion?.path } : {}) };
         c.keyframes = preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id });
       }
     });

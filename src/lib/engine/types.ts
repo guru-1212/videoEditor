@@ -5,6 +5,7 @@
  * A Project is plain JSON: it can be saved, diffed, versioned and re-rendered
  * deterministically.
  */
+import type { MoveTag, PathKey } from "./camera-motion";
 import type { StylePreset } from "./styles";
 
 export const SCHEMA_VERSION = 1;
@@ -125,7 +126,9 @@ export type MotionPreset =
   | "elasticPop"
   | "springIn"
   | "kenBurns"
-  | "beatPulse";
+  | "beatPulse"
+  /** A reference reel's own camera move for this shot (MotionSpec.path). */
+  | "copied";
 
 export interface MotionSpec {
   preset: MotionPreset;
@@ -135,6 +138,8 @@ export interface MotionSpec {
   /** Optional focal point (0..1) the motion is aimed at. */
   focusX?: number;
   focusY?: number;
+  /** preset "copied": the measured move (keys through the shot), how much it shook and how sure it is. */
+  path?: { keys: PathKey[]; shake?: number; conf?: number; tags?: MoveTag[] };
 }
 
 export type TransitionType =
@@ -301,6 +306,9 @@ export interface GenerationMeta {
   section?: string;
   energy?: number;
   reason?: string;
+  /** Templates from a reel: the reference shot this clip copies, and how sure its move was (0..1). */
+  refShot?: number;
+  refSure?: number;
 }
 
 export interface Clip {
@@ -521,6 +529,8 @@ export interface StyleSettings {
   cutEvery?: CutEvery;
   /** Drum rolls and build-ups before a drop: what auto-edit puts on them ("auto": shake + zoom when the style has beat effects). */
   buildUps?: BuildUpMode;
+  /** Templates from a reel: copy each reference shot's camera move onto the photos (default on). */
+  copyMoves?: boolean;
 }
 
 export type CutEvery = "auto" | 1 | 2 | 4;

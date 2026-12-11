@@ -1,3 +1,4 @@
+import type { CameraTrack } from "./camera-motion";
 import { Rng } from "./random";
 import type { BuiltinStyleId, ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType, UserStyleId } from "./types";
 
@@ -44,6 +45,8 @@ export interface StylePreset {
   cues?: ReferenceCues;
   /** Follow the reference cut for cut (true), or only its feel: shot lengths within a range. */
   exact?: boolean;
+  /** Templates made from a reference reel: the camera move inside each of its shots, to copy. */
+  camera?: CameraTrack;
 }
 
 /** What a reference reel's edit looked like, moment by moment (see engine/reference.ts). */

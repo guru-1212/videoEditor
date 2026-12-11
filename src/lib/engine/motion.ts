@@ -36,9 +36,11 @@ export const MOTIONS: Record<MotionPreset, MotionInfo> = {
   springIn: { label: "Spring in", description: "Springs in from the side", energy: "high", video: false },
   kenBurns: { label: "Ken Burns", description: "Cinematic slow zoom and pan to the focal point", energy: "low", video: true },
   beatPulse: { label: "Beat pulse", description: "Zoom pulse on every beat", energy: "high", video: true },
+  copied: { label: "Copied move", description: "The reference reel's own camera move for this shot", energy: "mid", video: true },
 };
 
-export const MOTION_PRESETS = Object.keys(MOTIONS) as MotionPreset[];
+/** Presets to pick from (a copied move only comes from a reference reel). */
+export const MOTION_PRESETS = (Object.keys(MOTIONS) as MotionPreset[]).filter((m) => m !== "copied");
 
 interface MotionContext {
   duration: number;
@@ -247,6 +249,8 @@ const builders: Record<MotionPreset, Builder> = {
     };
   },
 
+  copied: (spec, { duration }) => buildCopied(spec, duration),
+
   beatPulse: (spec, { duration, beats }) => {
     const base = 1.04;
     const peak = base + 0.09 * spec.intensity;
@@ -266,6 +270,49 @@ const builders: Record<MotionPreset, Builder> = {
     return uniformScale(dedupe(list));
   },
 };
+
+/**
+ * A reference reel's measured move (MotionSpec.path) on the user's picture: the same zoom, shift and
+ * turn with the same easing, scaled by the intensity, leaning towards the picture's subject, and
+ * zoomed in just enough that no empty edge ever shows (turns are covered by the renderer).
+ */
+function buildCopied(spec: MotionSpec, duration: number): KeyframeMap {
+  const keys = spec.path?.keys;
+  if (!keys || keys.length < 2) return {};
+  const k = spec.intensity;
+  // Kept as measured up to 70% of the limit, then eased towards it (huge shifts would need a huge zoom).
+  const soft = (v: number, m: number) => {
+    const knee = m * 0.7;
+    const a = Math.abs(v);
+    return a <= knee ? v : Math.sign(v) * (knee + (m - knee) * Math.tanh((a - knee) / (m - knee)));
+  };
+  const pts = keys.map((q) => ({
+    t: Math.min(1, Math.max(0, q.p)) * duration,
+    s: Math.exp(Math.log(Math.max(0.2, q.s)) * k),
+    x: soft(q.x * k, 0.18),
+    y: soft(q.y * k, 0.18),
+    r: soft(q.r * k, 15),
+    e: q.e,
+  }));
+  // Room for the shifts (and a little for easings that overshoot).
+  const margin = pts.some((p) => p.e === "backOut" || p.e === "elastic" || p.e === "spring") ? 0.03 : 0.012;
+  let base = 1;
+  for (const p of pts) base = Math.max(base, (1 + 2 * Math.max(Math.abs(p.x), Math.abs(p.y)) + margin) / p.s);
+  const fx = 0.5 - (spec.focusX ?? 0.5);
+  const fy = 0.5 - (spec.focusY ?? 0.5);
+  const out = pts.map((p) => {
+    const S = p.s * base;
+    const room = Math.max(0, (S - 1 - margin) / 2);
+    const lim = (v: number) => Math.max(-room, Math.min(room, v));
+    return { ...p, s: S, x: lim(p.x + fx * (S - 1) * 0.8), y: lim(p.y + fy * (S - 1) * 0.8) };
+  });
+  const map: KeyframeMap = uniformScale(out.map((p) => kf(p.t, p.s, p.e)));
+  if (out.some((p) => Math.abs(p.x) > 1e-4)) map.x = out.map((p) => kf(p.t, p.x, p.e));
+  if (out.some((p) => Math.abs(p.y) > 1e-4)) map.y = out.map((p) => kf(p.t, p.y, p.e));
+  // Tiny turns are measuring noise, not a move.
+  if (out.some((p) => Math.abs(p.r) > 0.4)) map.rotation = out.map((p) => kf(p.t, p.r, p.e));
+  return map;
+}
 
 function evenly(duration: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => (duration * (i + 1)) / (n + 1));

@@ -1,16 +1,17 @@
 "use client";
-import { AlertTriangle, Check, Clapperboard, Film, Gauge, Link2, Music2, Palette, Sparkles, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Check, Clapperboard, Film, Gauge, Link2, Move, Music2, Palette, Sparkles, Upload, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { downloadLink, findLink, linkDownloadAvailable, useLinkDownloads } from "@/lib/client/link-download";
 import { scanReference } from "@/lib/client/reference-scan";
 import { newUserStyleId, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
+import { MOVE_LABELS, moveText, SURE, type CamShot, type MoveTag } from "@/lib/engine/camera-motion";
 import { LOOKS } from "@/lib/engine/looks";
 import { buildReferenceTemplate, everyBeats, patternText, type ReferenceReport } from "@/lib/engine/reference";
 import { styleScene } from "@/lib/client/demo";
 import type { CutRecipe, StylePreset } from "@/lib/engine/styles";
 import type { UserStyleId } from "@/lib/engine/types";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { Button, Field, Modal, Progress, Segmented, TextInput } from "@/components/ui";
+import { Button, cn, Field, Modal, Progress, Segmented, TextInput } from "@/components/ui";
 
 /** How a template cuts, in words. */
 export function recipeLabel(r: CutRecipe): string {
@@ -170,7 +171,7 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
       open={open}
       onOpenChange={close}
       title="Make a template from a reel"
-      description="We copy how the reel is edited: the cut pattern, the drop, the effects and the colour. It then fits any song you add."
+      description="We copy how the reel is edited: the cut pattern, the drop, the effects, the colour and the camera moves (zoom, pan, turn, shake). It then fits any song you add."
       footer={
         phase === "review" ? (
           <>
@@ -278,6 +279,35 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
   );
 }
 
+/** "8 of 10 shots read clearly: 4 zoom in, 2 pan left, 1 shake". */
+function movesSummary(m: ReferenceReport["moves"] | undefined): string {
+  if (!m) return "Not measured";
+  if (!m.sure) return `No clear camera moves (${m.total} shots): your photos get moves that match its pace`;
+  const parts = (Object.entries(m.tags) as [MoveTag, number][])
+    .filter(([t]) => t !== "still")
+    .sort((a, b) => b[1] - a[1])
+    .map(([t, n]) => `${n} ${MOVE_LABELS[t]}`);
+  return `${m.sure} of ${m.total} shots read clearly${parts.length ? `: ${parts.join(", ")}` : " (camera still)"} · copied onto your photos`;
+}
+
+/** Each shot's move, to check what was found. Grey: not sure (that shot gets a similar move instead). */
+function ShotMoves({ shots }: { shots: CamShot[] }) {
+  return (
+    <details className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs" data-testid="shot-moves">
+      <summary className="cursor-pointer text-muted">Camera move in each shot</summary>
+      <ol className="mt-2 space-y-1">
+        {shots.map((s, i) => (
+          <li key={i} data-shot-move={i} data-sure={s.conf >= SURE ? "1" : "0"} className={cn("flex gap-2", s.conf < SURE && "text-faint")}>
+            <span className="w-5 shrink-0 text-right text-faint">{i + 1}</span>
+            <span className="min-w-0 flex-1">{moveText(s.tags)}</span>
+            <span className="shrink-0 tabular-nums">{s.conf >= SURE ? `${Math.round(s.conf * 100)}%` : "not sure"}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; onName: (v: string) => void; onExact: (v: boolean) => void }) {
   const { report: r, preset } = draft;
   const fx: string[] = [];
@@ -301,6 +331,7 @@ function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; 
     ...(r.pattern?.length ? ([[<Gauge key="i" size={14} />, "Beats", `Shot by shot: ${patternText(r.pattern, 16)}`]] as [React.ReactNode, string, string][]) : []),
     [<Zap key="i" size={14} />, "Effects", fx.length ? fx.join(", ") : "Plain cuts"],
     [<Palette key="i" size={14} />, "Look", `${LOOKS[r.look]?.label ?? r.look} colour · ${r.motion} camera motion${r.letterbox ? " · cinema bars" : ""}`],
+    [<Move key="i" size={14} />, "Camera", movesSummary(r.moves)],
   ];
   return (
     <div className="space-y-4" data-testid="reference-review">
@@ -337,6 +368,7 @@ function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; 
             : "Shots of about the same length, chosen to fit your song’s loud and quiet parts."}
         </p>
       </div>
+      {preset.camera && <ShotMoves shots={preset.camera.shots} />}
       {draft.warnings.length > 0 && (
         <ul className="space-y-1 text-[11px] text-amber-300">
           {draft.warnings.map((w) => (

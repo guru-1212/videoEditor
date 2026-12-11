@@ -14,7 +14,8 @@ import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { styleOf } from "@/lib/engine/styles";
 import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
-import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
+import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
+import { moveText, SURE } from "@/lib/engine/camera-motion";
 import { WatermarkFields } from "./WatermarkFields";
 import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
@@ -441,17 +442,65 @@ function TransformPanel({ clip }: { clip: Clip }) {
 /* Motion presets                                                      */
 /* ------------------------------------------------------------------ */
 
+/** The reference shot's move for a clip made from a reel template (from the project's template copy). */
+function refPath(project: Project, clip: Clip): MotionSpec["path"] | undefined {
+  const k = clip.gen?.refShot;
+  const shot = k != null ? project.style.custom?.camera?.shots[k] : undefined;
+  return shot ? { keys: shot.keys, shake: shot.shake, conf: shot.conf, tags: shot.tags } : undefined;
+}
+
+/**
+ * Clips made from a reel template: which shot of the reference this clip copies, the move found
+ * there and how sure it was; a way back to it after picking another motion.
+ */
+function RefMoveCard({ clip, onUse }: { clip: Clip; onUse: () => void }) {
+  const project = useEditor((s) => s.project)!;
+  const k = clip.gen?.refShot;
+  if (k == null) return null;
+  const path = clip.motion?.preset === "copied" ? clip.motion.path : refPath(project, clip);
+  const sure = clip.motion?.path?.conf ?? clip.gen?.refSure ?? path?.conf ?? 0;
+  const tags = path?.tags ?? [];
+  const still = tags.length === 1 && tags[0] === "still";
+  const copied = clip.motion?.preset === "copied";
+  const pct = `${Math.round(sure * 100)}%`;
+  return (
+    <Section help="copied-move" title="Camera move from the reference">
+      <div data-ref-move={copied ? "copied" : sure < SURE ? "unsure" : still ? "still" : "changed"} className="space-y-1.5 text-[11px]">
+        <p className="text-fg">
+          Shot {k + 1} of the reel: <b>{tags.length ? moveText(tags) : "not measured"}</b>
+        </p>
+        <p className={sure < SURE ? "text-amber-400" : "text-muted"}>
+          {copied
+            ? `Copied onto this clip, fitted so no empty edge shows · sure ${pct}. Change its strength with Intensity below.`
+            : sure < SURE
+              ? `Not sure about this shot (${pct}): a similar move was picked instead.`
+              : still
+                ? "The camera was still in this shot, so a gentle move was picked instead."
+                : "You picked another motion for this clip."}
+        </p>
+        {!copied && path && !still && (
+          <Button size="sm" variant="outline" className="w-full" data-use-ref-move onClick={onUse}>
+            {sure < SURE ? "Use the reference's move anyway" : "Use the reference's move"}
+          </Button>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 function MotionPanel({ clip }: { clip: Clip }) {
   const project = useEditor((s) => s.project)!;
   const intensity = clip.motion?.intensity ?? 1;
   const current = clip.motion?.preset ?? (Object.keys(clip.keyframes).length ? "custom" : "none");
-  const apply = (preset: (typeof MOTION_PRESETS)[number], inten = intensity, easing = clip.motion?.easing) =>
+  const apply = (preset: MotionPreset, inten = intensity, easing = clip.motion?.easing) =>
     patchClip(clip.id, (c) => {
-      c.motion = preset === "none" ? null : { preset, intensity: inten, easing, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
+      const path = preset === "copied" ? (c.motion?.preset === "copied" ? c.motion.path : refPath(project, c as Clip)) : undefined;
+      c.motion = preset === "none" ? null : { preset, intensity: inten, easing, focusX: c.motion?.focusX, focusY: c.motion?.focusY, ...(path ? { path } : {}) };
       c.keyframes = (preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(timelineBeats(project).map((b) => b.t), c as Clip), seed: c.id })) as typeof c.keyframes;
     });
   return (
     <>
+      <RefMoveCard clip={clip} onUse={() => apply("copied", clip.motion?.preset === "copied" ? intensity : 1)} />
       <Section title="Copy from a neighbour">
         <CopyFromNeighbors ids={[clip.id]} />
       </Section>
@@ -479,9 +528,11 @@ function MotionPanel({ clip }: { clip: Clip }) {
       {clip.motion && (
         <Section title="Settings">
           <ClipSlider label="Intensity" value={intensity} min={0.1} max={1.5} step={0.05} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => apply(clip.motion!.preset, r3(v))} />
-          <Field label="Easing">
-            <Select value={clip.motion.easing ?? "easeInOut"} options={EASINGS} onChange={(e) => apply(clip.motion!.preset, intensity, e)} />
-          </Field>
+          {clip.motion.preset !== "copied" && (
+            <Field label="Easing">
+              <Select value={clip.motion.easing ?? "easeInOut"} options={EASINGS} onChange={(e) => apply(clip.motion!.preset, intensity, e)} />
+            </Field>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <ClipSlider
               label="Focus X"

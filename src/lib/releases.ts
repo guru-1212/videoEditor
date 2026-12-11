@@ -18,6 +18,46 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.16",
+    title: "Copy a reel's camera moves",
+    items: [
+      {
+        id: "16-moves-find",
+        title: "Templates find the camera move in every shot",
+        what: "When you make a template from a reel, the app now measures how the picture moves inside each shot: zoom in or out, quick punch, pan, tilt, turn and shake, with how sure it is. All on the phone, nothing is uploaded.",
+        test: [
+          "Templates › Make a template from a reel › pick a reel with clear camera moves.",
+          "The review shows a “Camera” row, e.g. “5 of 6 shots read clearly: 2 zoom in, 1 pan right…”.",
+          "Open “Camera move in each shot”: check the moves match what you see in the reel.",
+        ],
+        help: "copied-move",
+      },
+      {
+        id: "16-moves-copy",
+        title: "Your photos move like the reel",
+        what: "A reel made from that template copies each shot's move onto your photo, with the same easing, aimed at the photo's subject and zoomed just enough that no empty edge shows. Shaky shots add the Shake effect. Unclear or still shots get a similar move instead.",
+        test: [
+          "Use the template (with any song and your photos) and play the reel: zooms, pans and turns follow the reel's shots in order.",
+          "With the reel's own song, the same move lands at the same moment.",
+          "Check the edges while it moves: no black corners.",
+        ],
+        help: "copied-move",
+      },
+      {
+        id: "16-moves-edit",
+        title: "See and change the copied move",
+        what: "Tap a photo › Edit › Motion: a card says which shot of the reel it copies, the move, and how sure it was. Intensity makes it stronger or softer. Picked another motion? “Use the reference's move” brings it back. Style has a switch to turn copying off.",
+        test: [
+          "Tap a photo › Edit › Motion: the card shows “Shot N of the reel: …”.",
+          "Drag Intensity to 50%: the move gets softer.",
+          "Pick “Zoom in”, then “Use the reference's move”: the copied move is back.",
+          "Media & style › Style › turn off “Copy the reel's camera moves” › Regenerate: ordinary moves.",
+        ],
+        help: "copied-move",
+      },
+    ],
+  },
+  {
     version: "1.0.15",
     title: "A page to see what's new",
     items: [

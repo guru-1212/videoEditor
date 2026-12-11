@@ -11,6 +11,7 @@
  */
 import type { BeatAnalysis, FxKind, LookId, MotionPreset, TransitionType } from "./types";
 import type { CutRecipe, ReferenceCues, StylePreset } from "./styles";
+import { moveCounts, SURE, toCamShot, trackShot, type CamStep, type CameraTrack, type MoveTag } from "./camera-motion";
 
 /** Colour histogram size: 4 levels each of R, G and B. */
 export const HIST_BINS = 64;
@@ -34,11 +35,15 @@ export interface RefFrame {
   bars: number;
   /** Colour histogram, HIST_BINS bins summing to 1. */
   hist: number[];
+  /** Camera move since the last frame measured for motion (absent: not measured). */
+  cam?: CamStep;
 }
 
 export interface ReferenceScan {
   duration: number;
   frames: RefFrame[];
+  /** Width / height of the video (for turning moves on a tall frame). */
+  aspect?: number;
 }
 
 /** The reference's music, as the beat analyzer found it (null: no sound, or no beat). */
@@ -91,6 +96,8 @@ export interface ReferenceReport {
   lag: number;
   /** The beat finder counted at half speed; the beat was doubled. */
   doubled: boolean;
+  /** Camera moves found inside shots (null: the video wasn't measured for them). */
+  moves: { sure: number; total: number; tags: Partial<Record<MoveTag, number>> } | null;
   warnings: string[];
 }
 
@@ -733,6 +740,13 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
   if (punches.length) beatFx.zoomPunch = fxShare(punches.length);
   if (punches.length / Math.max(1, scan.duration) > 0.6) beatFx.shake = 0.2;
 
+  // Camera moves inside each shot (zoom, pan, turn, shake), to copy onto the user's photos.
+  const measured = frames.some((f) => f.cam);
+  const camShots = measured ? shots.map((s) => toCamShot(trackShot(frames, s.start, s.end, scan.aspect ?? 9 / 16))) : [];
+  const camera: CameraTrack | undefined =
+    camShots.some((c) => c.conf >= SURE && !(c.tags.length === 1 && c.tags[0] === "still")) ? { shots: camShots, reveal: revealIdx } : undefined;
+  if (measured && camShots.length && !camera) warnings.push("No clear camera moves inside the shots: your photos get moves that match its pace.");
+
   const pic = measurePicture(frames);
   const mid = median(secs.length ? secs : [scan.duration]);
   const energyResponse = (() => {
@@ -786,6 +800,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     textTemplate: "none",
     cues,
     exact: true,
+    ...(camera ? { camera } : {}),
   };
 
   const transitionsCount: Partial<Record<RefEventKind, number>> = {};
@@ -809,6 +824,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     pattern: inBeats ? beatLens : null,
     lag: r2(grid.lag),
     doubled: grid.doubled,
+    moves: measured ? moveCounts(camShots) : null,
     warnings,
   };
   return { preset, report, events };
