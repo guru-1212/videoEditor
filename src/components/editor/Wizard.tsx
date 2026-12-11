@@ -15,6 +15,7 @@ import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } fr
 import { LENGTHS, SONG_PARTS, StylePicker } from "./LeftPanel";
 import { getTextTemplate, templateValues } from "@/lib/engine/text-templates";
 import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
+import { BeatPlanCard } from "./BeatPlan";
 
 const S = () => useEditor.getState();
 
@@ -310,6 +311,7 @@ function StepMedia() {
     <>
       <Hero icon={<ImagePlus size={20} />} title="Add photos & videos" text="Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop." />
       <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.media} title="Drop photos and videos here or click to browse" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
+      <BeatPlanCard className="mt-3" />
       {uploads.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {uploads.map((u) => (

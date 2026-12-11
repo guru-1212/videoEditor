@@ -17,6 +17,13 @@ export interface Prefs {
   showWizard: boolean;
   /** "My templates" previews play by themselves (phones have no hover). */
   autoplayMyTemplates: boolean;
+  /** Timeline rows in the order the user dragged them into (track ids); empty = default order. */
+  trackOrder: string[];
+  /** Rows the user made small or big; others are small only while empty. */
+  rowSize: Record<string, "small" | "big">;
+  /** Phone editor: height of the panel under the preview (% of the screen), and the size to go back to. */
+  mobilePanelH: number;
+  mobilePanelOpenH: number;
   set: (p: Partial<Omit<Prefs, "set">>) => void;
 }
 
@@ -34,6 +41,10 @@ export const usePrefs = create<Prefs>()(
       snapping: true,
       showWizard: true,
       autoplayMyTemplates: true,
+      trackOrder: [],
+      rowSize: {},
+      mobilePanelH: 44,
+      mobilePanelOpenH: 44,
       set: (p) => set(p),
     }),
     { name: "reel-prefs", version: 1 },

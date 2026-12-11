@@ -321,6 +321,8 @@ export interface Clip {
   motion?: MotionSpec | null;
   /** Transition from the previous clip on the same track into this one. */
   transitionIn?: TransitionSpec | null;
+  /** A part of the picture to show, on top of motion: lets a reused photo look like a new shot. */
+  crop?: CropSpec | null;
   color: ColorAdjust;
   look: LookId;
   effects: ClipEffect[];
@@ -511,6 +513,20 @@ export interface StyleSettings {
   smartMoments: boolean;
   /** Even out brightness, saturation and white balance between clips. */
   autoColor: boolean;
+  /** How often to cut: "auto" lets the style decide, a number cuts every that many beats. */
+  cutEvery?: CutEvery;
+}
+
+export type CutEvery = "auto" | 1 | 2 | 4;
+
+export type CropId = "closeUp" | "left" | "right" | "top" | "bottom";
+
+export interface CropSpec {
+  id: CropId;
+  /** Extra zoom (1 = none) and shift, in frame widths/heights, added to the clip's transform. */
+  zoom: number;
+  x: number;
+  y: number;
 }
 
 export interface GenerationInfo {
@@ -525,6 +541,8 @@ export interface GenerationInfo {
     look: LookId;
   };
   cuts: number;
+  /** The cut setting the edit was made with (see StyleSettings.cutEvery). */
+  cutEvery?: CutEvery;
 }
 
 export type ExportQuality = "draft" | "standard" | "high" | "max";

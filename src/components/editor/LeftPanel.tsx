@@ -37,6 +37,7 @@ import { ScenePreview } from "@/components/gallery/ScenePreview";
 import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
 import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
+import { BeatPlanCard } from "./BeatPlan";
 
 const S = () => useEditor.getState();
 
@@ -131,6 +132,7 @@ function MediaTab() {
     <>
       <Section title={`Project media · ${items.length}`} actions={<Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>Library</Button>}>
         <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.all} compact title="Add photos & videos" hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
+        <BeatPlanCard />
         {items.length > 0 && (
           <div className="flex items-center justify-between text-[11px] text-muted">
             <span>
@@ -569,6 +571,9 @@ function StyleTab() {
             onChange={(v) => set((s) => void ((s.songPart = v), (s.songStart = null)))}
             options={SONG_PARTS}
           />
+        </Field>
+        <Field label="Beats and shots">
+          <BeatPlanCard />
         </Field>
         <Field label="Media order">
           <Segmented

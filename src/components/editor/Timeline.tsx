@@ -1,9 +1,14 @@
 "use client";
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   Copy,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Eye,
   EyeOff,
+  GripVertical,
   Headphones,
   Lock,
   LockOpen,
@@ -34,11 +39,27 @@ import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, Project, Track } from "@/lib/engine/types";
 import { cn, IconButton, Menu, Tip } from "@/components/ui";
 import { useIsMobile } from "@/lib/client/media-query";
+import { usePrefs } from "@/lib/client/prefs";
+import { beatPlan } from "@/lib/engine/beat-plan";
 
 /** Width of the sticky track-name column: narrower on phones to leave room for clips. */
 const useHeaderW = () => (useIsMobile() ? 76 : 150);
-const RULER_H = 24;
+const RULER_H = 26;
 const BEAT_H = 30;
+/** Height of a row made small (empty rows are small until something is put on them). */
+const SMALL_H = 16;
+
+/** Tracks in the user's own row order (track ids in `order` first, the rest after, as they were). */
+export function orderTracks(tracks: Track[], order: string[]): Track[] {
+  const rank = (t: Track, i: number) => {
+    const k = order.indexOf(t.id);
+    return k < 0 ? order.length + i : k;
+  };
+  return tracks
+    .map((t, i) => ({ t, r: rank(t, i) }))
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.t);
+}
 const TRACK_H: Record<string, number> = { [TRACK_IDS.text]: 30, [TRACK_IDS.fx]: 28, [TRACK_IDS.grade]: 24, [TRACK_IDS.overlay]: 40, [TRACK_IDS.main]: 58, [TRACK_IDS.music]: 44, [TRACK_IDS.audio2]: 34 };
 const trackH = (id: string) => TRACK_H[id] ?? 36;
 
@@ -67,7 +88,8 @@ type Drag =
   | { kind: "trim"; id: string; edge: "start" | "end"; x0: number; orig: Clip; edgeT: number }
   | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; cx0: number; cy0: number; cx1: number; cy1: number; additive: boolean; base: string[] }
   | { kind: "beat"; id: string; x0: number; t0: number; t: number; moved: boolean }
-  | { kind: "scrub" };
+  | { kind: "scrub" }
+  | { kind: "row"; id: string; overId: string | null };
 
 function niceStep(zoom: number): { major: number; minor: number } {
   const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -107,7 +129,7 @@ export function Timeline() {
   useLayoutEffect(() => {
     dragRef.current = drag;
   });
-  const [view, setView] = useState({ w: 1200, left: 0 });
+  const [view, setView] = useState({ w: 1200, left: 0, h: 0 });
   const HEADER_W = useHeaderW();
   const isMobile = useIsMobile();
 
@@ -132,6 +154,8 @@ export function Timeline() {
     [],
   );
   const lastPointer = useRef<string>("mouse");
+  /** Set when a clip drag really moved, so the click that ends it isn't taken as a tap. */
+  const dragMoved = useRef(false);
   const press = useRef<{ timer: number; stop: () => void } | null>(null);
   /** The clip just long-pressed: the click that follows the finger lifting must not unselect it. */
   const longFired = useRef<string | null>(null);
@@ -172,9 +196,17 @@ export function Timeline() {
   const onClipTap = (clipId: string) => {
     if (lastPointer.current !== "touch") return;
     if (longFired.current === clipId) return; // the release after a long-press
+    if (dragMoved.current) return; // the end of a drag, not a tap
     const st = useEditor.getState();
     if (multiRef.current) st.select([clipId], true);
     else if (st.selection.length !== 1 || st.selection[0] !== clipId) st.select([clipId]);
+    // The blue line jumps to the clip's first frame, centred, so the preview shows that clip.
+    const c = st.project?.clips.find((x) => x.id === clipId);
+    const el = scroller.current;
+    if (c) {
+      st.setTime(c.start);
+      if (el) el.scrollLeft = Math.max(0, c.start * st.zoom - (el.clientWidth - HEADER_W) / 2);
+    }
   };
 
   const end = timelineEnd(project.clips);
@@ -185,16 +217,24 @@ export function Timeline() {
     return music ? music.start - music.sourceIn : -(project.generation?.songStart ?? 0);
   }, [project]);
 
+  const trackOrder = usePrefs((s) => s.trackOrder);
+  const rowSize = usePrefs((s) => s.rowSize);
+  const usedTracks = useMemo(() => new Set(project.clips.map((c) => c.trackId)), [project.clips]);
+  // Rows from the top; the beats and the time row (with the blue line's handle) sit under them,
+  // at the bottom, so a finger dragging the time never covers the clips.
   const rows = useMemo(() => {
-    const out: { track: Track; y: number; h: number }[] = [];
-    let y = RULER_H + BEAT_H;
-    for (const t of project.tracks) {
-      out.push({ track: t, y, h: trackH(t.id) });
-      y += trackH(t.id);
+    const out: { track: Track; y: number; h: number; small: boolean }[] = [];
+    let y = 0;
+    for (const t of orderTracks(project.tracks, trackOrder)) {
+      const small = (rowSize[t.id] ?? (usedTracks.has(t.id) ? "big" : "small")) === "small";
+      const h = small ? SMALL_H : trackH(t.id);
+      out.push({ track: t, y, h, small });
+      y += h;
     }
     return out;
-  }, [project.tracks]);
-  const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : RULER_H + BEAT_H;
+  }, [project.tracks, trackOrder, rowSize, usedTracks]);
+  const tracksH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
+  const plan = useMemo(() => beatPlan(project, assets), [project, assets]);
 
   const byTrack = useMemo(() => {
     const m = new Map<string, Clip[]>();
@@ -285,6 +325,9 @@ export function Timeline() {
       } else if (d.kind === "beat") {
         const t = Math.max(0, d.t0 + (e.clientX - d.x0) / zoom);
         setDrag({ ...d, t, moved: true });
+      } else if (d.kind === "row") {
+        const row = rowAt(e.clientY);
+        if (row && row.track.id !== d.overId) setDrag({ ...d, overId: row.track.id });
       }
     };
     const onUp = () => {
@@ -292,6 +335,17 @@ export function Timeline() {
       setDrag(null);
       if (!d) return;
       const st = useEditor.getState();
+      if (d.kind === "move" && d.moved) dragMoved.current = true;
+      if (d.kind === "row") {
+        if (d.overId && d.overId !== d.id) {
+          const ids = rows.map((r) => r.track.id);
+          const to = ids.indexOf(d.overId);
+          ids.splice(ids.indexOf(d.id), 1);
+          ids.splice(to, 0, d.id);
+          usePrefs.getState().set({ trackOrder: ids });
+        }
+        return;
+      }
       if (d.kind === "move" && d.moved) {
         if (d.alt && d.swapTarget) {
           st.setClips((clips) => swapContent(clips, d.primary, d.swapTarget!));
@@ -337,7 +391,7 @@ export function Timeline() {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, left: el.scrollLeft }));
+    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, left: el.scrollLeft, h: el.clientHeight }));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -423,7 +477,7 @@ export function Timeline() {
     const left = saved?.left ?? 0;
     const lineMoved = !saved || Math.abs(saved.time - st.time) > 0.01;
     el.scrollLeft = !lineMoved || (x >= left && x <= left + viewW) ? left : Math.max(0, x - viewW / 2);
-    setView({ w: el.clientWidth, left: el.scrollLeft });
+    setView({ w: el.clientWidth, left: el.scrollLeft, h: el.clientHeight });
     const id = project.id;
     return () => {
       // The timeline closes (Media & style / Edit opened): note where the white line is now; the
@@ -441,6 +495,7 @@ export function Timeline() {
     setMenu(null);
     const st = useEditor.getState();
     lastPointer.current = e.pointerType;
+    dragMoved.current = false;
     if (e.pointerType === "touch") {
       if (mode === "move") startPress(e, clip.id);
       // Taps select on release (onClipTap), so a long-press can keep the clips already selected.
@@ -554,16 +609,16 @@ export function Timeline() {
         className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto"
         onScroll={(e) => {
           const el = e.currentTarget;
-          setView({ w: el.clientWidth, left: el.scrollLeft });
+          setView({ w: el.clientWidth, left: el.scrollLeft, h: el.clientHeight });
           savedScroll = { projectId: project.id, left: el.scrollLeft, top: el.scrollTop, time: useEditor.getState().time };
         }}
         onDragOver={onDragOver}
         onDragLeave={() => setDropHint(null)}
         onDrop={onDrop}
       >
-        <div ref={content} className="no-select relative" style={{ width: contentW + HEADER_W, height: totalH + 24 }}>
+        <div ref={content} className="no-select relative flex flex-col" style={{ width: contentW + HEADER_W, minHeight: Math.max(view.h, tracksH + BEAT_H + RULER_H) }}>
           {/* Beat grid behind tracks */}
-          <svg className="pointer-events-none absolute" style={{ left: HEADER_W, top: RULER_H + BEAT_H, width: contentW, height: totalH - RULER_H - BEAT_H }}>
+          <svg className="pointer-events-none absolute" style={{ left: HEADER_W, top: 0, width: contentW, height: tracksH }}>
             {beats
               .filter((b) => b.t >= visibleRange[0] && b.t <= visibleRange[1] && (b.downbeat || zoom > 40))
               .map((b) => (
@@ -571,58 +626,31 @@ export function Timeline() {
               ))}
           </svg>
 
-          {/* Ruler */}
-          <div className="sticky top-0 z-20 flex" style={{ height: RULER_H }}>
-            <div className="sticky left-0 z-10 flex shrink-0 items-center border-b border-r border-line bg-panel px-3 text-[10px] font-semibold uppercase tracking-wider text-faint" style={{ width: HEADER_W }}>
-              Timeline
-            </div>
-            <div className="relative flex-1 cursor-col-resize touch-none border-b border-line bg-panel-2" onPointerDown={onRulerDown}>
-              <Ruler zoom={zoom} major={major} minor={minor} from={visibleRange[0]} to={Math.min(visibleRange[1], contentW / zoom)} />
-              {range && <div className="absolute inset-y-0 bg-accent/20 ring-1 ring-inset ring-accent/60" style={{ left: range[0] * zoom, width: (range[1] - range[0]) * zoom }} />}
-            </div>
-          </div>
-
-          {/* Beat lane */}
-          <div className="flex" style={{ height: BEAT_H }}>
-            <div className="sticky left-0 z-10 flex shrink-0 items-center gap-1.5 border-b border-r border-line bg-panel px-3" style={{ width: HEADER_W }}>
-              <Music2 size={12} className="text-beat" />
-              <span className="text-[11px] font-medium">Beats</span>
-              {project.analysis && <span className="ml-auto text-[10px] tabular-nums text-faint">{Math.round(project.analysis.bpm)} BPM</span>}
-            </div>
-            <BeatLane
-              project={project}
-              beats={beats}
-              zoom={zoom}
-              songOffset={songOffset}
-              selectedBeats={selectedBeats}
-              range={visibleRange}
-              dragBeat={drag?.kind === "beat" ? { id: drag.id, t: drag.t } : null}
-              onBeatDown={(e, b) => {
-                e.stopPropagation();
-                const st = useEditor.getState();
-                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
-                st.set({ selectedBeats: additive ? [...new Set([...st.selectedBeats, b.id])] : [b.id], selection: [] });
-                setDrag({ kind: "beat", id: b.id, x0: e.clientX, t0: b.t, t: b.t, moved: false });
-              }}
-              onAdd={(t) => {
-                const songT = Math.round((t - songOffset) * 1000) / 1000;
-                useEditor.getState().update((d) => {
-                  d.beats.push({ id: `beat_${Date.now().toString(36)}`, time: songT, strength: 0.8, downbeat: false, locked: true, manual: true });
-                  d.beats.sort((a, b) => a.time - b.time);
-                });
-              }}
-              onSection={(a, b) => {
-                const st = useEditor.getState();
-                const same = st.range && Math.abs(st.range[0] - a) < 0.01 && Math.abs(st.range[1] - b) < 0.01;
-                st.set({ range: same ? null : [a, b] });
-              }}
-            />
-          </div>
-
           {/* Tracks */}
-          {rows.map(({ track, h }) => (
-            <div key={track.id} className="flex" style={{ height: h }}>
-              <TrackHeader track={track} h={h} />
+          {rows.map(({ track, h, small }) => (
+            <div
+              key={track.id}
+              data-row={track.id}
+              data-row-small={small ? "1" : "0"}
+              className={cn("flex shrink-0", drag?.kind === "row" && drag.id === track.id && "opacity-50", drag?.kind === "row" && drag.overId === track.id && drag.id !== track.id && "ring-2 ring-inset ring-accent")}
+              style={{ height: h }}
+            >
+              <TrackHeader
+                track={track}
+                h={h}
+                small={small}
+                index={rows.findIndex((r) => r.track.id === track.id)}
+                count={rows.length}
+                onGrip={() => setDrag({ kind: "row", id: track.id, overId: track.id })}
+                onMove={(dir) => {
+                  const ids = rows.map((r) => r.track.id);
+                  const i = ids.indexOf(track.id);
+                  const j = i + dir;
+                  if (j < 0 || j >= ids.length) return;
+                  [ids[i], ids[j]] = [ids[j], ids[i]];
+                  usePrefs.getState().set({ trackOrder: ids });
+                }}
+              />
               <div
                 className={cn("relative flex-1 border-b border-line/70", track.id === TRACK_IDS.main ? "bg-[#ffffff05]" : "", dropHint?.trackId === track.id && "bg-accent/10")}
                 onPointerDown={onLaneDown}
@@ -663,8 +691,69 @@ export function Timeline() {
             </div>
           ))}
 
+          <div className="flex-1" />
+          {/* Beat lane */}
+          <div data-beat-row className="sticky z-20 flex shrink-0 bg-panel" style={{ height: BEAT_H, bottom: RULER_H }}>
+            <div
+              className="sticky left-0 z-10 flex shrink-0 items-center gap-1.5 border-r border-t border-line bg-panel px-2"
+              style={{ width: HEADER_W }}
+              title={plan ? `${plan.beats} beats · ${plan.shots} shots${project.analysis ? ` · ${Math.round(project.analysis.bpm)} BPM` : ""}` : undefined}
+            >
+              {!isMobile && <Music2 size={12} className="shrink-0 text-beat" />}
+              <span className="min-w-0 leading-tight">
+                <span className="block text-[11px] font-medium">Beats</span>
+                {plan && (
+                  <span data-beat-count className="block truncate text-[9px] tabular-nums text-faint">
+                    {plan.beats} · {plan.shots} shots
+                  </span>
+                )}
+              </span>
+              {project.analysis && !isMobile && <span className="ml-auto text-[10px] tabular-nums text-faint">{Math.round(project.analysis.bpm)} BPM</span>}
+            </div>
+            <BeatLane
+              project={project}
+              beats={beats}
+              zoom={zoom}
+              songOffset={songOffset}
+              selectedBeats={selectedBeats}
+              range={visibleRange}
+              dragBeat={drag?.kind === "beat" ? { id: drag.id, t: drag.t } : null}
+              onBeatDown={(e, b) => {
+                e.stopPropagation();
+                const st = useEditor.getState();
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                st.set({ selectedBeats: additive ? [...new Set([...st.selectedBeats, b.id])] : [b.id], selection: [] });
+                setDrag({ kind: "beat", id: b.id, x0: e.clientX, t0: b.t, t: b.t, moved: false });
+              }}
+              onAdd={(t) => {
+                const songT = Math.round((t - songOffset) * 1000) / 1000;
+                useEditor.getState().update((d) => {
+                  d.beats.push({ id: `beat_${Date.now().toString(36)}`, time: songT, strength: 0.8, downbeat: false, locked: true, manual: true });
+                  d.beats.sort((a, b) => a.time - b.time);
+                });
+              }}
+              onSection={(a, b) => {
+                const st = useEditor.getState();
+                const same = st.range && Math.abs(st.range[0] - a) < 0.01 && Math.abs(st.range[1] - b) < 0.01;
+                st.set({ range: same ? null : [a, b] });
+              }}
+            />
+          </div>
+
+          {/* Ruler */}
+          <div data-time-row className="sticky bottom-0 z-20 flex shrink-0" style={{ height: RULER_H }}>
+            <div className="sticky left-0 z-10 flex shrink-0 items-center border-r border-t border-line bg-panel px-2 text-[9px] font-semibold uppercase tracking-wider text-faint" style={{ width: HEADER_W }}>
+              Time
+            </div>
+            <div className="relative flex-1 cursor-col-resize touch-none border-t border-line bg-panel-2" onPointerDown={onRulerDown}>
+              <Ruler zoom={zoom} major={major} minor={minor} from={visibleRange[0]} to={Math.min(visibleRange[1], contentW / zoom)} />
+              {range && <div className="absolute inset-y-0 bg-accent/20 ring-1 ring-inset ring-accent/60" style={{ left: range[0] * zoom, width: (range[1] - range[0]) * zoom }} />}
+              <PlayheadHandle zoom={zoom} onDown={() => setDrag({ kind: "scrub" })} />
+            </div>
+          </div>
+
           {marquee && <div className="pointer-events-none absolute z-30 border border-accent bg-accent/10" style={marquee} />}
-          <Playhead zoom={zoom} height={totalH} onDown={() => setDrag({ kind: "scrub" })} />
+          <Playhead zoom={zoom} />
         </div>
       </div>
       {menu && <ClipMenu x={menu.x} y={menu.y} clipId={menu.clipId} onClose={() => setMenu(null)} />}
@@ -690,20 +779,30 @@ const Ruler = memo(function Ruler({ zoom, major, minor, from, to }: { zoom: numb
   return <>{ticks}</>;
 });
 
-function Playhead({ zoom, height, onDown }: { zoom: number; height: number; onDown: () => void }) {
+/** The blue line through every row. Its handle lives in the time row at the bottom. */
+function Playhead({ zoom }: { zoom: number }) {
   const HEADER_W = useHeaderW();
   const time = useEditor((s) => s.time);
   return (
-    <div className="pointer-events-none absolute top-0 z-30" style={{ left: HEADER_W + time * zoom, height }}>
-      <div
-        className="pointer-events-auto absolute -left-[6px] top-[3px] h-[14px] w-[13px] cursor-col-resize touch-none rounded-sm bg-accent [clip-path:polygon(0_0,100%_0,100%_60%,50%_100%,0_60%)]"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onDown();
-        }}
-      />
-      <div className="absolute left-0 top-[14px] w-px bg-accent shadow-[0_0_6px] shadow-accent" style={{ height: height - 14 }} />
+    <div data-playhead className="pointer-events-none absolute inset-y-0 z-30" style={{ left: HEADER_W + time * zoom }}>
+      <div className="absolute inset-y-0 left-0 w-px bg-accent shadow-[0_0_6px] shadow-accent" />
     </div>
+  );
+}
+
+/** Handle of the blue line, pointing up from the bottom time row: drag it to move through the reel. */
+function PlayheadHandle({ zoom, onDown }: { zoom: number; onDown: () => void }) {
+  const time = useEditor((s) => s.time);
+  return (
+    <div
+      data-playhead-handle
+      className="absolute bottom-[2px] z-10 -ml-[8px] h-[16px] w-[17px] cursor-col-resize touch-none rounded-sm bg-accent [clip-path:polygon(50%_0,100%_40%,100%_100%,0_100%,0_40%)]"
+      style={{ left: time * zoom }}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        onDown();
+      }}
+    />
   );
 }
 
@@ -816,7 +915,29 @@ function BeatLane({
   );
 }
 
-function TrackHeader({ track, h }: { track: Track; h: number }) {
+/** Make a row small or big (remembered on this device). */
+function setRowSize(id: string, size: "small" | "big") {
+  const p = usePrefs.getState();
+  p.set({ rowSize: { ...p.rowSize, [id]: size } });
+}
+
+function TrackHeader({
+  track,
+  h,
+  small: collapsed,
+  index,
+  count,
+  onGrip,
+  onMove,
+}: {
+  track: Track;
+  h: number;
+  small: boolean;
+  index: number;
+  count: number;
+  onGrip: () => void;
+  onMove: (dir: -1 | 1) => void;
+}) {
   const toggle = (k: "locked" | "muted" | "solo" | "hidden") =>
     useEditor.getState().update((d) => {
       const t = d.tracks.find((x) => x.id === track.id);
@@ -825,21 +946,47 @@ function TrackHeader({ track, h }: { track: Track; h: number }) {
   const color = track.kind === "audio" ? "bg-audio" : track.kind === "text" ? "bg-text" : track.kind === "fx" ? "bg-fx" : "bg-video";
   const small = h < 32;
   const HEADER_W = useHeaderW();
+  const hasOrder = usePrefs((s) => s.trackOrder.length > 0);
+  /** Hold and drag up or down to put the row somewhere else. */
+  const grip = (
+    <span
+      data-row-grip
+      aria-label={`Drag to move the ${track.name} row`}
+      className="flex h-full shrink-0 cursor-grab touch-none items-center px-0.5 text-faint active:cursor-grabbing"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        onGrip();
+      }}
+    >
+      <GripVertical size={collapsed ? 9 : 12} />
+    </span>
+  );
+  const layoutItems = [
+    collapsed
+      ? { label: "Make row bigger", icon: <ChevronsUpDown size={14} />, onSelect: () => setRowSize(track.id, "big") }
+      : { label: "Make row small", icon: <ChevronsDownUp size={14} />, onSelect: () => setRowSize(track.id, "small") },
+    ...(index > 0 ? [{ label: "Move row up", icon: <ArrowUp size={14} />, onSelect: () => onMove(-1) }] : []),
+    ...(index < count - 1 ? [{ label: "Move row down", icon: <ArrowDown size={14} />, onSelect: () => onMove(1) }] : []),
+    ...(hasOrder ? [{ label: "Reset row order", icon: <RefreshCw size={14} />, onSelect: () => usePrefs.getState().set({ trackOrder: [] }) }] : []),
+  ];
   if (HEADER_W < 100) {
     const flags = [track.hidden && "hidden", track.muted && "muted", track.solo && "solo", track.locked && "locked"].filter(Boolean).join(" · ");
     return (
       <div className="sticky left-0 z-10 flex shrink-0 items-center border-b border-r border-line bg-panel" style={{ width: HEADER_W }}>
+        {grip}
         <Menu
           trigger={
-            <button type="button" className="flex h-full w-full min-w-0 items-center gap-1 pl-1.5 pr-1 text-left">
-              <span className={cn("h-4 w-1 shrink-0 rounded-full", color)} />
+            <button type="button" data-row-name={track.id} className="flex h-full w-full min-w-0 items-center gap-1 pr-1 text-left">
+              <span className={cn("w-1 shrink-0 rounded-full", collapsed ? "h-2" : "h-4", color)} />
               <span className="min-w-0 flex-1">
-                <span className={cn("block truncate font-medium", small ? "text-[9px]" : "text-[10px]", track.hidden && "text-faint line-through")}>{track.name}</span>
+                <span className={cn("block truncate font-medium", collapsed ? "text-[8px] leading-none" : small ? "text-[9px]" : "text-[10px]", track.hidden && "text-faint line-through")}>{track.name}</span>
                 {flags && !small && <span className="block truncate text-[8px] text-beat">{flags}</span>}
               </span>
             </button>
           }
           items={[
+            ...layoutItems,
             ...(track.kind !== "audio" ? [{ label: track.hidden ? "Show track" : "Hide track", icon: track.hidden ? <EyeOff size={14} /> : <Eye size={14} />, onSelect: () => toggle("hidden") }] : []),
             ...(track.kind === "audio" || track.kind === "video" ? [{ label: track.muted ? "Unmute" : "Mute", icon: track.muted ? <VolumeX size={14} /> : <Volume2 size={14} />, onSelect: () => toggle("muted") }] : []),
             { label: track.solo ? "Unsolo" : "Solo", icon: <Headphones size={14} />, onSelect: () => toggle("solo") },
@@ -849,10 +996,26 @@ function TrackHeader({ track, h }: { track: Track; h: number }) {
       </div>
     );
   }
+  if (collapsed) {
+    return (
+      <div className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-b border-r border-line bg-panel pr-1" style={{ width: HEADER_W }}>
+        {grip}
+        <button type="button" data-row-name={track.id} onClick={() => setRowSize(track.id, "big")} className="flex min-w-0 flex-1 items-center gap-1 text-left" title="Make row bigger">
+          <span className={cn("h-2 w-1 shrink-0 rounded-full", color)} />
+          <span className="truncate text-[9px] font-medium leading-none text-muted">{track.name}</span>
+          <ChevronsUpDown size={10} className="ml-auto shrink-0 text-faint" />
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-b border-r border-line bg-panel pl-2 pr-1" style={{ width: HEADER_W }}>
+    <div className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-b border-r border-line bg-panel pr-1" style={{ width: HEADER_W }}>
+      {grip}
       <span className={cn("h-4 w-1 shrink-0 rounded-full", color)} />
       <span className={cn("min-w-0 flex-1 truncate pl-1 font-medium", small ? "text-[10px]" : "text-[11px]", track.hidden && "text-faint line-through")}>{track.name}</span>
+      <IconButton size="sm" label="Make row small" onClick={() => setRowSize(track.id, "small")}>
+        <ChevronsDownUp size={12} />
+      </IconButton>
       {track.kind !== "audio" ? (
         <IconButton size="sm" label={track.hidden ? "Show track" : "Hide track"} onClick={() => toggle("hidden")} active={track.hidden}>
           {track.hidden ? <EyeOff size={12} /> : <Eye size={12} />}

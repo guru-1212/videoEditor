@@ -17,6 +17,7 @@ import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
 import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
+import { CROP_IDS, CROPS, cropSpec } from "@/lib/engine/crops";
 
 const S = () => useEditor.getState();
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -40,7 +41,7 @@ function editParts(c: Clip) {
     transition: JSON.stringify(c.transitionIn ?? null),
     fx: JSON.stringify(c.fx ?? null),
     text: JSON.stringify(c.text ?? null),
-    look: JSON.stringify([c.look, c.color, c.effects]),
+    look: JSON.stringify([c.look, c.color, c.effects, c.crop ?? null]),
     motion: JSON.stringify(c.motion ?? null),
   };
 }
@@ -206,6 +207,37 @@ function ClipPanel({ clip }: { clip: Clip }) {
           ]}
         />
       </Section>
+      {clip.type === "media" && (
+        <Section title="Part of the picture">
+          <p className="-mt-1 text-[11px] text-faint">A photo used again gets a different part, so it looks like a new shot.</p>
+          <div data-crop-choice className="grid grid-cols-3 gap-1.5">
+            {[null, ...CROP_IDS].map((id) => {
+              const on = (clip.crop?.id ?? null) === id;
+              return (
+                <button
+                  key={id ?? "whole"}
+                  type="button"
+                  data-crop={id ?? "whole"}
+                  onClick={() =>
+                    patchClip(clip.id, (c) => {
+                      c.crop = id ? cropSpec(id) : null;
+                      const name = asset?.name ?? c.label?.split(" · ")[0];
+                      if (name) c.label = id ? `${name} · ${CROPS[id].label}` : name;
+                    })
+                  }
+                  className={cn(
+                    "flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                    on ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
+                  )}
+                >
+                  <span className="truncate">{id ? CROPS[id].label : "Whole"}</span>
+                  {on && id && <AppliedTick />}
+                </button>
+              );
+            })}
+          </div>
+        </Section>
+      )}
       {isVideo && (
         <Section title="Speed & sound">
           <ClipSlider label="Speed" value={clip.speed} min={0.25} max={4} step={0.05} format={(v) => `${v.toFixed(2)}×`} defaultValue={1} onChange={(v) => patchClip(clip.id, (c) => void (c.speed = r3(v)))} />

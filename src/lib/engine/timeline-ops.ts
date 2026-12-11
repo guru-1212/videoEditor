@@ -290,7 +290,7 @@ export function swapContent(clips: Clip[], idA: string, idB: string): Clip[] {
 export function replaceMedia(clips: Clip[], id: string, asset: Asset): Clip[] {
   return clips.map((c) => {
     if (c.id !== id) return c;
-    const next: Clip = { ...c, assetId: asset.id, label: asset.name, sourceIn: 0 };
+    const next: Clip = { ...c, assetId: asset.id, label: asset.name, sourceIn: 0, crop: null };
     if (asset.kind === "video" && asset.duration) {
       const need = c.duration * c.speed;
       next.sourceIn = need < asset.duration ? r3(Math.min(asset.duration * 0.2, asset.duration - need)) : 0;

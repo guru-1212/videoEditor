@@ -12,6 +12,7 @@
  * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
  * independent streams keep regenerating one aspect from disturbing the others.
  */
+import { CROP_IDS, CROPS, cropSpec } from "./crops";
 import { hasHighlights, pickMoment } from "./highlights";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
 import {
@@ -506,6 +507,8 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
   const { style } = ctx;
   const recipe = style.recipe;
   if (style.exact && recipe?.pattern?.main.length) return patternGapCuts(ctx, gapStart, gapEnd);
+  const every = ctx.project.style.cutEvery;
+  if (typeof every === "number") return everyNBeats(ctx, gapStart, gapEnd, every);
   // Templates count shots in beats; the shortest shot sets how close cuts may come.
   const shortestBeats = recipe ? Math.min(recipe.intro[0], recipe.main[0]) : 0;
   const minLen = recipe ? Math.max(0.25, (shortestBeats - 0.5) * beatPeriod(ctx, gapStart)) : Math.max(0.28, style.pace.min * 0.9);
@@ -599,6 +602,26 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
     if (gapEnd - last < minLen * 0.6 && cuts.length > 1) cuts[cuts.length - 1] = r3(gapEnd);
     else cuts.push(r3(gapEnd));
   }
+  return cuts;
+}
+
+/**
+ * Fixed pace chosen by the user: a cut on every n-th beat, plus on every beat they placed or
+ * locked themselves (those always cut, and the count starts again there).
+ */
+export function everyNBeats(ctx: Ctx, gapStart: number, gapEnd: number, n: number): number[] {
+  const cuts = [r3(gapStart)];
+  const minLen = 0.2;
+  let count = 0;
+  for (const b of ctx.beats) {
+    if (b.t <= gapStart + minLen || b.t >= gapEnd - minLen) continue;
+    count++;
+    if (b.locked || count >= n) {
+      cuts.push(r3(b.t));
+      count = 0;
+    }
+  }
+  cuts.push(r3(gapEnd));
   return cuts;
 }
 
@@ -714,7 +737,9 @@ function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string
         seq.push(a);
       }
       pass = rng.shuffle(pool);
-      if (pool.length > 1 && pass[0].id === seq[seq.length - 1].id) pass.push(pass.shift()!);
+      // With only two items the same one may come twice in a row (a repeated photo gets a new
+      // crop, see repeatCrops), so the order stays shuffled instead of strictly alternating.
+      if (pool.length > 2 && pass[0].id === seq[seq.length - 1].id) pass.push(pass.shift()!);
     }
   }
 
@@ -741,8 +766,15 @@ function assignMedia(ctx: Ctx, slots: Slot[], rng: Rng, avoid: { before?: string
     else if (j < 0) seq[0] = first;
   }
 
+  // Two items: the same one may repeat (with a new crop), but never three times running.
+  if (ctx.pool.length === 2) {
+    for (let i = 2; i < seq.length; i++) {
+      if (seq[i].id === seq[i - 1].id && seq[i].id === seq[i - 2].id) seq[i] = ctx.pool.find((a) => a.id !== seq[i].id)!;
+    }
+  }
+
   // Fix adjacent duplicates (including neighbours outside the regenerated range).
-  for (let i = 0; i < seq.length; i++) {
+  for (let i = 0; i < seq.length && ctx.pool.length > 2; i++) {
     const prev = i === 0 ? avoid.before : seq[i - 1].id;
     const next = i === seq.length - 1 ? avoid.after : undefined;
     if (seq[i].id === prev || seq[i].id === next) {
@@ -990,7 +1022,32 @@ function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: C
     const nextHalf = next?.transitionIn && Math.abs(next.start - (b.clip.start + b.clip.duration)) < 0.05 ? next.transitionIn.duration / 2 : 0;
     motionKeyframes(ctx, b.clip, b.motion, mRng.fork(`kf${i}`), nextHalf);
   });
+  repeatCrops(built, assets, rng.fork("crops"));
   return built;
+}
+
+/**
+ * A photo used more than once gets a different part of the picture each time after the first
+ * (close-up, left, right, top, bottom, in a shuffled order per photo), so repeats look like new
+ * shots. Videos already show a different moment each time.
+ */
+function repeatCrops(built: Built[], assets: Asset[], rng: Rng) {
+  const uses = new Map<string, number>();
+  const orders = new Map<string, (typeof CROP_IDS)[number][]>();
+  built.forEach((b, i) => {
+    const a = assets[i];
+    if (!a) return;
+    const n = uses.get(a.id) ?? 0;
+    uses.set(a.id, n + 1);
+    if (n === 0 || a.kind !== "image" || b.clip.fit !== "cover") return;
+    let order = orders.get(a.id);
+    if (!order) orders.set(a.id, (order = rng.shuffle(CROP_IDS)));
+    // Every sixth use shows the whole photo again.
+    const id = order[(n - 1) % (order.length + 1)];
+    if (!id) return;
+    b.clip.crop = cropSpec(id);
+    b.clip.label = `${a.name} · ${CROPS[id].label}`;
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1326,6 +1383,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     songEnd: ctx.songEnd,
     signature: { transitions: ctx.sigTransitions, motions: ctx.sigMotions, look: ctx.look },
     cuts: clips.filter((c) => c.trackId === TRACK_IDS.main).length,
+    cutEvery: ctx.project.style.cutEvery ?? "auto",
   };
   return { clips, generation, warnings };
 }

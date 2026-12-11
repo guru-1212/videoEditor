@@ -39,14 +39,16 @@ export function valueAt(
 }
 
 /** Full transform of a clip at a local time (seconds from clip start; may be <0 or >duration). */
-export function transformAt(clip: Pick<Clip, "transform" | "speed" | "keyframes">, localTime: number): Transform {
+export function transformAt(clip: Pick<Clip, "transform" | "speed" | "keyframes" | "crop">, localTime: number): Transform {
   const kf = clip.keyframes;
   const tr = clip.transform;
+  const crop = clip.crop;
+  const z = crop?.zoom ?? 1;
   return {
-    x: interpolate(kf.x, localTime, tr.x),
-    y: interpolate(kf.y, localTime, tr.y),
-    scaleX: interpolate(kf.scaleX, localTime, tr.scaleX),
-    scaleY: interpolate(kf.scaleY, localTime, tr.scaleY),
+    x: interpolate(kf.x, localTime, tr.x) + (crop?.x ?? 0),
+    y: interpolate(kf.y, localTime, tr.y) + (crop?.y ?? 0),
+    scaleX: interpolate(kf.scaleX, localTime, tr.scaleX) * z,
+    scaleY: interpolate(kf.scaleY, localTime, tr.scaleY) * z,
     rotation: interpolate(kf.rotation, localTime, tr.rotation),
     rotateY: interpolate(kf.rotateY, localTime, tr.rotateY),
     opacity: interpolate(kf.opacity, localTime, tr.opacity),
