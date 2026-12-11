@@ -15,6 +15,7 @@ import { Notices, RecoveryBanner } from "./Notices";
 import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
 import { Timeline } from "./Timeline";
+import { TRY_KEY } from "@/lib/releases";
 import { TopBar } from "./TopBar";
 import { VariantBar } from "./VariantBar";
 import { Wizard } from "./Wizard";
@@ -34,7 +35,9 @@ export function Editor({ id }: { id: string }) {
       .then(() => {
         const st = useEditor.getState();
         st.set({ snapping: prefs.snapping });
-        if (st.project && st.project.clips.length === 0) st.set({ wizardOpen: prefs.showWizard });
+        // Opened from What's new › Show me: point at the feature instead of starting the guided setup.
+        const trying = typeof sessionStorage !== "undefined" && !!sessionStorage.getItem(TRY_KEY);
+        if (st.project && st.project.clips.length === 0 && !trying) st.set({ wizardOpen: prefs.showWizard });
       });
     const off = installUnloadSave();
     return () => {

@@ -141,6 +141,7 @@ export const HELP: HelpEntry[] = [
   { id: "export", title: "Save the video (export)", where: "Top bar › Export", say: "Tap Export, pick Reels / feed, and save.", words: "save, download, export, render, mp4, share, gallery save, video save, post, instagram upload", go: {}, act: { label: "Open Export", id: "export" } },
   { id: "preview", title: "Play the reel", where: "Preview › ▶", say: "Play from the start.", words: "play, preview, watch, full screen, dekho", go: {}, act: { label: "Play from start", id: "preview" } },
   { id: "backup", title: "Back up or restore a reel", where: "Projects › ⋯ on a reel › Back up to phone", say: "On the Projects page, tap ⋯ on a reel › “Back up to phone”. “Restore backup” brings it back.", words: "backup, restore, save project, move to new phone, reinstall, transfer", go: { page: "/projects" } },
+  { id: "whats-new", title: "What's new in this version (test list)", where: "Tap the version (v1.0.x) at the top of the home screen", say: "Every update with steps to test it. Mark each one ✓ works or ✗ problem.", words: "whats new, what is new, new features, update, release, changelog, version, latest, test, naya", go: { page: "/whats-new" } },
   { id: "settings", title: "App settings (defaults)", where: "Settings", say: "Default style, length, quality and your name for new reels.", words: "settings, defaults, preferences, quality default", go: { page: "/settings" } },
 ];
 

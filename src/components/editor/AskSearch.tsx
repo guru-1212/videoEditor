@@ -8,6 +8,7 @@ import { usePrefs } from "@/lib/client/prefs";
 import { cmd } from "@/lib/editor/commands";
 import { HELP, POPULAR, searchHelp, type HelpAction, type HelpEntry } from "@/lib/editor/help";
 import { useEditor } from "@/lib/editor/store";
+import { TRY_KEY } from "@/lib/releases";
 import { projectBuildUps } from "@/lib/engine/beat-fill";
 import { ACCEPT } from "@/lib/engine/formats";
 import { TRACK_IDS } from "@/lib/engine/project";
@@ -253,6 +254,26 @@ export function AskSearch() {
     st.notify(e.say);
     if (e.go.target) setTimeout(() => glow(e.go.target!), 200);
   };
+
+  // Opened from What's new › Show me: point at that feature once the reel is open.
+  const projectId = useEditor((s) => s.project?.id);
+  const showRef = useRef(showMe);
+  useEffect(() => {
+    showRef.current = showMe;
+  });
+  useEffect(() => {
+    if (!projectId || !sessionStorage.getItem(TRY_KEY)) return;
+    const t = setTimeout(() => {
+      const id = sessionStorage.getItem(TRY_KEY);
+      sessionStorage.removeItem(TRY_KEY);
+      if (id === "ask") useAsk.setState({ open: true });
+      else {
+        const e = HELP.find((h) => h.id === id);
+        if (e) showRef.current(e);
+      }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [projectId]);
 
   const doIt = (e: HelpEntry) => {
     close();
