@@ -9,6 +9,7 @@ import { upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
 import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
 import { ASPECT_RATIOS, frameSize, type AspectRatio, type Clip } from "@/lib/engine/types";
 import { useEditor } from "@/lib/editor/store";
+import { cmd } from "@/lib/editor/commands";
 import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
 
 const ASPECTS = Object.keys(ASPECT_RATIOS) as AspectRatio[];
@@ -175,6 +176,12 @@ export function Preview() {
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     const st = useEditor.getState();
     const p = st.project;
+    if (st.picking) {
+      // Motion tracking: this tap is the thing to follow.
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      void cmd.followAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      return;
+    }
     if (!p || st.playing) return;
     const clip = p.clips.find((c) => st.selection.includes(c.id) && (c.type === "media" || c.type === "text" || !!c.fx?.light) && st.time >= c.start && st.time < c.start + c.duration);
     if (!clip || clip.locked) return;
@@ -299,6 +306,7 @@ export function Preview() {
             )}
             {empty && <EmptyStage />}
             <EditPreviewChip />
+            <FollowOverlay />
           </div>
         </div>
       </div>
@@ -309,6 +317,33 @@ export function Preview() {
 }
 
 /** "Previewing: …" over the stage while an edit replays, with Replay and close. */
+/** Motion tracking: "tap what to follow" while picking, a progress bar while tracking. */
+function FollowOverlay() {
+  const picking = useEditor((s) => s.picking);
+  const tracking = useEditor((s) => s.tracking);
+  if (!picking && tracking === null) return null;
+  return (
+    // Small and at the bottom, and taps go through it (except Cancel), so nothing in the picture is hidden from the tap.
+    <div className="pointer-events-none absolute inset-x-1 bottom-1 flex justify-center" data-follow-overlay={picking ? "pick" : "tracking"}>
+      <div className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-black/75 px-2 py-1 text-[11px] text-white shadow-lg ring-1 ring-white/15">
+        {picking ? (
+          <>
+            <span>Tap what to follow</span>
+            <button type="button" className="pointer-events-auto rounded bg-white/20 px-2 py-0.5 text-[11px]" onClick={() => cmd.cancelPick()} data-follow-cancel>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <Loader2 size={13} className="animate-spin" />
+            <span>Following… {Math.round((tracking ?? 0) * 100)}%</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EditPreviewChip() {
   const ep = useEditor((s) => s.editPreview);
   const playing = useEditor((s) => s.playing);

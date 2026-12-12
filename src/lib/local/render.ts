@@ -5,10 +5,13 @@
  */
 import { makeNoiseTile, resetSurface, SurfacePool } from "@/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "@/lib/engine/compositor";
-import { sourceTimeAt } from "@/lib/engine/keyframes";
+import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
+import { framePair, SMOOTH_BELOW, smoothOn } from "@/lib/engine/speed";
 import type { Asset, Clip, ExportSettings, Project } from "@/lib/engine/types";
 import { frameSize } from "@/lib/engine/types";
 import { browserFactory } from "@/lib/client/preview";
+import { loadSegmenter, MaskCache } from "@/lib/client/segmenter";
+import { projectNeedsMask } from "@/lib/engine/cutout";
 import { closeVideo, decodeAudio, openVideo, seekVideo, waitEvent } from "./media";
 import { Mp4Writer } from "./mp4";
 import { openWritable, prepareUrls, readFile, urlFor } from "./opfs";
@@ -118,6 +121,13 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
   progress(0.01, "Preparing media", null);
   await prepareUrls(Object.values(assets).flatMap((a) => [a.files.original, a.files.preview, a.files.master]));
   await loadFonts(project);
+  const cutouts = projectNeedsMask(project.clips);
+  if (cutouts) {
+    progress(0.015, "Preparing the person cut-out", null);
+    if (!(await loadSegmenter()))
+      throw new Error("The person cut-out needs a one-time download of the free person finder. Connect to the internet once and export again, or turn the cut-out off.");
+  }
+  const masks = new MaskCache(browserFactory, 4);
 
   // Images: decode once.
   const images = new Map<string, FrameSource>();
@@ -142,6 +152,32 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     }
     return v;
   };
+  // Smooth slow motion: a second <video> per clip on the next real frame, and how much of it to blend.
+  const nextVideos = new Map<string, HTMLVideoElement>();
+  const blend = new Map<string, number>();
+  const nextVideoFor = async (clip: Clip, a: Asset) => {
+    let v = nextVideos.get(clip.id);
+    if (!v) {
+      v = await openVideo(urlFor(a.files.original));
+      nextVideos.set(clip.id, v);
+    }
+    return v;
+  };
+  const seekClip = async (clip: Clip, a: Asset, lt: number) => {
+    const srcT = sourceTimeAt(clip, lt);
+    const slow = smoothOn(clip) && valueAt(clip, "speed", lt) < SMOOTH_BELOW;
+    if (!slow) {
+      blend.delete(clip.id);
+      await seekVideo(await videoFor(clip, a), srcT);
+      return;
+    }
+    const p = framePair(srcT, a.fps, a.duration);
+    await seekVideo(await videoFor(clip, a), p.a);
+    if (p.w > 0.02) {
+      await seekVideo(await nextVideoFor(clip, a), p.b);
+      blend.set(clip.id, p.w);
+    } else blend.delete(clip.id);
+  };
 
   const env: RenderEnv = {
     pool: new SurfacePool(browserFactory, W, H),
@@ -152,8 +188,16 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     getFrame(clip, asset) {
       if (asset.kind === "image") return images.get(asset.id) ?? null;
       const v = videos.get(clip.id);
-      return v && v.readyState >= 2 ? { image: v, width: v.videoWidth, height: v.videoHeight } : null;
+      if (!v || v.readyState < 2) return null;
+      const w = blend.get(clip.id) ?? 0;
+      const nv = w > 0 ? nextVideos.get(clip.id) : undefined;
+      const next = nv && nv.readyState >= 2 ? { image: nv, w } : null;
+      return { image: v, width: v.videoWidth, height: v.videoHeight, next };
     },
+    getMask: cutouts
+      ? (clip, asset, srcT, src) =>
+          (asset.kind === "image" ? masks.photo(asset.id, src.image) : masks.frame(`${clip.id}:${Math.round(srcT * 1000)}`, src.image))?.canvas ?? null
+      : undefined,
   };
 
   const vcfg = await videoConfig(W, H, fps, bitrate);
@@ -189,13 +233,15 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
       const t = n / fps;
       for (const { clip, lt } of visibleMediaAt(renderable, t)) {
         const a = clip.assetId ? assets[clip.assetId] : undefined;
-        if (a?.kind === "video") await seekVideo(await videoFor(clip, a), sourceTimeAt(clip, Math.max(0, lt)));
+        if (a?.kind === "video") await seekClip(clip, a, Math.max(0, lt));
       }
-      for (const [id, v] of videos) {
-        const c = project.clips.find((x) => x.id === id);
-        if (!c || t > c.start + c.duration + 2) {
-          closeVideo(v);
-          videos.delete(id);
+      for (const map of [videos, nextVideos]) {
+        for (const [id, v] of map) {
+          const c = project.clips.find((x) => x.id === id);
+          if (!c || t > c.start + c.duration + 2) {
+            closeVideo(v);
+            map.delete(id);
+          }
         }
       }
       resetSurface(target);
@@ -214,6 +260,7 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     if (encError) throw encError;
   } finally {
     for (const v of videos.values()) closeVideo(v);
+    for (const v of nextVideos.values()) closeVideo(v);
     if (venc.state !== "closed") venc.close();
   }
 

@@ -345,6 +345,12 @@ export interface TextSpec {
   letterSpacing: number;
   /** Neon glow colour around the letters (missing = no glow). */
   glow?: string | null;
+  /** Drawn behind the person in the photo/video under it (needs the person cut-out). */
+  behind?: boolean;
+  /** Auto captions: each word's time (seconds from the clip start), in the order of the words. */
+  words?: { s: number; e: number }[];
+  /** Colour of the word being said (with `words`); missing = no highlight. */
+  highlight?: string | null;
 }
 
 export type FitMode = "cover" | "contain" | "blur";
@@ -410,6 +416,41 @@ export interface Clip {
   gen?: GenerationMeta;
   /** Video speed edit applied by one tap or auto-edit (see speed.ts); its keyframes are in keyframes.speed. */
   speedEdit?: string;
+  /**
+   * Smooth slow motion: where the video plays slower than normal, the export blends the two
+   * nearest real frames instead of repeating one. Missing = on for one-tap speed edits.
+   */
+  smoothSlow?: boolean;
+  /** Green screen: this colour becomes see-through (for a clip on the Overlay row). */
+  chroma?: ChromaSpec | null;
+  /** Text/sticker follows something in the video (its x/y keyframes came from motion tracking). */
+  follow?: boolean;
+  /** Made by Auto captions (replaced when captions are made again; kept by Regenerate). */
+  caption?: boolean;
+  /** Person cut-out on a photo/video: what happens to the background, and a glow around the person. */
+  cutout?: CutoutSpec | null;
+}
+
+export interface ChromaSpec {
+  /** The screen colour to remove, e.g. "#00ff00". */
+  color: string;
+  /** 0..1: how much around that colour is removed. */
+  amount: number;
+  /** 0..1: how soft the edge is. */
+  soft: number;
+}
+
+/** keep: background unchanged (for the outline or text behind only); remove: transparent. */
+export type CutoutBg = "keep" | "blur" | "dark" | "bw" | "color" | "remove";
+
+export interface CutoutSpec {
+  bg: CutoutBg;
+  /** 0..1: how strong the background change is. */
+  amount: number;
+  /** Background colour for "color". */
+  color: string;
+  /** Glow colour around the person (missing = no glow). */
+  outline?: string | null;
 }
 
 /* ------------------------------------------------------------------ */

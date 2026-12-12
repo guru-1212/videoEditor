@@ -73,6 +73,12 @@ interface EditorState {
   /** Version ids of the last "compare styles" batch, shown in the variant switcher. */
   variants: string[];
   inspectorTab: InspectorTab;
+  /** Waiting for a tap on the preview: the point a text/sticker should follow (motion tracking). */
+  picking: { kind: "follow"; clipId: string } | null;
+  /** Motion tracking under way (0..1), or null. */
+  tracking: number | null;
+  /** Auto captions under way, or null. */
+  captioning: { phase: "download" | "listen"; progress: number } | null;
   wizardOpen: boolean;
   exportOpen: boolean;
   shortcutsOpen: boolean;
@@ -163,6 +169,9 @@ const initial: EditorState = {
   mobilePanel: "timeline",
   variants: [],
   inspectorTab: "clip",
+  picking: null,
+  tracking: null,
+  captioning: null,
   wizardOpen: false,
   exportOpen: false,
   shortcutsOpen: false,

@@ -36,6 +36,10 @@ import { lightScene, transitionScene } from "@/lib/client/demo";
 import { FEEL_IDS, FEELS, lightsOn, speedOn } from "@/lib/engine/feel";
 import { ATMOS_PRESETS, LIGHT_PRESETS, LOOK_PRESETS, type LightGroup } from "@/lib/engine/lights";
 import type { LightSpec } from "@/lib/engine/types";
+import { STICKERS } from "@/lib/engine/stickers";
+import { CAPTION_LANGUAGES, CAPTION_STYLE_IDS, CAPTION_STYLES, type CaptionStyleId } from "@/lib/engine/captions";
+import { CAPTION_MODELS, type CaptionModel } from "@/lib/client/captions";
+import { captionClips, type CaptionSource } from "@/lib/editor/commands";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
@@ -909,26 +913,144 @@ const TEXT_PRESETS: { name: string; spec: Partial<TextSpec>; duration: number }[
   { name: "Word by word", spec: { content: "one word at a time", font: "Montserrat", size: 0.05, weight: 900, animation: "wordByWord", animationOut: "none" }, duration: 2.5 },
   { name: "Letter wave", spec: { content: "good vibes", font: "Inter", size: 0.06, weight: 900, animation: "wave", animationOut: "slideUp" }, duration: 2.5 },
   { name: "Glitch", spec: { content: "GLITCH", font: "Anton", size: 0.09, weight: 400, uppercase: true, animation: "glitch", animationOut: "blurOut" }, duration: 2 },
+  { name: "Behind the person", spec: { content: "DREAM", font: "Anton", size: 0.17, weight: 400, uppercase: true, animation: "pop", letterSpacing: 0.02, shadow: false, behind: true }, duration: 3 },
   { name: "Bounce caption", spec: { content: "no way!", font: "Inter", size: 0.04, weight: 800, color: "#111111", background: "#ffffff", shadow: false, animation: "bounce", animationOut: "shrink" }, duration: 2.5 },
 ];
+
+/** Auto captions: words from the speech, timed, with the word being said highlighted. */
+function AutoCaptions() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const busy = useEditor((s) => s.captioning);
+  const [source, setSource] = useState<CaptionSource>("videos");
+  const [language, setLanguage] = useState("auto");
+  const [model, setModel] = useState<CaptionModel>("fast");
+  const [style, setStyle] = useState<CaptionStyleId>("pop");
+  const counts = { videos: captionClips(project, assets, "videos").length, music: captionClips(project, assets, "music").length, voice: captionClips(project, assets, "voice").length };
+  const made = project.clips.filter((c) => c.caption).length;
+  return (
+    <Section help="captions" title="Auto captions">
+      <p className="-mt-1 text-[11px] text-faint">Writes what’s said, on time, and lights up each word as it’s spoken.</p>
+      <Field label="Listen to">
+        <Segmented
+          size="sm"
+          className="w-full"
+          value={source}
+          onChange={setSource}
+          options={[
+            { value: "videos", label: `Videos (${counts.videos})`, title: "Videos with sound on the timeline" },
+            { value: "voice", label: `Voice (${counts.voice})`, title: "Clips on the Audio 2 row (a voice-over)" },
+            { value: "music", label: `Song (${counts.music})`, title: "The song's lyrics (works best with clear singing)" },
+          ]}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Language">
+          <select value={language} onChange={(e) => setLanguage(e.target.value)} className="h-8 w-full rounded-md border border-line bg-panel-2 px-2 text-xs" data-caption-language>
+            {CAPTION_LANGUAGES.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Quality">
+          <Segmented
+            size="sm"
+            className="w-full"
+            value={model}
+            onChange={setModel}
+            options={(Object.keys(CAPTION_MODELS) as CaptionModel[]).map((m) => ({ value: m, label: CAPTION_MODELS[m].label, title: `One-time download: ${CAPTION_MODELS[m].size}` }))}
+          />
+        </Field>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5" data-caption-styles>
+        {CAPTION_STYLE_IDS.map((s) => {
+          const sp = CAPTION_STYLES[s].spec;
+          return (
+            <button
+              key={s}
+              type="button"
+              data-caption-style={s}
+              aria-pressed={style === s}
+              onClick={() => setStyle(s)}
+              className={cn("flex h-12 items-center justify-center rounded-md border px-1 text-[11px]", style === s ? "border-accent bg-accent-soft" : "border-line bg-panel-2")}
+              title={CAPTION_STYLES[s].label}
+            >
+              <span style={{ fontFamily: sp.font, fontWeight: sp.weight, color: sp.color, background: sp.background ?? undefined, textTransform: sp.uppercase ? "uppercase" : undefined, padding: "1px 4px", borderRadius: 3 }}>
+                hey <span style={{ color: sp.highlight ?? sp.color }}>you</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <Button
+        variant="primary"
+        className="w-full"
+        disabled={!!busy}
+        data-caption-go
+        onClick={() => void cmd.autoCaptions({ source, language, model, style })}
+      >
+        {busy ? (busy.phase === "download" ? `Downloading the speech model… ${Math.round(busy.progress * 100)}%` : `Listening… ${Math.round(busy.progress * 100)}%`) : made ? "Make captions again" : "Make captions"}
+      </Button>
+      {busy && <Progress value={busy.progress} />}
+      <p className="text-[10px] text-faint" data-caption-note>
+        Free speech model: a one-time download ({CAPTION_MODELS[model].size}), then it works offline. Your audio never leaves the phone.
+      </p>
+      {made > 0 && !busy && (
+        <button type="button" className="text-[11px] text-muted underline" onClick={() => cmd.removeCaptions()} data-caption-remove>
+          Remove the {made} captions
+        </button>
+      )}
+    </Section>
+  );
+}
 
 function TextTab() {
   const project = useEditor((s) => s.project)!;
   const texts = project.clips.filter((c) => c.type === "text").sort((a, b) => a.start - b.start);
   return (
     <>
+      <AutoCaptions />
       <Section help="add-text" title="Add text at playhead">
         <div className="grid grid-cols-2 gap-2">
           {TEXT_PRESETS.map((p) => (
             <button
               key={p.name}
               type="button"
+              data-text-preset={p.name}
               onClick={() => cmd.addText(p.spec, p.duration)}
               className="flex h-16 flex-col items-center justify-center rounded-lg border border-line bg-panel-2 px-2 transition-colors hover:border-accent/60"
             >
               <span className="truncate text-sm text-fg" style={{ fontFamily: p.spec.font, fontWeight: p.spec.weight, letterSpacing: `${(p.spec.letterSpacing ?? 0) * 0.5}em`, textTransform: p.spec.uppercase ? "uppercase" : undefined }}>
                 {p.name}
               </span>
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section help="stickers" title="Stickers">
+        <p className="-mt-1 text-[11px] text-faint">Added at the white line. Drag to place; Edit › Follow makes one stick to something in the video.</p>
+        <div className="grid grid-cols-6 gap-1.5" data-stickers>
+          {STICKERS.filter((s) => s.spec.size! > 0.06).map((s) => (
+            <Tip key={s.id} label={s.label}>
+              <button type="button" data-sticker={s.id} onClick={() => cmd.addText(s.spec, s.duration)} className="flex h-11 items-center justify-center rounded-lg border border-line bg-panel-2 text-xl hover:border-accent/60">
+                {s.show}
+              </button>
+            </Tip>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {STICKERS.filter((s) => s.spec.size! <= 0.06).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              data-sticker={s.id}
+              onClick={() => cmd.addText(s.spec, s.duration)}
+              className="rounded-md px-2 py-1 text-[11px] font-extrabold uppercase"
+              style={{ color: s.spec.color, background: s.spec.background ?? undefined }}
+            >
+              {s.show}
             </button>
           ))}
         </div>

@@ -1,7 +1,10 @@
 "use client";
 import type { Draft } from "immer";
 import { ChevronLeft, ChevronRight, Diamond, Dices, Link2, Link2Off, Lock, RefreshCw, RotateCcw, Trash2, Unlock } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { segmenterState, subscribeSegmenter } from "@/lib/client/segmenter";
+import { CUTOUT_BG_IDS, CUTOUT_BGS, cutoutActive, makeCutout } from "@/lib/engine/cutout";
+import { CHROMA_PRESETS, makeChroma } from "@/lib/engine/chroma";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { EASING_LABELS } from "@/lib/engine/easing";
@@ -10,8 +13,8 @@ import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
-import type { AtmosKind, AtmosSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
-import { SPEED_EDIT_IDS, SPEED_EDITS, speedEditOf } from "@/lib/engine/speed";
+import type { AtmosKind, AtmosSpec, ChromaSpec, CutoutBg, CutoutSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
+import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf } from "@/lib/engine/speed";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { styleOf } from "@/lib/engine/styles";
@@ -262,6 +265,8 @@ function ClipPanel({ clip }: { clip: Clip }) {
         </Section>
       )}
       {isVideo && <SpeedEdits clip={clip} />}
+      {(isVideo || asset?.kind === "image") && <CutoutSection clip={clip} />}
+      {(isVideo || asset?.kind === "image") && <ChromaSection clip={clip} />}
       <Section title="Label">
         <TextInput value={clip.label ?? ""} placeholder={asset?.name} onChange={(e) => patchClip(clip.id, (c) => void (c.label = e.target.value || undefined))} />
       </Section>
@@ -863,7 +868,22 @@ function TextPanel({ clip }: { clip: Clip }) {
         <Toggle label="Neon glow" checked={!!t.glow} onChange={(v) => set((x) => void (x.glow = v ? "#39ff88" : null))} />
         {t.glow && <ColorField label="Glow colour" value={t.glow} onChange={(v) => set((x) => void (x.glow = v))} />}
         <Toggle label="Background box" checked={!!t.background} onChange={(v) => set((x) => void (x.background = v ? "#000000aa" : null))} />
+        <div data-text-behind={t.behind ? "on" : "off"}>
+          <Toggle
+            label="Behind the person"
+            checked={!!t.behind}
+            onChange={(v) => {
+              if (v) cmd.personFinder();
+              set((x) => {
+                if (v) x.behind = true;
+                else delete x.behind;
+              });
+            }}
+          />
+          {t.behind && <PersonFinderStatus />}
+        </div>
       </Section>
+      <FollowSection clip={clip} />
       <Section title="Animation">
         <Field label="In">
           <Select<TextAnimation> aria-label="Text entry animation" value={t.animation} options={(Object.keys(TEXT_ANIMATIONS) as TextAnimation[]).map((a) => ({ value: a, label: TEXT_ANIMATIONS[a] }))} onChange={(v) => set((x) => void (x.animation = v))} />
@@ -959,6 +979,158 @@ function SpeedEdits({ clip }: { clip: Clip }) {
         ))}
       </div>
       {current === null && <p className="text-[10px] text-faint">This clip has your own speed keyframes.</p>}
+      <div data-smooth-slow={smoothOn(clip) ? "on" : "off"}>
+        <Toggle label="Smooth slow motion" checked={smoothOn(clip)} onChange={(v) => patchClip(clip.id, (c) => void (c.smoothSlow = v))} />
+        <p className="text-[10px] text-faint">Makes the in-between frames so slow parts play smoothly instead of stuttering. You see it in the exported video.</p>
+      </div>
+    </Section>
+  );
+}
+
+/** Green screen: remove a screen colour so what's below shows through. */
+function ChromaSection({ clip }: { clip: Clip }) {
+  const k = clip.chroma ?? null;
+  const onMain = clip.trackId === "v1";
+  const setK = (fn: (s: Draft<ChromaSpec>) => void) => patchClip(clip.id, (x) => fn((x.chroma ??= makeChroma())));
+  const pick = (color: string | null) => patchClip(clip.id, (x) => void (x.chroma = color ? { ...(x.chroma ?? makeChroma()), color } : null));
+  const btn = (on: boolean) => cn("rounded-md border px-2 py-1.5 text-[11px]", on ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg");
+  return (
+    <Section help="green-screen" title="Green screen">
+      <p className="-mt-1 text-[11px] text-faint">Removes the screen colour so the photo or video below shows through.</p>
+      <div className="grid grid-cols-4 gap-1.5" data-chroma>
+        <button type="button" data-chroma-pick="off" aria-pressed={!k} onClick={() => pick(null)} className={btn(!k)}>
+          Off
+        </button>
+        {CHROMA_PRESETS.map((p) => (
+          <button key={p.id} type="button" data-chroma-pick={p.id} aria-pressed={k?.color === p.color} onClick={() => pick(p.color)} className={btn(k?.color === p.color)}>
+            {p.label}
+          </button>
+        ))}
+        <button type="button" data-chroma-pick="custom" aria-pressed={!!k && !CHROMA_PRESETS.some((p) => p.color === k.color)} onClick={() => pick(k?.color && !CHROMA_PRESETS.some((p) => p.color === k.color) ? k.color : "#ff00ff")} className={btn(!!k && !CHROMA_PRESETS.some((p) => p.color === k.color))}>
+          Other
+        </button>
+      </div>
+      {k && (
+        <>
+          {!CHROMA_PRESETS.some((p) => p.color === k.color) && <ColorField label="Screen colour" value={k.color} onChange={(v) => setK((s) => void (s.color = v))} />}
+          <ClipSlider label="Remove" value={k.amount} min={0} max={1} step={0.01} format={pct} defaultValue={0.4} onChange={(v) => setK((s) => void (s.amount = r3(v)))} />
+          <ClipSlider label="Soft edge" value={k.soft} min={0} max={1} step={0.01} format={pct} defaultValue={0.3} onChange={(v) => setK((s) => void (s.soft = r3(v)))} />
+          {onMain && <p className="text-[11px] text-amber-400">Tip: drag this clip to the Overlay row, over another photo or video, so something shows through.</p>}
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** Motion tracking for a text or sticker: follow something in the video (or move with the photo). */
+function FollowSection({ clip }: { clip: Clip }) {
+  const picking = useEditor((s) => s.picking?.clipId === clip.id);
+  const tracking = useEditor((s) => s.tracking !== null);
+  return (
+    <Section help="follow" title="Follow (motion tracking)">
+      <p className="-mt-1 text-[11px] text-faint">Sticks this to a person or thing in the video, so it moves with it.</p>
+      <div className="flex flex-wrap items-center gap-2" data-follow={clip.follow ? "on" : "off"}>
+        <Button size="sm" variant={picking ? "secondary" : "primary"} disabled={tracking} onClick={() => (picking ? cmd.cancelPick() : cmd.startFollow(clip.id))} data-follow-start>
+          {picking ? "Cancel" : clip.follow ? "Pick again" : "Follow something"}
+        </Button>
+        {clip.follow && (
+          <Button size="sm" variant="ghost" onClick={() => cmd.stopFollow(clip.id)} data-follow-stop>
+            Stop following
+          </Button>
+        )}
+        {clip.follow && <span className="text-[11px] text-emerald-400">Following ✓</span>}
+      </div>
+      {picking && <p className="text-[11px] text-accent">Now tap the thing in the preview.</p>}
+    </Section>
+  );
+}
+
+function useSegmenter() {
+  return useSyncExternalStore(subscribeSegmenter, segmenterState, segmenterState);
+}
+
+/** Download / ready line for the person finder, with a retry. */
+function PersonFinderStatus() {
+  const st = useSegmenter();
+  if (st.status === "ready") return <p className="text-[10px] text-emerald-400" data-person-finder="ready">Person finder ready ✓ works offline</p>;
+  if (st.status === "loading")
+    return (
+      <p className="text-[10px] text-muted" data-person-finder="loading">
+        Downloading the person finder… {Math.round(st.progress * 100)}% (one time)
+      </p>
+    );
+  if (st.status === "error")
+    return (
+      <div className="flex items-center justify-between gap-2 text-[10px] text-amber-400" data-person-finder="error">
+        <span>Couldn’t download the person finder. Check the internet.</span>
+        <Button size="sm" onClick={() => cmd.personFinder()}>
+          Try again
+        </Button>
+      </div>
+    );
+  return (
+    <p className="text-[10px] text-faint" data-person-finder="idle">
+      Uses a free person finder: a one-time download of about 10 MB, then it works offline. Your photos never leave the phone.
+    </p>
+  );
+}
+
+/** Person cut-out: background blur/dark/B&W/colour/remove and a glow around the person. */
+function CutoutSection({ clip }: { clip: Clip }) {
+  const c = clip.cutout ?? null;
+  const on = cutoutActive(c);
+  const pick = (bg: CutoutBg | null) => {
+    if (bg) cmd.personFinder();
+    patchClip(clip.id, (x) => {
+      if (!bg) x.cutout = null;
+      else if (x.cutout) x.cutout.bg = bg;
+      else x.cutout = makeCutout(bg);
+    });
+  };
+  const setC = (fn: (s: Draft<CutoutSpec>) => void) => patchClip(clip.id, (x) => fn((x.cutout ??= makeCutout("keep"))));
+  return (
+    <Section help="cutout" title="Person cut-out">
+      <p className="-mt-1 text-[11px] text-faint">Finds the person and changes what’s behind them.</p>
+      <div className="grid grid-cols-4 gap-1.5" data-cutout-bgs>
+        <button
+          type="button"
+          data-cutout-bg="off"
+          aria-pressed={!on}
+          onClick={() => pick(null)}
+          className={cn("rounded-md border px-1.5 py-1.5 text-[11px]", !on ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg")}
+        >
+          Off
+        </button>
+        {CUTOUT_BG_IDS.map((b) => (
+          <Tip key={b} label={CUTOUT_BGS[b].description}>
+            <button
+              type="button"
+              data-cutout-bg={b}
+              aria-pressed={!!c && c.bg === b && on}
+              onClick={() => pick(b)}
+              className={cn("rounded-md border px-1.5 py-1.5 text-[11px]", c && c.bg === b && on ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg")}
+            >
+              {CUTOUT_BGS[b].label}
+            </button>
+          </Tip>
+        ))}
+      </div>
+      {c && ["blur", "dark", "bw", "color"].includes(c.bg) && (
+        <ClipSlider label="Strength" value={c.amount} min={0} max={1} step={0.01} format={pct} defaultValue={0.7} onChange={(v) => setC((s) => void (s.amount = r3(v)))} />
+      )}
+      {c?.bg === "color" && <ColorField label="Background colour" value={c.color} onChange={(v) => setC((s) => void (s.color = v))} />}
+      <div className="flex items-end gap-2" data-cutout-outline={c?.outline ? "on" : "off"}>
+        <Toggle
+          label="Glow around the person"
+          checked={!!c?.outline}
+          onChange={(v) => {
+            if (v) cmd.personFinder();
+            setC((s) => void (s.outline = v ? "#39d0ff" : null));
+          }}
+        />
+        {c?.outline && <ColorField label="Glow colour" value={c.outline} onChange={(v) => setC((s) => void (s.outline = v))} />}
+      </div>
+      <PersonFinderStatus />
     </Section>
   );
 }

@@ -18,6 +18,93 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.18",
+    title: "Person cut-out, captions, follow, green screen, stickers",
+    items: [
+      {
+        id: "18-smooth-slow",
+        title: "Smooth slow motion",
+        what: "When a video is slowed down, the app now blends the two nearest frames so slow motion looks smooth instead of jumpy. It is on by itself for speed edits; you can turn it off. It shows in the saved video (the live preview stays light so the phone stays fast).",
+        test: [
+          "Tap a video clip › Edit › Clip › Speed edits › tap “Slow motion”.",
+          "Check that “Smooth slow motion” is on.",
+          "Save the video and watch the slow part: it moves smoothly, no stutter.",
+        ],
+        help: "smooth-slow",
+      },
+      {
+        id: "18-cutout",
+        title: "Person cut-out",
+        what: "The app finds the person in a photo or video. Then you can blur, darken, make black & white, colour or remove the background, and add a glow around the person. The first time, it downloads a small free file (about 0.5 MB + 10 MB of tools) and keeps it, so it needs internet only once.",
+        test: [
+          "Tap a photo with a person › Edit › Clip › Person cut-out.",
+          "Tap “Blur”: the background goes soft, the person stays sharp. Try Dark, Black & white, Colour and Remove.",
+          "Move “Strength”: the effect gets stronger or weaker.",
+          "Turn on “Glow around the person” and change its colour.",
+          "Hold “Before” to see the photo without it.",
+        ],
+        help: "cutout",
+      },
+      {
+        id: "18-text-behind",
+        title: "Text behind the person",
+        what: "Big text that sits behind the person, so they stand in front of the words (like magazine covers).",
+        test: [
+          "Move the white line over a photo with a person.",
+          "Media & style › Text › tap “Behind the person”: big text appears behind the head.",
+          "Tap the text › Edit: change the words. “Behind the person” can be turned on or off for any text.",
+        ],
+        help: "text-behind",
+      },
+      {
+        id: "18-follow",
+        title: "Follow (motion tracking)",
+        what: "Text or a sticker can move with something in the video: a face, a ball, a car. Tap the thing once and the app works out the path.",
+        test: [
+          "Add a text or sticker over a video clip.",
+          "Tap it › Edit › Text › Follow › “Follow something”.",
+          "Tap the thing in the preview. Wait for it to finish.",
+          "Play: the text moves with the thing. “Stop following” puts it back.",
+        ],
+        help: "follow",
+      },
+      {
+        id: "18-green-screen",
+        title: "Green screen",
+        what: "Remove a green or blue background from a photo or video, so the picture below shows through. You can also pick any colour.",
+        test: [
+          "Put a green-screen video on the Overlay row above another clip.",
+          "Tap it › Edit › Clip › Green screen › “Green”: the green goes away.",
+          "Move “Remove” and “Soft edge” if some green is left.",
+        ],
+        help: "green-screen",
+      },
+      {
+        id: "18-stickers",
+        title: "Stickers",
+        what: "16 emoji stickers (fire, heart, star, 100 and more) and 6 badges: Like, Subscribe, Follow for more, New, Sale and Link in bio. They pop in and can be moved, sized and animated like text.",
+        test: [
+          "Move the white line, then Media & style › Text › Stickers › tap “🔥”.",
+          "Drag it in the preview. Tap “Subscribe”: a red badge appears.",
+        ],
+        help: "stickers",
+      },
+      {
+        id: "18-captions",
+        title: "Auto captions",
+        what: "The app listens to the talking or singing and writes captions on the reel, a few words at a time, with the word being said lit up. Choose the language and one of 3 styles (bold with a yellow word, box with a blue word, or clean white). Works best in English; Hindi, Telugu and others work but make more mistakes. The first time it downloads a free speech file (about 40 MB, or 75 MB for “Better”) and keeps it.",
+        test: [
+          "Add a video with talking (or a voice recording).",
+          "Media & style › Text › Auto captions › Listen to “Videos”, pick the language and a style.",
+          "Tap “Make captions” and wait for the bar to finish.",
+          "Play: captions show at the right time and the spoken word is coloured.",
+          "Tap a caption to fix a word. “Remove the … captions” takes them all away.",
+        ],
+        help: "captions",
+      },
+    ],
+  },
+  {
     version: "1.0.17",
     title: "Cinematic light, smarter auto-edit, slow motion",
     items: [

@@ -9,15 +9,21 @@ import { ease } from "./easing";
 import { fontStack } from "./fonts";
 import { sourceTimeAt, transformAt } from "./keyframes";
 import { renderLight } from "./lights";
+import { currentWord } from "./captions";
+import { keyPixels } from "./chroma";
+import { clipNeedsMask, cutoutActive } from "./cutout";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
 import { Rng } from "./random";
+import { placeMatrix } from "./tracking";
 import { renderTransition } from "./transitions";
-import { DEFAULT_COLOR, type Asset, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
+import { DEFAULT_COLOR, type Asset, type ChromaSpec, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
 
 export interface FrameSource {
   image: CanvasImageSource;
   width: number;
   height: number;
+  /** Smooth slow motion: the next real frame, blended on top by w (0..1). */
+  next?: { image: CanvasImageSource; w: number } | null;
 }
 
 export interface RenderEnv {
@@ -31,6 +37,11 @@ export interface RenderEnv {
   quality: "preview" | "export";
   /** Low-resolution scratch surfaces for cheap blurs (created on demand). */
   small?: SurfacePool;
+  /**
+   * The person in a frame as a mask (white; alpha = person), any size, covering the whole
+   * source picture; null when not available (then cut-out effects are skipped).
+   */
+  getMask?(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource): CanvasImageSource | null;
 }
 
 /** A 1/div-resolution scratch surface: blurring small and scaling up is far cheaper than a full-res blur. */
@@ -78,7 +89,7 @@ export function withoutLooks(p: RenderableProject): RenderableProject {
   const fxRows = new Set(p.tracks.filter((t) => t.kind === "fx").map((t) => t.id));
   const clips = p.clips
     .filter((c) => !fxRows.has(c.trackId) && c.type !== "fx")
-    .map((c) => (c.type === "media" ? { ...c, look: "none" as const, color: { ...DEFAULT_COLOR }, effects: [] } : c));
+    .map((c) => (c.type === "media" ? { ...c, look: "none" as const, color: { ...DEFAULT_COLOR }, effects: [], cutout: null } : c));
   const out = { ...p, clips };
   plainCache.set(p.clips, out);
   return out;
@@ -117,7 +128,17 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
     else if (track.kind === "fx") {
       for (const c of list) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame);
     } else if (track.kind === "text") {
-      for (const c of list) if (t >= c.start && t < c.start + c.duration) drawText(ctx, c, t - c.start, W, H);
+      // Text behind the person: the person (from the picture so far) is drawn again over it.
+      let front: Surface | null | undefined;
+      for (const c of list) {
+        if (t < c.start || t >= c.start + c.duration) continue;
+        if (c.text?.behind && env.getMask && front === undefined) front = frontOfPicture(target, project, t, env);
+        drawText(ctx, c, t - c.start, W, H);
+        if (c.text?.behind && front) {
+          resetCtx(ctx);
+          ctx.drawImage(front.canvas, 0, 0);
+        }
+      }
     }
   }
   const wm = project.settings.watermark;
@@ -209,7 +230,7 @@ function renderVideoTrack(target: Surface, list: Clip[], t: number, env: RenderE
   for (const c of list) {
     if (t >= c.start && t < c.start + c.duration) {
       const asset = c.assetId ? env.assets[c.assetId] : undefined;
-      if (c.type === "media" && asset && !c.effects.some((e) => e.enabled && e.amount > 0) && isNeutral(c.look, c.color)) {
+      if (c.type === "media" && asset && !c.effects.some((e) => e.enabled && e.amount > 0) && isNeutral(c.look, c.color) && !c.chroma && !(env.getMask && clipNeedsMask(c))) {
         drawMediaSample(ctx, c, asset, t - c.start, env, W, H, 1, frame);
         return;
       }
@@ -239,6 +260,9 @@ export function clipLayer(clip: Clip, t: number, env: RenderEnv, frame: number, 
     const st = samples === 1 ? lt : lt - shutter * (s / (samples - 1));
     drawMediaSample(layer.ctx, clip, asset, st, env, W, H, s === 0 ? 1 : 1 / (s + 1), frame);
   }
+
+  // Green screen first, on the camera's own colours.
+  if (clip.chroma) applyChroma(layer, clip.chroma, env, W, H);
 
   // Colour overlays (temperature, split tone, fade, vignette, grain) only touch drawn pixels.
   const adj = combinedAdjust(clip.look, clip.color);
@@ -279,7 +303,164 @@ export function clipLayer(clip: Clip, t: number, env: RenderEnv, frame: number, 
       layer.ctx.imageSmoothingEnabled = true;
     }
   }
+  if (env.getMask && clipNeedsMask(clip)) applyCutout(layer, clip, t, env, W, H);
   return layer;
+}
+
+/** Green screen on a clip's layer (half size in the preview for speed, full size in exports). */
+function applyChroma(layer: Surface, spec: ChromaSpec, env: RenderEnv, W: number, H: number) {
+  const half = env.quality !== "export";
+  const s = half ? smallSurface(env, W, H, 2) : layer;
+  if (half) s.ctx.drawImage(layer.canvas, 0, 0, s.width, s.height);
+  const img = s.ctx.getImageData(0, 0, s.width, s.height);
+  keyPixels(img.data, spec);
+  s.ctx.putImageData(img, 0, 0);
+  if (half) {
+    resetCtx(layer.ctx);
+    layer.ctx.clearRect(0, 0, W, H);
+    layer.ctx.drawImage(s.canvas, 0, 0, W, H);
+  }
+}
+
+/** The person mask of a media clip at t, placed exactly like its picture; null without one. */
+function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number): Surface | null {
+  if (!env.getMask || clip.type !== "media" || !clip.assetId) return null;
+  const asset = env.assets[clip.assetId];
+  if (!asset) return null;
+  const lt = t - clip.start;
+  const dur = asset.duration ?? 0;
+  let srcT = sourceTimeAt(clip, lt);
+  if (asset.kind === "video" && dur > 0) srcT = clamp(srcT, 0, Math.max(0, dur - 0.04));
+  const src = env.getFrame(clip, asset, srcT);
+  if (!src) return null;
+  const m = env.getMask(clip, asset, srcT, src);
+  if (!m) return null;
+  const out = env.pool.acquire();
+  const ctx = out.ctx;
+  const tr = clipTransform(clip, lt);
+  const sw = src.width || 1;
+  const sh = src.height || 1;
+  ctx.save();
+  ctx.globalAlpha = clamp(tr.opacity, 0, 1);
+  placeSource(ctx, clip, tr, W, H, sw, sh);
+  ctx.drawImage(m, -sw / 2, -sh / 2, sw, sh);
+  ctx.restore();
+  return out;
+}
+
+/** A soft glow just outside the person: the mask blurred small, coloured, drawn under the person. */
+function drawOutline(ctx: Ctx, mask: Surface, color: string, env: RenderEnv, W: number, H: number) {
+  const sm = smallSurface(env, W, H, 4);
+  const r = Math.max(1, Math.min(sm.width, sm.height) * 0.018);
+  sm.ctx.filter = `blur(${r.toFixed(1)}px)`;
+  sm.ctx.drawImage(mask.canvas, 0, 0, sm.width, sm.height);
+  sm.ctx.filter = "none";
+  sm.ctx.globalCompositeOperation = "source-in";
+  sm.ctx.fillStyle = color;
+  sm.ctx.fillRect(0, 0, sm.width, sm.height);
+  sm.ctx.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.drawImage(sm.canvas, 0, 0, W, H);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.drawImage(sm.canvas, 0, 0, W, H);
+  ctx.restore();
+}
+
+/** Background change and glow of a clip's person cut-out, on the clip's own layer. */
+function applyCutout(layer: Surface, clip: Clip, t: number, env: RenderEnv, W: number, H: number) {
+  const spec = clip.cutout;
+  if (!cutoutActive(spec)) return;
+  const mask = personMask(clip, t, env, W, H);
+  if (!mask) return;
+  const a = clamp(spec.amount, 0, 1);
+  const person = env.pool.acquire();
+  person.ctx.drawImage(layer.canvas, 0, 0);
+  person.ctx.globalCompositeOperation = "destination-in";
+  person.ctx.drawImage(mask.canvas, 0, 0);
+  person.ctx.globalCompositeOperation = "source-over";
+
+  const bg = env.pool.acquire();
+  const b = bg.ctx;
+  if (spec.bg === "blur") {
+    const sm = smallSurface(env, W, H, 4);
+    sm.ctx.filter = `blur(${(Math.min(sm.width, sm.height) * (0.008 + 0.03 * a)).toFixed(1)}px)`;
+    sm.ctx.drawImage(layer.canvas, 0, 0, sm.width, sm.height);
+    sm.ctx.filter = "none";
+    b.drawImage(layer.canvas, 0, 0);
+    b.drawImage(sm.canvas, 0, 0, W, H);
+  } else if (spec.bg === "dark") {
+    b.drawImage(layer.canvas, 0, 0);
+    b.globalCompositeOperation = "source-atop";
+    b.globalAlpha = 0.45 + 0.5 * a;
+    b.fillStyle = "#000";
+    b.fillRect(0, 0, W, H);
+  } else if (spec.bg === "bw") {
+    b.filter = `grayscale(1) brightness(${(1 - 0.3 * a).toFixed(2)}) contrast(1.1)`;
+    b.drawImage(layer.canvas, 0, 0);
+    b.filter = "none";
+  } else if (spec.bg === "color") {
+    b.drawImage(layer.canvas, 0, 0);
+    b.globalAlpha = 0.35 + 0.65 * a;
+    b.fillStyle = spec.color || "#111827";
+    b.fillRect(0, 0, W, H);
+  } else if (spec.bg === "keep") {
+    b.drawImage(layer.canvas, 0, 0);
+  }
+  resetCtx(b);
+
+  const L = layer.ctx;
+  resetCtx(L);
+  L.clearRect(0, 0, W, H);
+  L.drawImage(bg.canvas, 0, 0);
+  if (spec.outline) drawOutline(L, mask, spec.outline, env, W, H);
+  L.drawImage(person.canvas, 0, 0);
+}
+
+/**
+ * For text behind the person: the finished picture (all rows below the text) cut to the people
+ * of the photos/videos on screen, to draw again over that text. Null when there is no mask.
+ */
+function frontOfPicture(target: Surface, project: RenderableProject, t: number, env: RenderEnv): Surface | null {
+  const { width: W, height: H } = target;
+  let masks: Surface | null = null;
+  for (const { clip } of visibleMediaAt(project, t)) {
+    const m = personMask(clip, t, env, W, H);
+    if (!m) continue;
+    if (!masks) masks = m;
+    else masks.ctx.drawImage(m.canvas, 0, 0);
+  }
+  if (!masks) return null;
+  const front = env.pool.acquire();
+  front.ctx.drawImage(target.canvas, 0, 0);
+  front.ctx.globalCompositeOperation = "destination-in";
+  front.ctx.drawImage(masks.canvas, 0, 0);
+  front.ctx.globalCompositeOperation = "source-over";
+  return front;
+}
+
+/** A clip's transform at a local time, with its shake effect. */
+function clipTransform(clip: Clip, lt: number): Transform {
+  const tr: Transform = transformAt(clip, lt);
+  const shakeFx = clip.effects.find((e) => e.enabled && e.type === "shake");
+  if (shakeFx) {
+    const r = new Rng(`${clip.id}-shake-${Math.floor((clip.start + lt) * 24)}`);
+    tr.x += r.range(-1, 1) * 0.012 * shakeFx.amount;
+    tr.y += r.range(-1, 1) * 0.012 * shakeFx.amount;
+    tr.rotation += r.range(-1, 1) * 0.8 * shakeFx.amount;
+  }
+  return tr;
+}
+
+/**
+ * Move ctx so that a source of sw×sh drawn at (-sw/2, -sh/2) lands where the clip shows it:
+ * fit, position, turn, 3D turn and zoom. Returns the fit scale.
+ */
+function placeSource(ctx: Ctx, clip: Clip, tr: Transform, W: number, H: number, sw: number, sh: number): number {
+  // One matrix shared with motion tracking (tracking.ts), so followed points land exactly.
+  const { m, fit } = placeMatrix(clip.fit, tr, W, H, sw, sh);
+  ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+  return fit;
 }
 
 function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: RenderEnv, W: number, H: number, alpha: number, frame: number) {
@@ -289,19 +470,10 @@ function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: Re
   const src = env.getFrame(clip, asset, srcT);
   if (!src) return;
 
-  const tr: Transform = transformAt(clip, lt);
-  const shakeFx = clip.effects.find((e) => e.enabled && e.type === "shake");
-  if (shakeFx) {
-    const r = new Rng(`${clip.id}-shake-${Math.floor((clip.start + lt) * 24)}`);
-    tr.x += r.range(-1, 1) * 0.012 * shakeFx.amount;
-    tr.y += r.range(-1, 1) * 0.012 * shakeFx.amount;
-    tr.rotation += r.range(-1, 1) * 0.8 * shakeFx.amount;
-  }
-
+  const tr = clipTransform(clip, lt);
   const sw = src.width || 1;
   const sh = src.height || 1;
   const cover = Math.max(W / sw, H / sh);
-  const contain = Math.min(W / sw, H / sh);
   const adj = combinedAdjust(clip.look, clip.color);
   const colorF = colorFilter(clip.look, adj);
   const blurPx = Math.max(0, tr.blur) * (Math.min(W, H) / 1080);
@@ -325,29 +497,15 @@ function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: Re
     ctx.drawImage(sm.canvas, 0, 0, sm.width, sm.height, -W * 0.02, -H * 0.02, W * 1.04, H * 1.04);
   }
 
-  const fit = clip.fit === "cover" ? cover : contain;
-  let rotCover = 1;
-  if (clip.fit === "cover" && Math.abs(tr.rotation) > 0.01) {
-    // Scale up just enough that a rotated frame never shows empty corners.
-    const a = Math.abs(rad(tr.rotation)) % Math.PI;
-    const ratio = Math.max(W, H) / Math.min(W, H);
-    rotCover = Math.abs(Math.cos(a)) + ratio * Math.abs(Math.sin(a));
-    rotCover = Math.min(rotCover, 2.5);
-  }
-
-  ctx.translate(W / 2 + tr.x * W, H / 2 + tr.y * H);
-  if (tr.rotation) ctx.rotate(rad(tr.rotation));
-  if (tr.rotateY) {
-    const r = rad(tr.rotateY);
-    const c = Math.cos(r);
-    // 3D-style: horizontal foreshortening plus a slight shear for perspective.
-    ctx.transform(1, Math.sin(r) * 0.12, 0, 1, 0, 0);
-    ctx.scale(Math.abs(c) < 0.02 ? 0.02 * Math.sign(c || 1) : c, 1);
-  }
-  ctx.scale(tr.scaleX * fit * rotCover, tr.scaleY * fit * rotCover);
+  const fit = placeSource(ctx, clip, tr, W, H, sw, sh);
   const filters = [colorF, blurPx > 0.3 ? `blur(${(blurPx / (fit * Math.max(0.05, Math.abs(tr.scaleX)))).toFixed(2)}px)` : ""].filter(Boolean).join(" ");
   if (filters) ctx.filter = filters;
   ctx.drawImage(src.image, -sw / 2, -sh / 2, sw, sh);
+  if (src.next && src.next.w > 0.02) {
+    // Smooth slow motion: the next real frame over this one (video frames are opaque).
+    ctx.globalAlpha = alpha * clamp(tr.opacity, 0, 1) * Math.min(1, src.next.w);
+    ctx.drawImage(src.next.image, -sw / 2, -sh / 2, sw, sh);
+  }
   ctx.restore();
   void frame;
 }
@@ -690,6 +848,9 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   }
   const base = ctx.globalAlpha;
   let g = 0; // letter index across lines, for the wave
+  // Auto captions: the word being said, drawn again in the highlight colour.
+  const hiWord = spec.highlight && spec.words?.length ? currentWord(spec.words, lt) : -1;
+  let wordBase = 0;
   lines.forEach((line, i) => {
     const y = -totalH / 2 + lh * (i + 0.5);
     const w = widths[i];
@@ -711,6 +872,14 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
     if (!wave) {
       drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
       if (spec.glow) drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
+      const ws = line.split(" ");
+      const k = hiWord - wordBase;
+      if (hiWord >= 0 && k >= 0 && k < ws.length && spec.highlight) {
+        const pre = k > 0 ? measure(ctx, `${ws.slice(0, k).join(" ")} `, spacingPx) : 0;
+        ctx.fillStyle = spec.highlight;
+        drawSpaced(ctx, ws[k], x0 + jitter + pre, y, spacingPx);
+      }
+      wordBase += ws.length;
       return;
     }
     let cx = x0;

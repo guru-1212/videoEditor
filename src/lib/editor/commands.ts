@@ -6,9 +6,14 @@
 import { fillMissingBeats, type FillKind } from "@/lib/engine/beat-fill";
 import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
+import { valueAt } from "@/lib/engine/keyframes";
+import { followPoint } from "@/lib/client/follow";
+import { hearWords, type CaptionModel } from "@/lib/client/captions";
+import { CAPTION_STYLES, groupCaptions, type CaptionStyleId } from "@/lib/engine/captions";
 import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
 import type { LightPreset, LookPreset } from "@/lib/engine/lights";
 import { applySpeedEdit, type SpeedEdit } from "@/lib/engine/speed";
+import { loadSegmenter, segmenterReady, segmenterState } from "@/lib/client/segmenter";
 import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import {
@@ -28,6 +33,27 @@ import {
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { useEditor } from "./store";
+
+export type CaptionSource = "videos" | "music" | "voice";
+
+/** The clips auto captions listen to. */
+export function captionClips(p: Project, assets: Record<string, Asset>, source: CaptionSource): Clip[] {
+  return p.clips
+    .filter((c) => {
+      const a = c.assetId ? assets[c.assetId] : undefined;
+      if (!a) return false;
+      if (source === "videos") return c.type === "media" && a.kind === "video" && !!a.hasAudio && c.volume > 0.001;
+      if (source === "music") return c.type === "audio" && c.trackId === TRACK_IDS.music;
+      return c.type === "audio" && c.trackId === TRACK_IDS.audio2;
+    })
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Where new text sits: small captions low, text behind the person high (where the head usually is). */
+function textY(spec: Partial<TextSpec>): number {
+  if (spec.behind) return -0.2;
+  return spec.size && spec.size < 0.05 ? 0.3 : 0;
+}
 
 const S = () => useEditor.getState();
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -249,13 +275,135 @@ export const cmd = {
       duration,
       fadeIn: 0,
       text: { ...DEFAULT_TEXT, ...spec },
-      transform: { x: 0, y: spec.size && spec.size < 0.05 ? 0.3 : 0, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
+      transform: { x: 0, y: textY(spec), scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
     });
     S().update((d) => {
       d.clips.push(clip);
     });
     S().select([clip.id]);
     S().set({ inspectorTab: "clip" });
+    if (spec.behind) cmd.personFinder();
+  },
+
+  /**
+   * Auto captions: listen to the videos with sound (or the music / voice row), and put short
+   * caption lines on the Titles row that highlight the word being said. Earlier auto captions
+   * are replaced; everything else stays.
+   */
+  async autoCaptions(o: { source: CaptionSource; language: string; model: CaptionModel; style: CaptionStyleId }) {
+    const st = S();
+    const p = st.project;
+    if (!p || st.captioning) return;
+    const clips = captionClips(p, st.assets, o.source);
+    if (!clips.length) return S().notify(o.source === "videos" ? "No video with sound on the timeline." : o.source === "music" ? "No music on the timeline." : "Nothing on the Audio 2 row.");
+    S().set({ captioning: { phase: "download", progress: 0 } });
+    try {
+      const words = await hearWords(clips, st.assets, { model: o.model, language: o.language }, (pr) => S().set({ captioning: pr }));
+      const lines = groupCaptions(words);
+      if (!lines.length) return S().notify("No speech found. Try another language, or the Better model.");
+      const style = CAPTION_STYLES[o.style].spec;
+      const made = lines.map((l) =>
+        makeClip({
+          trackId: TRACK_IDS.text,
+          type: "text",
+          start: r3(l.start),
+          duration: r3(Math.max(0.2, l.end - l.start)),
+          fadeIn: 0,
+          label: "Caption",
+          caption: true,
+          text: { ...DEFAULT_TEXT, ...style, content: l.text, words: l.words },
+          // Low on the screen, above Instagram's caption and buttons.
+          transform: { x: 0, y: 0.22, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
+        }),
+      );
+      S().update((d) => {
+        d.clips = d.clips.filter((c) => !c.caption);
+        d.clips.push(...made);
+      });
+      S().notify(`${made.length} captions added. Tap one to fix a word (Edit › Text).`);
+    } catch (e) {
+      S().notify(e instanceof Error ? e.message : "Couldn't make captions.");
+    } finally {
+      S().set({ captioning: null });
+    }
+  },
+
+  removeCaptions() {
+    const n = S().project?.clips.filter((c) => c.caption).length ?? 0;
+    if (!n) return;
+    S().update((d) => {
+      d.clips = d.clips.filter((c) => !c.caption);
+    });
+    S().notify(`${n} captions removed.`);
+  },
+
+  /** Motion tracking, step 1: wait for a tap on the preview (the thing this text should follow). */
+  startFollow(clipId: string) {
+    const { project, time } = S();
+    const c = project?.clips.find((x) => x.id === clipId);
+    if (!c) return;
+    S().setPlaying(false);
+    if (time < c.start || time >= c.start + c.duration) S().setTime(r3(c.start + Math.min(0.1, c.duration / 2)));
+    S().set({ picking: { kind: "follow", clipId } });
+  },
+
+  cancelPick() {
+    S().set({ picking: null });
+  },
+
+  /** Motion tracking, step 2: the tap (fx, fy: 0..1 of the preview). Tracks and writes x/y keyframes. */
+  async followAt(fx: number, fy: number) {
+    const st = S();
+    const pick = st.picking;
+    if (!pick || st.tracking !== null) return;
+    S().set({ picking: null, tracking: 0 });
+    const p = st.project;
+    const text = p?.clips.find((c) => c.id === pick.clipId);
+    try {
+      if (!p || !text) return;
+      const res = await followPoint(p, st.assets, text, st.time, fx, fy, (f) => S().set({ tracking: f }));
+      S().update((d) => {
+        const c = d.clips.find((x) => x.id === text.id);
+        if (!c) return;
+        c.keyframes = { ...c.keyframes, x: res.x, y: res.y };
+        c.follow = true;
+      });
+      let msg = "It now follows that in the video. Drag it to adjust; Undo removes it.";
+      if (res.kind === "photo") msg = "It now moves with the photo.";
+      else if (res.sure < 0.55) msg = "Following, but parts of the video were hard to track: play it back and drag to fix any spot.";
+      S().notify(msg);
+    } catch (e) {
+      S().notify(e instanceof Error ? e.message : "Couldn't follow that.");
+    } finally {
+      S().set({ tracking: null });
+    }
+  },
+
+  /** Stop following: the text stays where it is now. */
+  stopFollow(clipId: string) {
+    const { time } = S();
+    S().update((d) => {
+      const c = d.clips.find((x) => x.id === clipId);
+      if (!c) return;
+      const lt = Math.max(0, Math.min(c.duration, time - c.start));
+      c.transform.x = r3(valueAt(c, "x", lt));
+      c.transform.y = r3(valueAt(c, "y", lt));
+      const k = { ...c.keyframes };
+      delete k.x;
+      delete k.y;
+      c.keyframes = k;
+      delete c.follow;
+    });
+  },
+
+  /** Make sure the person finder (for cut-outs and text behind the person) is ready, with a message. */
+  personFinder() {
+    if (segmenterReady()) return;
+    const first = segmenterState().status !== "loading";
+    void loadSegmenter().then((ok) => {
+      if (!first) return;
+      S().notify(ok ? "Person finder ready: it works offline from now on." : "Couldn't download the person finder. Check the internet and try again.");
+    });
   },
 
   addBeatFx(kind: "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "strobe" | "letterbox") {

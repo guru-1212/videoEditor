@@ -8,6 +8,7 @@ import type { FrameSource, RenderEnv } from "@/lib/engine/compositor";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
 import { fileUrl } from "./api";
+import { loadSegmenter, MaskCache, segmenterReady } from "./segmenter";
 
 export const browserFactory: SurfaceFactory = (width, height) => {
   const canvas = document.createElement("canvas");
@@ -86,7 +87,31 @@ export class PreviewMedia {
       noise: this.noise,
       quality: "preview",
       getFrame: (clip, asset, t) => this.getFrame(clip, asset, t),
+      getMask: (clip, asset, t, src) => this.getMask(clip, asset, t, src),
     };
+  }
+
+  private masks = new MaskCache(browserFactory);
+  private maskAsked = false;
+
+  /** The person in this frame (photos once, video frames as they come); starts the finder if needed. */
+  getMask(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource): CanvasImageSource | null {
+    if (!segmenterReady()) {
+      if (!this.maskAsked) {
+        // The project uses a cut-out: load the person finder (from the phone's cache once downloaded).
+        this.maskAsked = true;
+        void loadSegmenter().then((ok) => ok && this.onChange());
+      }
+      return null;
+    }
+    if (asset.kind === "image") return this.masks.photo(`${asset.id}:${asset.files.preview ?? asset.files.original}`, src.image)?.canvas ?? null;
+    if (asset.kind === "video") {
+      const el = src.image as HTMLVideoElement;
+      // While a seek is under way the element still shows the old frame: key by what it shows.
+      const shown = typeof el.currentTime === "number" ? el.currentTime : sourceTime;
+      return this.masks.frame(`${clip.id}:${Math.round(shown * 30)}`, src.image)?.canvas ?? null;
+    }
+    return null;
   }
 
   private image(asset: Asset): HTMLImageElement | null {
@@ -301,5 +326,6 @@ export class PreviewMedia {
     }
     this.audios.clear();
     this.images.clear();
+    this.masks.clear();
   }
 }

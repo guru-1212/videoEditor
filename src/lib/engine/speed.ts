@@ -95,6 +95,28 @@ export function applySpeedEdit(clip: Clip, edit: SpeedEdit, videoDuration: numbe
   return next;
 }
 
+/** Below this speed, smooth slow motion blends frames. */
+export const SMOOTH_BELOW = 0.95;
+
+/** Is smooth slow motion on for this clip? Missing = on for one-tap speed edits, off for hand-made speeds. */
+export function smoothOn(clip: Pick<Clip, "smoothSlow" | "speedEdit" | "keyframes">): boolean {
+  return clip.smoothSlow ?? !!(clip.speedEdit && clip.keyframes.speed?.length);
+}
+
+/**
+ * The two real video frames around a source time (as seek times in their middles) and how much
+ * of the second one to show (0..1). Blending them gives the in-between frames slow motion lacks.
+ */
+export function framePair(srcT: number, fps: number | undefined, videoDuration?: number): { a: number; b: number; w: number } {
+  const f = fps && fps > 1 ? fps : 30;
+  const x = Math.max(0, srcT) * f;
+  const i = Math.floor(x + 1e-6);
+  const last = videoDuration && videoDuration > 0 ? Math.max(0, videoDuration - 0.04) : Number.POSITIVE_INFINITY;
+  const a = Math.min(last, (i + 0.5) / f);
+  const b = Math.min(last, (i + 1.5) / f);
+  return { a, b, w: b - a < 1e-4 ? 0 : Math.round(Math.max(0, Math.min(1, x - i)) * 1000) / 1000 };
+}
+
 /** Which speed edit a clip has (by its keyframes), for the panel. */
 export function speedEditOf(clip: Pick<Clip, "speedEdit" | "keyframes">): SpeedEdit | null {
   const tag = clip.keyframes.speed?.length ? clip.speedEdit : undefined;
