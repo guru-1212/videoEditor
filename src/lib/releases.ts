@@ -18,6 +18,107 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.17",
+    title: "Cinematic light, smarter auto-edit, slow motion",
+    items: [
+      {
+        id: "17-lights",
+        title: "Light & atmosphere effects",
+        what: "20 lights drawn on the phone: window sunlight, golden sunlight, warm/cool/purple light, spotlight, blue rim light, orange backlight, red cinematic, RGB split light, dark cinematic, high contrast, silhouette, green/blue/red neon, neon border, light pulse, light leak and lens flare. Plus smoke, fog, haze, dust and floating particles. They go on a new yellow “Light” row.",
+        test: [
+          "Media & style › Effects › Light & atmosphere › tap “Blue neon”: a yellow layer appears on the Light row over the photo at the white line.",
+          "Tap “Red neon”: the same layer switches (no second layer).",
+          "Tap “Smoke”: smoke is added to that light.",
+          "Play: the light fades in and out with the photo.",
+        ],
+        help: "lights",
+      },
+      {
+        id: "17-look-presets",
+        title: "The 4 looks from the reference reel",
+        what: "Window sunlight (warm sun with the window's shadows), Dark rim light (dark, with a bright edge light), Golden smoke (orange backlight glowing through smoke) and Text ending (black screen with white “Comment Light” at the end). Each is an ordinary light layer you can change.",
+        test: [
+          "Effects › Light & atmosphere › Looks from the reference reel › tap each of the first three on different photos.",
+          "Tap “Text ending”: the last 2 seconds turn black with “Comment Light”. Tap the text to change the words.",
+        ],
+        help: "look-presets",
+      },
+      {
+        id: "17-light-edit",
+        title: "Change every part of a light",
+        what: "Tap a yellow layer: light type, strength, opacity, colours, where the light comes from (or drag it on the preview), direction, size, shadows, animation speed, blend mode, smoke/fog amount, speed, direction, size and colour, fade in/out, start and length. “On” turns it off without deleting it. “Aim at the photo's subject” moves it onto the subject.",
+        test: [
+          "Tap a light layer › Edit: move “Strength”, change the colour: the preview updates.",
+          "With the layer selected, drag on the preview: the light moves.",
+          "Turn “On” off: the light disappears but stays on the timeline (“Off ·”). Undo works.",
+          "Close the app and open the project again: your changes are still there.",
+        ],
+        help: "light-edit",
+      },
+      {
+        id: "17-compare",
+        title: "Hold to compare",
+        what: "Press and hold “Before” above the preview to see the reel without looks, lights and effects. Let go to see them again.",
+        test: ["Add a light, then press and hold “Before”: the plain photo shows with “Before: no looks, lights or effects”.", "Let go: the light is back."],
+        help: "hold-compare",
+      },
+      {
+        id: "17-feel",
+        title: "Feel: Subtle, Balanced, Dynamic, Cinematic, High energy",
+        what: "One choice that tunes auto-edit. Subtle: gentle zooms and pans. Balanced: mixed. Dynamic: punchy moves and squeezes. Cinematic: slow camera moves, moody light, fade to black. High energy: hard hits, neon and pulses. “As styled” keeps edits exactly as before.",
+        test: [
+          "Media & style › Style › Feel › Cinematic › Regenerate: slower moves, soft lights on calm parts, a dramatic light on the drop, fade to black at the end.",
+          "Feel › High energy › Regenerate: faster, more hits, pulses and neon.",
+          "Generate 2–3 times with New seed: the edits differ.",
+        ],
+        help: "feel",
+      },
+      {
+        id: "17-auto-lights",
+        title: "Auto-edit adds light from the music",
+        what: "With Dynamic, Cinematic or High energy (or the “Light effects from the music” switch on): light grows through build-ups and is strongest on the drop, the drop gets a dramatic light (neon, RGB, rim), calm parts get soft natural light, medium parts (most verses) get a mood light, loud parts get beat pulses. One colour family per reel; never the same light twice in a row; lights you placed are kept.",
+        test: [
+          "Feel › Dynamic › Regenerate: yellow layers appear on the Light row around build-ups and the drop.",
+          "Add your own light, Regenerate: yours stays.",
+          "Turn the switch off › Regenerate: no auto lights.",
+        ],
+        help: "auto-lights",
+      },
+      {
+        id: "17-squeeze",
+        title: "Squeeze and Stretch moves",
+        what: "Squeeze squashes the picture on every beat and springs back; Stretch slowly stretches it taller. Dynamic and High energy use Squeeze sometimes.",
+        test: ["Select a photo › Effects › Motion › Squeeze: it squashes on the beats, no black edges."],
+        help: "squeeze",
+      },
+      {
+        id: "17-speed",
+        title: "Slow motion, speed ramps and freeze for videos",
+        what: "Tap a video › Edit › Clip › Speed edits: Slow motion, Fast → slow-mo → fast, Speed up, Slow-mo on the hit, Freeze on the hit, Speed pulse. Built on the clip's beats. With Dynamic, Cinematic or High energy, auto-edit adds them too (slow-mo or freeze on the drop, speed-up through build-ups).",
+        test: [
+          "Tap a video clip › Edit › Clip › Speed edits › “Fast → slow-mo → fast”: play it, it slows on the beat.",
+          "Try “Freeze on the hit”: it stops for a moment, then plays on.",
+          "“Normal speed” removes it.",
+        ],
+        help: "speed-edits",
+      },
+      {
+        id: "17-bass",
+        title: "Bass hits",
+        what: "The music analysis now finds bass hits (kicks, 808s) separately from other beats. They show as blue dots on the Beats row, and auto-edit puts a zoom punch or shake on them. Songs added before this update: re-analyse the music to find them.",
+        test: ["Add a song with a strong kick: blue dots on the Beats row.", "Regenerate: punches/shakes land on the blue-dot beats."],
+        help: "bass",
+      },
+      {
+        id: "17-neon-text",
+        title: "Neon glowing text",
+        what: "Text has a “Neon glow” switch with its own colour.",
+        test: ["Tap a text › Edit › Neon glow on › pick a colour: the letters glow."],
+        help: "neon-text",
+      },
+    ],
+  },
+  {
     version: "1.0.16",
     title: "Copy a reel's camera moves",
     items: [

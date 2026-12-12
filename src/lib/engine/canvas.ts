@@ -58,6 +58,29 @@ export class SurfacePool {
   }
 }
 
+/**
+ * Scratch surfaces of other sizes (small blurs, light masks), kept with the main pool so they
+ * are reused frame after frame instead of made new each frame.
+ */
+const sidePools = new WeakMap<SurfacePool, Map<string, SurfacePool>>();
+
+export function sideSurface(main: SurfacePool, factory: SurfaceFactory, width: number, height: number): Surface {
+  let map = sidePools.get(main);
+  if (!map) sidePools.set(main, (map = new Map()));
+  const key = `${width}x${height}`;
+  let pool = map.get(key);
+  if (!pool) {
+    if (map.size > 6) map.clear();
+    map.set(key, (pool = new SurfacePool(factory, width, height)));
+  }
+  return pool.acquire();
+}
+
+export function releaseSide(main: SurfacePool) {
+  const map = sidePools.get(main);
+  if (map) for (const p of map.values()) p.releaseAll();
+}
+
 export function resetSurface(s: Surface) {
   if (s.reset) {
     s.ctx = s.reset();

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { clipEffectScene, fxScene, lookScene, motionScene } from "@/lib/client/demo";
+import { clipEffectScene, fxScene, lightScene, lookScene, motionScene } from "@/lib/client/demo";
+import { ATMOS_PRESETS, LIGHT_PRESETS, LOOK_PRESETS } from "@/lib/engine/lights";
 import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, FX_KIND_IDS } from "@/lib/engine/labels";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
@@ -8,11 +9,12 @@ import type { FxSpec } from "@/lib/engine/types";
 import { Badge, Segmented, Toggle } from "@/components/ui";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
 
-type Tab = "motion" | "looks" | "beatfx" | "clipfx";
+type Tab = "motion" | "looks" | "lights" | "beatfx" | "clipfx";
 
 const TABS: { value: Tab; label: string; blurb: string }[] = [
   { value: "motion", label: "Motion", blurb: "Keyframed camera moves. The generator picks them by shot shape, energy and direction, and you can apply any preset to any clip." },
   { value: "looks", label: "Colour looks", blurb: "Grades applied per clip or to the whole reel through an adjustment layer." },
+  { value: "lights", label: "Lights", blurb: "Cinematic light, neon and atmosphere (smoke, fog, dust) drawn on the phone. Add them from Media & style › Effects › Light & atmosphere; every value stays editable." },
   { value: "beatfx", label: "Beat effects", blurb: "Short hits placed on strong beats and drops, on their own FX track so you can move or delete each one." },
   { value: "clipfx", label: "Clip effects", blurb: "Effects that stay on a clip for its whole duration." },
 ];
@@ -25,8 +27,17 @@ export default function EffectsPage() {
       ? MOTION_PRESETS.filter((m) => m !== "none").map((m) => ({ id: `mo-${m}`, title: MOTIONS[m].label, text: MOTIONS[m].description, badge: MOTIONS[m].energy, build: () => motionScene(m), still: 1.6 }))
       : tab === "looks"
         ? LOOK_IDS.map((l) => ({ id: `lk-${l}`, title: LOOKS[l].label, text: LOOKS[l].description, build: () => lookScene(l) }))
-        : tab === "beatfx"
-          ? FX_KIND_IDS.map((k) => {
+        : tab === "lights"
+          ? [...LOOK_PRESETS.map((l) => ({ ...l, badge: "reference" })), ...LIGHT_PRESETS.map((p) => ({ ...p, description: p.group, badge: p.group })), ...ATMOS_PRESETS.map((p) => ({ ...p, description: "atmosphere", badge: "atmosphere" }))].map((p) => ({
+              id: `li-${p.id}`,
+              title: p.label,
+              text: p.description,
+              badge: p.badge,
+              build: () => lightScene(p.light, p.intensity ?? 1, p.light.kind === "neon" || p.light.kind === "rim" || p.light.kind === "border" || p.light.kind === "rgb" ? 2 : p.light.kind === "back" || p.light.kind === "silhouette" ? 3 : 0),
+              still: 1.4,
+            }))
+          : tab === "beatfx"
+          ? FX_KIND_IDS.filter((k) => k !== "light").map((k) => {
               const fx: FxSpec = k === "adjust" ? { kind: k, intensity: 1, look: "tealOrange" } : k === "letterbox" ? { kind: k, intensity: 1, letterbox: 1 } : { kind: k, intensity: 1 };
               return { id: `fx-${k}`, title: FX_KINDS[k].label, text: FX_KINDS[k].description, badge: FX_KINDS[k].beat ? "beat" : "layer", build: () => fxScene(fx), still: 1.05 };
             })

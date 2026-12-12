@@ -3,7 +3,7 @@ import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBa
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { usePrefs } from "@/lib/client/prefs";
-import { renderFrame } from "@/lib/engine/compositor";
+import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
 import { formatTime } from "@/lib/engine/formats";
 import { upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
 import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
@@ -32,6 +32,15 @@ export function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [media] = useState(() => new PreviewMedia());
   const dirty = useRef(true);
+  /** "Hold to compare": while pressed, the preview shows the reel without looks, lights and effects. */
+  const compare = useRef(false);
+  const [holding, setHolding] = useState(false);
+  const hold = (on: boolean) => {
+    if (compare.current === on) return;
+    compare.current = on;
+    dirty.current = true;
+    setHolding(on);
+  };
 
   useEffect(() => {
     media.configure({ onChange: () => (dirty.current = true) });
@@ -125,7 +134,7 @@ export function Preview() {
         canvas.height = RH;
       }
       try {
-        renderFrame(wrapCanvas(canvas), p, Math.min(t, Math.max(0, end - 1e-4)), media.env(RW, RH));
+        renderFrame(wrapCanvas(canvas), compare.current ? withoutLooks(p) : p, Math.min(t, Math.max(0, end - 1e-4)), media.env(RW, RH));
       } catch (e) {
         console.error("render failed", e);
       }
@@ -167,10 +176,12 @@ export function Preview() {
     const st = useEditor.getState();
     const p = st.project;
     if (!p || st.playing) return;
-    const clip = p.clips.find((c) => st.selection.includes(c.id) && (c.type === "media" || c.type === "text") && st.time >= c.start && st.time < c.start + c.duration);
+    const clip = p.clips.find((c) => st.selection.includes(c.id) && (c.type === "media" || c.type === "text" || !!c.fx?.light) && st.time >= c.start && st.time < c.start + c.duration);
     if (!clip || clip.locked) return;
     const lt = st.time - clip.start;
-    drag.current = { clip, x0: e.clientX, y0: e.clientY, bx: valueAt(clip, "x", lt), by: valueAt(clip, "y", lt), lt };
+    // A light layer: the drag moves where the light comes from.
+    const light = clip.fx?.light;
+    drag.current = light ? { clip, x0: e.clientX, y0: e.clientY, bx: light.x, by: light.y, lt } : { clip, x0: e.clientX, y0: e.clientY, bx: valueAt(clip, "x", lt), by: valueAt(clip, "y", lt), lt };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     st.begin();
   }, []);
@@ -183,6 +194,11 @@ export function Preview() {
       useEditor.getState().update((draft) => {
         const c = draft.clips.find((x) => x.id === d.clip.id);
         if (!c) return;
+        if (c.fx?.light) {
+          c.fx.light.x = Math.max(-0.2, Math.min(1.2, nx));
+          c.fx.light.y = Math.max(-0.2, Math.min(1.2, ny));
+          return;
+        }
         for (const [prop, v] of [["x", nx], ["y", ny]] as const) {
           if (c.keyframes[prop]?.length) c.keyframes = upsertKeyframe(c.keyframes, prop, { t: Math.round(d.lt * 1000) / 1000, v, easing: "easeInOut" });
           else c.transform[prop] = v;
@@ -215,6 +231,29 @@ export function Preview() {
           options={ASPECTS.map((a) => ({ value: a, label: a, title: ASPECT_RATIOS[a].label }))}
         />
         <div className="flex items-center gap-1.5">
+          <Tip label="Hold to see the reel without looks, lights and effects">
+            <Button
+              size="sm"
+              variant={holding ? "secondary" : "ghost"}
+              data-hold-compare
+              className="select-none [-webkit-touch-callout:none]"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                hold(true);
+              }}
+              onPointerUp={() => hold(false)}
+              onPointerCancel={() => hold(false)}
+              onLostPointerCapture={() => hold(false)}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => (e.key === " " || e.key === "Enter") && hold(true)}
+              onKeyUp={() => hold(false)}
+              onBlur={() => hold(false)}
+            >
+              <span className="hidden sm:inline">Hold: before</span>
+              <span className="sm:hidden">Before</span>
+            </Button>
+          </Tip>
           <Tip label="Show areas covered by app buttons and captions">
             <Button size="sm" variant={safeZones ? "secondary" : "ghost"} onClick={() => setPrefs({ safeZones: !safeZones })}>
               <span className="hidden sm:inline">Safe zones</span>
@@ -251,6 +290,11 @@ export function Preview() {
             {loadingMedia && (
               <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-2 py-1 text-[11px] text-white/80">
                 <Loader2 size={12} className="animate-spin" /> Processing media…
+              </div>
+            )}
+            {holding && (
+              <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-medium text-white" data-compare-badge>
+                Before: no looks, lights or effects
               </div>
             )}
             {empty && <EmptyStage />}

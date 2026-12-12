@@ -36,6 +36,8 @@ export const MOTIONS: Record<MotionPreset, MotionInfo> = {
   springIn: { label: "Spring in", description: "Springs in from the side", energy: "high", video: false },
   kenBurns: { label: "Ken Burns", description: "Cinematic slow zoom and pan to the focal point", energy: "low", video: true },
   beatPulse: { label: "Beat pulse", description: "Zoom pulse on every beat", energy: "high", video: true },
+  squeeze: { label: "Squeeze", description: "Squashes on each beat and springs back", energy: "high", video: true },
+  stretch: { label: "Stretch", description: "Slowly stretches taller, like a dolly zoom", energy: "low", video: true },
   copied: { label: "Copied move", description: "The reference reel's own camera move for this shot", energy: "mid", video: true },
 };
 
@@ -250,6 +252,42 @@ const builders: Record<MotionPreset, Builder> = {
   },
 
   copied: (spec, { duration }) => buildCopied(spec, duration),
+
+  // Squash and stretch on the beats: wider and shorter on the hit, springing back. Never below
+  // 1.03, so no edge shows.
+  squeeze: (spec, { duration, beats }) => {
+    const base = 1.08;
+    const a = Math.min(1.6, spec.intensity);
+    const pts = (beats && beats.length ? beats : evenly(duration, Math.max(1, Math.round(duration / 0.5)))).filter((t) => t >= 0 && t < duration - 0.05);
+    const sx: Keyframe[] = [kf(0, base, "linear")];
+    const sy: Keyframe[] = [kf(0, base, "linear")];
+    pts.forEach((t, i) => {
+      const next = pts[i + 1] ?? duration;
+      const back = Math.min(t + Math.max(0.12, (next - t) * 0.7), duration);
+      if (t > 0.01) {
+        sx.push(kf(t - 0.005, base, "linear"));
+        sy.push(kf(t - 0.005, base, "linear"));
+      }
+      sx.push(kf(t, base + 0.07 * a, "elastic"));
+      sy.push(kf(t, Math.max(1.03, base - 0.04 * a), "elastic"));
+      sx.push(kf(back, base, "linear"));
+      sy.push(kf(back, base, "linear"));
+    });
+    if (sx[sx.length - 1].t < duration) {
+      sx.push(kf(duration, base));
+      sy.push(kf(duration, base));
+    }
+    return { scaleX: dedupe(sx), scaleY: dedupe(sy) };
+  },
+
+  stretch: (spec, { duration }) => {
+    const a = Math.min(1.6, spec.intensity);
+    const e = spec.easing ?? "easeInOut";
+    return {
+      scaleX: [kf(0, 1.06, e), kf(duration, 1.06 + 0.02 * a)],
+      scaleY: [kf(0, 1.06, e), kf(duration, 1.06 + 0.1 * a)],
+    };
+  },
 
   beatPulse: (spec, { duration, beats }) => {
     const base = 1.04;

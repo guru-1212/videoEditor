@@ -10,7 +10,7 @@ import { generateReel } from "@/lib/engine/generator";
 import { createProject, defaultTracks, makeClip, TRACK_IDS } from "@/lib/engine/project";
 import { Rng } from "@/lib/engine/random";
 import { findStyle, isUserStyleId, type StylePreset } from "@/lib/engine/styles";
-import type { Asset, Clip, ClipEffectType, FxSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
+import type { Asset, Clip, ClipEffectType, FxSpec, LightSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
 import { browserFactory } from "./preview";
 
 const PALETTES: [string, string, string, string][] = [
@@ -159,6 +159,15 @@ export function fxScene(fx: FxSpec, imageIndex = 3): { scene: Scene; length: num
     makeClip({ id: `fx${k}`, trackId: TRACK_IDS.fx, type: "fx", start: t, duration: fx.kind === "adjust" ? 2.4 - t : 0.45, fx }),
   );
   return { scene: scene(fx.kind === "adjust" ? [base, { ...hits[0], start: 0, duration: 2.4 }] : [base, ...hits]), length: 2.4 };
+}
+
+/** A photo with a light layer over it (Effects › Light & atmosphere). */
+export function lightScene(light: LightSpec, intensity = 1, imageIndex = 0): { scene: Scene; length: number } {
+  const c = media(imageIndex, 0, 3);
+  c.motion = { preset: "kenBurns", intensity: 0.5 };
+  c.keyframes = buildMotionKeyframes(c.motion, { duration: 3, seed: light.kind });
+  const l = makeClip({ id: "light", trackId: TRACK_IDS.light, type: "fx", start: 0, duration: 3, fx: { kind: "light", intensity, opacity: 1, light } });
+  return { scene: scene([c, l]), length: 3 };
 }
 
 export function renderScene(canvas: HTMLCanvasElement, s: Scene, t: number, env: RenderEnv) {

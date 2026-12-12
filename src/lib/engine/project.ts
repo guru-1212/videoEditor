@@ -5,6 +5,7 @@ import { DEFAULT_COLOR, DEFAULT_TRANSFORM, SCHEMA_VERSION } from "./types";
 export const TRACK_IDS = {
   text: "text",
   fx: "fx",
+  light: "light",
   grade: "grade",
   overlay: "v2",
   main: "v1",
@@ -25,6 +26,7 @@ export function defaultTracks(): Track[] {
   return [
     t(TRACK_IDS.text, "text", "Titles"),
     t(TRACK_IDS.fx, "fx", "Beat FX"),
+    t(TRACK_IDS.light, "fx", "Light"),
     t(TRACK_IDS.grade, "fx", "Colour"),
     t(TRACK_IDS.overlay, "video", "Overlay"),
     t(TRACK_IDS.main, "video", "Main"),
@@ -156,6 +158,7 @@ export function markersFromAnalysis(analysis: BeatAnalysis, previous: BeatMarker
       downbeat: b.isDownbeat,
       locked: false,
       manual: false,
+      ...(b.bass ? { bass: true } : {}),
     });
   }
   return out.sort((a, b) => a.time - b.time);

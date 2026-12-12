@@ -4,14 +4,15 @@
  * It is the single source of truth for what a reel looks like: the browser preview and the
  * export worker both call `renderFrame`, so exports match the preview exactly.
  */
-import { drawSurface, resetCtx, rgbSplit, SurfacePool as SurfacePoolCtor, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
+import { drawSurface, releaseSide, resetCtx, rgbSplit, sideSurface, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
 import { ease } from "./easing";
 import { fontStack } from "./fonts";
 import { sourceTimeAt, transformAt } from "./keyframes";
+import { renderLight } from "./lights";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
 import { Rng } from "./random";
 import { renderTransition } from "./transitions";
-import type { Asset, Clip, Project, TextSpec, Track, Transform, Watermark } from "./types";
+import { DEFAULT_COLOR, type Asset, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
 
 export interface FrameSource {
   image: CanvasImageSource;
@@ -33,11 +34,10 @@ export interface RenderEnv {
 }
 
 /** A 1/div-resolution scratch surface: blurring small and scaling up is far cheaper than a full-res blur. */
-function smallSurface(env: RenderEnv, W: number, H: number, div = 8): Surface {
+export function smallSurface(env: RenderEnv, W: number, H: number, div = 8): Surface {
   const w = Math.max(2, Math.ceil(W / div));
   const h = Math.max(2, Math.ceil(H / div));
-  if (!env.small || env.small.width !== w || env.small.height !== h) env.small = new SurfacePoolCtor(env.factory, w, h);
-  return env.small.acquire();
+  return sideSurface(env.pool, env.factory, w, h);
 }
 
 export type RenderableProject = Pick<Project, "tracks" | "clips" | "settings">;
@@ -64,6 +64,24 @@ export function clipsByTrack(clips: Clip[]): Map<string, Clip[]> {
     indexCache.set(clips, idx);
   }
   return idx;
+}
+
+const plainCache = new WeakMap<Clip[], RenderableProject>();
+
+/**
+ * The reel without looks, lights and effects ("Hold to compare"): colour rows and effect rows
+ * are left out, photos lose their look, colour and effects. Motion, transitions and text stay.
+ */
+export function withoutLooks(p: RenderableProject): RenderableProject {
+  const hit = plainCache.get(p.clips);
+  if (hit && hit.tracks === p.tracks && hit.settings === p.settings) return hit;
+  const fxRows = new Set(p.tracks.filter((t) => t.kind === "fx").map((t) => t.id));
+  const clips = p.clips
+    .filter((c) => !fxRows.has(c.trackId) && c.type !== "fx")
+    .map((c) => (c.type === "media" ? { ...c, look: "none" as const, color: { ...DEFAULT_COLOR }, effects: [] } : c));
+  const out = { ...p, clips };
+  plainCache.set(p.clips, out);
+  return out;
 }
 
 export function projectDuration(p: Pick<Project, "clips">): number {
@@ -106,6 +124,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   if (wm?.text.trim() && (wm.corner || wm.endCard)) drawWatermark(ctx, wm, t, projectDuration(project), W, H);
   env.pool.releaseAll();
   env.small?.releaseAll();
+  releaseSide(env.pool);
 }
 
 /** End card length (seconds). */
@@ -419,7 +438,11 @@ function snapshot(target: Surface, env: RenderEnv): Surface {
 
 export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, frame: number) {
   const fx = clip.fx;
-  if (!fx) return;
+  if (!fx || fx.off) return;
+  if (fx.kind === "light") {
+    renderLight(target, clip, t, env);
+    return;
+  }
   const { ctx, width: W, height: H } = target;
   const lt = t - clip.start;
   const q = clamp(lt / Math.max(0.001, clip.duration), 0, 1);
@@ -659,6 +682,12 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
     ctx.shadowBlur = size * 0.18;
     ctx.shadowOffsetY = size * 0.04;
   }
+  if (spec.glow) {
+    // Neon letters: a coloured glow instead of a drop shadow (drawn twice below for strength).
+    ctx.shadowColor = spec.glow;
+    ctx.shadowBlur = size * 0.45;
+    ctx.shadowOffsetY = 0;
+  }
   const base = ctx.globalAlpha;
   let g = 0; // letter index across lines, for the wave
   lines.forEach((line, i) => {
@@ -681,6 +710,7 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
     ctx.fillStyle = spec.color;
     if (!wave) {
       drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
+      if (spec.glow) drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
       return;
     }
     let cx = x0;

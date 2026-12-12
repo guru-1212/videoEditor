@@ -15,6 +15,9 @@
 import { findBuildUps, type BuildUp } from "./buildups";
 import { SURE, type CamShot } from "./camera-motion";
 import { CROP_IDS, CROPS, cropSpec } from "./crops";
+import { feelOf, lightsOn, speedOn } from "./feel";
+import { applySpeedEdit, type SpeedEdit } from "./speed";
+import { planLights } from "./light-plan";
 import { hasHighlights, pickMoment } from "./highlights";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
 import {
@@ -74,6 +77,8 @@ interface TBeat {
   strength: number;
   downbeat: boolean;
   locked: boolean;
+  /** On a bass hit (kick / 808). */
+  bass?: boolean;
 }
 
 interface TSection {
@@ -258,7 +263,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
 
   const beats: TBeat[] = markers
     .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
-    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked }));
+    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass }));
 
   const sections: TSection[] = (a?.sections ?? [])
     .filter((s) => s.end > songStart && s.start < songEnd)
@@ -290,7 +295,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     frameAR: fw / fh,
     pool,
     ...mediaUses(project, pool),
-    intensity: clamp(project.style.intensity ?? 1, 0.4, 1.6),
+    intensity: clamp((project.style.intensity ?? 1) * feelOf(project.style).intensity, 0.4, 1.6),
     sigTransitions: takeWeighted(style.transitions, sig.int(2, 4)),
     sigMotions: takeWeighted(style.motions, sig.int(3, 5)),
     look: (sig.weighted(style.looks) as LookId | null) ?? "none",
@@ -443,7 +448,7 @@ export function isBigBeat(ctx: Pick<Ctx, "beats">, t: number): boolean {
   let best: Ctx["beats"][number] | null = null;
   for (const b of ctx.beats) if (Math.abs(b.t - t) <= 0.1 && (!best || Math.abs(b.t - t) < Math.abs(best.t - t))) best = b;
   if (!best) return true;
-  if (best.downbeat || best.locked) return true;
+  if (best.downbeat || best.locked || best.bass) return true;
   let thr = strongCache.get(ctx.beats);
   if (thr === undefined) {
     const s = ctx.beats.map((b) => b.strength).sort((a, b) => a - b);
@@ -967,10 +972,16 @@ function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode
   const taller = ar < ctx.frameAR / 1.3;
   const weights: Partial<Record<MotionPreset, number>> = {};
   const levels = { low: 0.2, mid: 0.55, high: 0.9 };
-  for (const [m, w0] of Object.entries(style.motions) as [MotionPreset, number][]) {
+  // The feel leans the choice (and brings in moves the style doesn't list, like squeeze).
+  const feel = feelOf(ctx.project.style).motions;
+  const pool: Partial<Record<MotionPreset, number>> = { ...style.motions };
+  const vals = Object.values(style.motions).filter((v): v is number => (v ?? 0) > 0);
+  const mean = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 1;
+  for (const [m, f] of Object.entries(feel) as [MotionPreset, number][]) if (!(pool[m] ?? 0) && f >= 0.9) pool[m] = mean * 0.3 * f;
+  for (const [m, w0] of Object.entries(pool) as [MotionPreset, number][]) {
     const info = MOTIONS[m];
     if (!info) continue;
-    let w = w0 * (ctx.sigMotions.includes(m) ? 2.5 : 0.5);
+    let w = w0 * (ctx.sigMotions.includes(m) ? 2.5 : 0.5) * (feel[m] ?? 1);
     if (isVideo && !info.video) w = 0;
     w *= Math.max(0.15, 1.2 - Math.abs(levels[info.energy] - slot.energy) * 0.9);
     if (m === prev) w *= 0.1;
@@ -1235,6 +1246,52 @@ export function timelineBuildUps(ctx: Pick<Ctx, "project" | "songStart" | "durat
     .filter((b) => b.end - b.start >= 0.5);
 }
 
+/**
+ * Speed edits on video clips, from the music: slow motion or a freeze on the drop, speed-up
+ * through a build-up, fast → slow-mo → fast or a speed pulse in loud parts, slow motion in calm
+ * parts. Only some clips get one, and never the same one twice in a row.
+ */
+function autoSpeed(ctx: Ctx, main: Clip[], rng: Rng) {
+  const feel = ctx.project.style.feel ?? "auto";
+  const share = feel === "high" ? 0.6 : feel === "cinematic" ? 0.5 : feel === "dynamic" ? 0.45 : 0.35;
+  const drops = ctx.sections.filter((s) => s.start > 0.5 && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus")).map((s) => s.start);
+  const ups = timelineBuildUps(ctx);
+  let last: SpeedEdit | null = null;
+  for (const clip of main) {
+    const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+    if (clip.locked || asset?.kind !== "video" || clip.duration < 0.8 || clip.keyframes.speed?.length) continue;
+    const end = clip.start + clip.duration;
+    const onDrop = drops.some((d) => Math.abs(d - clip.start) < 0.15);
+    const inUp = ups.some((u) => clip.start >= u.start - 0.1 && end <= u.end + 0.3);
+    if (!onDrop && !inUp && !rng.chance(share)) continue;
+    const beats = ctx.beats.filter((b) => b.t > clip.start + 0.05 && b.t < end - 0.05).map((b) => r3(b.t - clip.start));
+    const e = E(ctx, clip.start, end);
+    const opts: [SpeedEdit, number][] = onDrop
+      ? [["dropSlow", 1.2], ["freeze", 1], ["ramp", 0.8]]
+      : inUp
+        ? [["rampUp", 1]]
+        : e >= 0.65
+          ? beats.length >= 2 && feel === "high"
+            ? [["pulse", 1.2], ["ramp", 1]]
+            : [["ramp", 1.2], ["pulse", 0.4]]
+          : e < 0.4
+            ? [["slowmo", 1.2], ["ramp", 0.3]]
+            : [["ramp", 1], ["slowmo", 0.5]];
+    const w: Partial<Record<SpeedEdit, number>> = {};
+    for (const [k, v] of opts) w[k] = k === last && opts.length > 1 ? v * 0.05 : v;
+    const edit = rng.weighted(w) ?? opts[0][0];
+    // On the drop the hit is the clip's first moment; otherwise its first beat.
+    const hit = onDrop ? 0.15 : beats[0];
+    const done = applySpeedEdit(clip, edit, asset.duration, { hit, beats });
+    clip.keyframes = done.keyframes;
+    clip.sourceIn = done.sourceIn;
+    clip.speedEdit = edit;
+    last = edit;
+  }
+}
+
+const IMPACT: FxKind[] = ["zoomPunch", "shake", "blurPulse"];
+
 function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
   const kinds = Object.entries(ctx.style.beatFx).filter(([, p]) => (p ?? 0) > 0) as [FxKind, number][];
   const out: Clip[] = [];
@@ -1257,6 +1314,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       buildUp: 0,
       adjust: 0,
       letterbox: 0,
+      light: 0,
     };
     const d = r3(len[kind]);
     if (!d || t + d > ctx.duration || busy(t, t + d)) return false;
@@ -1299,8 +1357,11 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
     // build tension with effects before the reveal.
     const introFx = !!recipe?.introFx && ctx.reveal != null && b.t < ctx.reveal;
     if (!ctx.style.continuous && !introFx && e < 0.45) continue;
-    for (const [kind, p] of rng.shuffle(kinds)) {
-      if (rng.chance(p * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
+    // Bass hits get an impact first (scale punch or shake), other big beats any effect.
+    const order = b.bass ? [...kinds].sort(([a], [c]) => Number(IMPACT.includes(c)) - Number(IMPACT.includes(a))) : rng.shuffle(kinds);
+    for (const [kind, p] of order) {
+      const boost = b.bass && IMPACT.includes(kind) ? 1.6 : 1;
+      if (rng.chance(p * boost * (0.4 + e) * (b.downbeat ? 1.3 : 0.8) * ctx.intensity)) {
         if (place(b.t, kind, e, b.downbeat)) break;
       }
     }
@@ -1503,6 +1564,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     const keepOther = project.clips.filter((c) => c.trackId !== TRACK_IDS.main && (c.locked || !isGenerated(c)));
     const hasKept = (track: string) => keepOther.some((c) => c.trackId === track);
     const allMain = [...locked, ...newMain].sort((a, b) => a.start - b.start);
+    if (speedOn(ctx.project.style) && !ctx.cues) autoSpeed(ctx, newMain, rng.fork("speed"));
     const fx = beatFx(ctx, rng.fork("beatfx"), allMain, 0, ctx.duration, keepOther.filter((c) => c.trackId === TRACK_IDS.fx));
     const extras: Clip[] = [];
     const grade = gradeClip(ctx, rng.fork("grade"));
@@ -1516,6 +1578,23 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     }
     const music = musicClip(ctx);
     if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
+    // Light effects from the music (feel / auto lights), never over lights the user placed.
+    if (lightsOn(ctx.project.style) && !ctx.cues) {
+      extras.push(
+        ...planLights({
+          seed: ctx.seed,
+          feel: ctx.project.style.feel === "auto" || !ctx.project.style.feel ? "balanced" : ctx.project.style.feel,
+          duration: ctx.duration,
+          bpm: ctx.project.analysis?.bpm || 120,
+          look: ctx.look,
+          sections: ctx.sections,
+          buildUps: timelineBuildUps(ctx),
+          main: allMain,
+          assets: ctx.assets,
+          keep: keepOther.filter((c) => c.trackId === TRACK_IDS.light),
+        }),
+      );
+    }
     clips = [...keepOther, ...allMain, ...fx, ...extras];
   } else if (opts.mode === "text") {
     // Replace the generated text (title or template) and keep everything else as it is.

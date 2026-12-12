@@ -134,7 +134,15 @@ const diffs = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]);
 function validateSchema(r: BeatAnalysis, duration?: number) {
   // "rolls" is an extra of the in-app analyzer (drum rolls for build-up effects); optional.
   if (r.rolls) for (const x of r.rolls) expect(x.end).toBeGreaterThan(x.start);
-  expect(Object.keys(r).filter((k) => k !== "rolls").sort()).toEqual(
+  // "bass" (bass hits, kicks/808s) is another in-app extra; beats on one carry `bass: true`.
+  if (r.bass) {
+    for (let i = 0; i < r.bass.length; i++) {
+      expect(r.bass[i].strength).toBeGreaterThan(0);
+      expect(r.bass[i].strength).toBeLessThanOrEqual(1);
+      if (i > 0) expect(r.bass[i].time).toBeGreaterThan(r.bass[i - 1].time);
+    }
+  }
+  expect(Object.keys(r).filter((k) => k !== "rolls" && k !== "bass").sort()).toEqual(
     ["version", "duration", "sampleRate", "bpm", "bpmConfidence", "meter", "beats", "downbeats", "onsets", "energy", "tempoCurve", "tempoChanges", "sections", "params", "analyzedAt"].sort(),
   );
   expect(r.version).toBe(1);
@@ -146,7 +154,8 @@ function validateSchema(r: BeatAnalysis, duration?: number) {
   const times = r.beats.map((b) => b.time);
   for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThan(times[i - 1]);
   for (const b of r.beats) {
-    expect(Object.keys(b).sort()).toEqual(["bar", "beatInBar", "isDownbeat", "strength", "time", "type"]);
+    expect(Object.keys(b).filter((k) => k !== "bass").sort()).toEqual(["bar", "beatInBar", "isDownbeat", "strength", "time", "type"]);
+    if ("bass" in b) expect(b.bass).toBe(true);
     expect(b.strength).toBeGreaterThanOrEqual(0);
     expect(b.strength).toBeLessThanOrEqual(1);
     expect(b.bar).toBeGreaterThanOrEqual(1);
@@ -201,6 +210,10 @@ describe("local analyzer: drum pattern with a quiet intro and a loud drop", () =
       expect(progress.length).toBeGreaterThan(3);
       expect(progress[progress.length - 1]).toBe(1);
       expect(r.params).toEqual({ sensitivity: 0.5, manualBpm: null });
+
+      // bass hits: the kick drum is found, and some beats are marked as bass beats
+      expect(r.bass?.length ?? 0).toBeGreaterThan(10);
+      expect(r.beats.filter((b) => b.bass).length).toBeGreaterThan(5);
 
       // tempo
       expect(Math.abs(r.bpm - bpm), `bpm ${r.bpm}`).toBeLessThanOrEqual(2);

@@ -127,6 +127,8 @@ export type MotionPreset =
   | "springIn"
   | "kenBurns"
   | "beatPulse"
+  | "squeeze"
+  | "stretch"
   /** A reference reel's own camera move for this shot (MotionSpec.path). */
   | "copied";
 
@@ -229,11 +231,74 @@ export interface ClipEffect {
 }
 
 /** Effects placed on the FX track (they affect everything below them). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe" | "buildUp";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light";
+
+/** What a light layer draws (see lights.ts). "none" = atmosphere only. */
+export type LightKind =
+  | "none"
+  | "window"
+  | "sun"
+  | "wash"
+  | "spot"
+  | "rim"
+  | "back"
+  | "rgb"
+  | "dark"
+  | "contrast"
+  | "silhouette"
+  | "neon"
+  | "border"
+  | "pulse"
+  | "leak"
+  | "flare"
+  | "solid";
+
+export type LightBlend = "screen" | "lighter" | "soft-light" | "overlay" | "color-dodge" | "hard-light";
+
+export type AtmosKind = "none" | "smoke" | "fog" | "haze" | "dust" | "particles";
+
+/** Smoke, fog, dust…: drawn by code over the picture. */
+export interface AtmosSpec {
+  kind: AtmosKind;
+  /** 0..1 */
+  amount: number;
+  /** 0..3, 0 = still. */
+  speed: number;
+  /** Direction it drifts, degrees (0 = right, -90 = up). */
+  angle: number;
+  /** 0.3..3: size of the puffs or particles. */
+  scale: number;
+  color: string;
+}
+
+/** A light on the Light row. Positions are fractions of the frame (0,0 = top left). */
+export interface LightSpec {
+  kind: LightKind;
+  color: string;
+  /** Second colour (RGB split, neon border, light leak). */
+  color2: string;
+  x: number;
+  y: number;
+  /** Direction of the light, degrees (0 = towards the right, 90 = down). */
+  angle: number;
+  /** 0.1..1.5: how big the light is. */
+  size: number;
+  blend: LightBlend;
+  /** 0..1: how much darker the picture gets around the light (shadows). */
+  dim: number;
+  /** 0..3: animation speed, 0 = still. */
+  speed: number;
+  atmos?: AtmosSpec | null;
+}
 
 export interface FxSpec {
   kind: FxKind;
   intensity: number; // 0..1.5
+  /** Turned off: kept on the timeline but not drawn. */
+  off?: boolean;
+  /** Light layers: 0..1 mix with the picture (fades come from the clip's fadeIn/fadeOut). */
+  opacity?: number;
+  light?: LightSpec;
   color?: string; // flash colour
   look?: LookId; // for "adjust"
   colorAdjust?: ColorAdjust; // for "adjust"
@@ -278,6 +343,8 @@ export interface TextSpec {
   shadow: boolean;
   uppercase: boolean;
   letterSpacing: number;
+  /** Neon glow colour around the letters (missing = no glow). */
+  glow?: string | null;
 }
 
 export type FitMode = "cover" | "contain" | "blur";
@@ -341,6 +408,8 @@ export interface Clip {
   locked: boolean;
   label?: string;
   gen?: GenerationMeta;
+  /** Video speed edit applied by one tap or auto-edit (see speed.ts); its keyframes are in keyframes.speed. */
+  speedEdit?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -424,6 +493,8 @@ export interface AnalysisBeat {
   bar: number;
   beatInBar: number;
   type: "strong" | "weak";
+  /** Lands on a bass hit (kick / 808). Missing in analyses made before. */
+  bass?: boolean;
 }
 
 export interface AnalysisSection {
@@ -449,6 +520,8 @@ export interface BeatAnalysis {
   sections: AnalysisSection[];
   /** Drum rolls (many fast hits), found from every small hit. Missing in analyses made before. */
   rolls?: { start: number; end: number; strength: number }[];
+  /** Bass hits (kicks, 808s) with strength 0..1 (= how sure). Missing in analyses made before. */
+  bass?: { time: number; strength: number }[];
   params: { sensitivity: number; manualBpm: number | null };
   analyzedAt: string;
 }
@@ -461,6 +534,8 @@ export interface BeatMarker {
   downbeat: boolean;
   locked: boolean;
   manual: boolean;
+  /** On a bass hit. */
+  bass?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,7 +606,15 @@ export interface StyleSettings {
   buildUps?: BuildUpMode;
   /** Templates from a reel: copy each reference shot's camera move onto the photos (default on). */
   copyMoves?: boolean;
+  /** Overall feel of auto-edit (missing = "auto": as the style is). */
+  feel?: Feel;
+  /** Light effects chosen from the music (missing = on for Cinematic, Dynamic and High energy). */
+  autoLights?: boolean;
+  /** Video speed edits: slow motion, speed ramps and freezes on the music (missing = on for Dynamic, Cinematic and High energy). */
+  autoSpeed?: boolean;
 }
+
+export type Feel = "auto" | "subtle" | "balanced" | "dynamic" | "cinematic" | "high";
 
 export type CutEvery = "auto" | 1 | 2 | 4;
 

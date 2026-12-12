@@ -61,8 +61,13 @@ export function orderTracks(tracks: Track[], order: string[]): Track[] {
     .sort((a, b) => a.r - b.r)
     .map((x) => x.t);
 }
-const TRACK_H: Record<string, number> = { [TRACK_IDS.text]: 30, [TRACK_IDS.fx]: 28, [TRACK_IDS.grade]: 24, [TRACK_IDS.overlay]: 40, [TRACK_IDS.main]: 58, [TRACK_IDS.music]: 44, [TRACK_IDS.audio2]: 34 };
+const TRACK_H: Record<string, number> = { [TRACK_IDS.text]: 30, [TRACK_IDS.fx]: 28, [TRACK_IDS.light]: 28, [TRACK_IDS.grade]: 24, [TRACK_IDS.overlay]: 40, [TRACK_IDS.main]: 58, [TRACK_IDS.music]: 44, [TRACK_IDS.audio2]: 34 };
 const trackH = (id: string) => TRACK_H[id] ?? 36;
+/** Which effect row a clip (or row id) belongs to: colour layers, lights and beat effects each keep their own. */
+function fxHome(x: Clip | string): string {
+  if (typeof x === "string") return x === TRACK_IDS.grade || x === TRACK_IDS.light ? x : TRACK_IDS.fx;
+  return x.fx?.kind === "adjust" ? TRACK_IDS.grade : x.fx?.kind === "light" ? TRACK_IDS.light : TRACK_IDS.fx;
+}
 
 const SECTION_COLORS: Record<string, string> = {
   intro: "#3b82f6",
@@ -82,6 +87,7 @@ const CLIP_STYLE: Record<string, { bg: string; border: string }> = {
   fx: { bg: "#3a2414", border: "#f97316" },
   text: { bg: "#3a1830", border: "#ec4899" },
   grade: { bg: "#262631", border: "#9a80ff" },
+  light: { bg: "#3a3212", border: "#facc15" },
 };
 
 type Drag =
@@ -300,7 +306,7 @@ export function Timeline() {
         let trackId: string | null = null;
         const row = rowAt(e.clientY);
         const fromTrack = p.tracks.find((t) => t.id === prim.trackId)!;
-        if (d.ids.length === 1 && row && row.track.id !== prim.trackId && row.track.kind === fromTrack.kind && !row.track.locked && (fromTrack.kind !== "fx" || (prim.fx?.kind === "adjust") === (row.track.id === TRACK_IDS.grade))) trackId = row.track.id;
+        if (d.ids.length === 1 && row && row.track.id !== prim.trackId && row.track.kind === fromTrack.kind && !row.track.locked && (fromTrack.kind !== "fx" || fxHome(prim) === fxHome(row.track.id))) trackId = row.track.id;
         // Alt-drop onto another main-track clip swaps content but keeps the beat slots.
         let swapTarget: string | null = null;
         if (e.altKey && prim.type === "media") {
@@ -929,7 +935,8 @@ function BeatLane({
             <div
               key={b.id}
               onPointerDown={(e) => onBeatDown(e, b)}
-              title={`${b.downbeat ? "Downbeat" : "Beat"} · ${b.t.toFixed(2)}s${b.locked ? " · locked" : ""}${b.manual ? " · manual" : ""}`}
+              data-bass={b.bass ? "" : undefined}
+              title={`${b.downbeat ? "Downbeat" : "Beat"}${b.bass ? " · bass hit" : ""} · ${b.t.toFixed(2)}s${b.locked ? " · locked" : ""}${b.manual ? " · manual" : ""}`}
               className="absolute bottom-0 -ml-[3px] w-[7px] cursor-ew-resize touch-none pointer-coarse:-ml-[8px] pointer-coarse:w-[17px]"
               style={{ left: t * zoom, height: b.downbeat ? 18 : 11 }}
             >
@@ -937,6 +944,7 @@ function BeatLane({
                 className={cn("mx-auto h-full rounded-t-sm", b.downbeat ? "w-[3px]" : "w-[2px]", selected ? "bg-accent-2" : b.locked ? "bg-[#ff6b9d]" : "bg-beat")}
                 style={{ opacity: selected ? 1 : 0.35 + b.strength * 0.65 }}
               />
+              {b.bass && <div className="pointer-events-none absolute -top-[5px] left-1/2 h-[5px] w-[5px] -translate-x-1/2 rounded-full bg-[#38bdf8]" />}
             </div>
           );
         })}
@@ -1092,7 +1100,7 @@ const ClipView = memo(function ClipView({
 }) {
   const x = clip.start * zoom;
   const w = Math.max(3, clip.duration * zoom);
-  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : "fx") : clip.type;
+  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : clip.fx?.kind === "light" ? "light" : "fx") : clip.type;
   const st = CLIP_STYLE[kind] ?? CLIP_STYLE.fx;
   const missing = (clip.type === "media" || clip.type === "audio") && !asset;
   const tr = clip.transitionIn && clip.transitionIn.type !== "cut" ? clip.transitionIn : null;
@@ -1102,7 +1110,9 @@ const ClipView = memo(function ClipView({
       : clip.type === "fx"
         ? clip.fx?.kind === "adjust"
           ? `Grade · ${clip.fx.look ?? "custom"}`
-          : FX_KINDS[clip.fx?.kind ?? "flash"]?.label
+          : clip.fx?.kind === "light"
+            ? `${clip.fx.off ? "Off · " : ""}${clip.label ?? FX_KINDS.light.label}`
+            : FX_KINDS[clip.fx?.kind ?? "flash"]?.label
         : (clip.label ?? asset?.name);
   const kfs = selected && clip.type !== "audio" ? keyframeTimes(clip.keyframes) : [];
   const editable = !clip.locked && !trackLocked;

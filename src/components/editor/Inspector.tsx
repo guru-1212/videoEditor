@@ -8,7 +8,10 @@ import { EASING_LABELS } from "@/lib/engine/easing";
 import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
-import { CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
+import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
+import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
+import type { AtmosKind, AtmosSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
+import { SPEED_EDIT_IDS, SPEED_EDITS, speedEditOf } from "@/lib/engine/speed";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { styleOf } from "@/lib/engine/styles";
@@ -66,6 +69,9 @@ function useEditPreview(clip: Clip | null) {
       const tr = clip.transitionIn;
       const half = tr ? tr.duration / 2 : 0;
       show({ at: clip.start, before: 1.2 + half, after: 1.2 + half, label: tr && tr.type !== "cut" ? TRANSITIONS[tr.type].label : "Cut", plays: 2 });
+    } else if (before.parts.fx !== parts.fx && clip.fx?.kind === "light") {
+      // Lights last a while: show the middle of the layer (fully faded in), once.
+      show({ at: clip.start, before: 0, after: Math.min(clip.duration, 3), label: clip.label ?? "Light", plays: 1, stopAt: clip.start + Math.min(clip.duration / 2, 1.5) });
     } else if (before.parts.fx !== parts.fx && clip.fx) {
       show({ at: clip.start, before: 1, after: Math.min(clip.duration, 3) + 0.8, label: FX_KINDS[clip.fx.kind].label, plays: 2, stopAt: clip.start + Math.min(0.12, clip.duration / 2) });
     } else if (before.parts.text !== parts.text && clip.text) {
@@ -252,9 +258,10 @@ function ClipPanel({ clip }: { clip: Clip }) {
           ) : (
             <p className="text-[11px] text-faint">This video has no sound.</p>
           )}
-          <p className="text-[11px] text-faint">For speed ramps, keyframe “Speed” in the Transform tab.</p>
+          <p className="text-[11px] text-faint">Fine-tune any speed edit below by keyframing “Speed” in the Transform tab.</p>
         </Section>
       )}
+      {isVideo && <SpeedEdits clip={clip} />}
       <Section title="Label">
         <TextInput value={clip.label ?? ""} placeholder={asset?.name} onChange={(e) => patchClip(clip.id, (c) => void (c.label = e.target.value || undefined))} />
       </Section>
@@ -853,6 +860,8 @@ function TextPanel({ clip }: { clip: Clip }) {
         </div>
         <Toggle label="UPPERCASE" checked={t.uppercase} onChange={(v) => set((x) => void (x.uppercase = v))} />
         <Toggle label="Shadow" checked={t.shadow} onChange={(v) => set((x) => void (x.shadow = v))} />
+        <Toggle label="Neon glow" checked={!!t.glow} onChange={(v) => set((x) => void (x.glow = v ? "#39ff88" : null))} />
+        {t.glow && <ColorField label="Glow colour" value={t.glow} onChange={(v) => set((x) => void (x.glow = v))} />}
         <Toggle label="Background box" checked={!!t.background} onChange={(v) => set((x) => void (x.background = v ? "#000000aa" : null))} />
       </Section>
       <Section title="Animation">
@@ -878,13 +887,15 @@ function TextPanel({ clip }: { clip: Clip }) {
 function FxPanel({ clip }: { clip: Clip }) {
   const fx = clip.fx!;
   const set = (fn: (x: NonNullable<Draft<Clip>["fx"]>) => void) => patchClip(clip.id, (c) => c.fx && fn(c.fx));
+  if (fx.kind === "light") return <LightPanel clip={clip} />;
   return (
     <>
       <Section title={FX_KINDS[fx.kind].label}>
         <p className="-mt-1 text-[11px] text-faint">{FX_KINDS[fx.kind].description}</p>
+        <Toggle label="On" checked={!fx.off} onChange={(v) => set((x) => void (x.off = !v))} />
         {fx.kind !== "adjust" && (
           <Field label="Type">
-            <Select value={fx.kind} options={(Object.keys(FX_KINDS) as (keyof typeof FX_KINDS)[]).filter((k) => k !== "adjust").map((k) => ({ value: k, label: FX_KINDS[k].label }))} onChange={(v) => set((x) => void (x.kind = v))} />
+            <Select value={fx.kind} options={BEAT_FX_KINDS.map((k) => ({ value: k, label: FX_KINDS[k].label }))} onChange={(v) => set((x) => void (x.kind = v))} />
           </Field>
         )}
         <ClipSlider label="Intensity" value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
@@ -921,6 +932,145 @@ function FxPanel({ clip }: { clip: Clip }) {
         <TimingFields clip={clip} />
       </Section>
     </>
+  );
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** One-tap slow motion, speed ramps and freezes for a video clip (built on its beats). */
+function SpeedEdits({ clip }: { clip: Clip }) {
+  const current = speedEditOf(clip);
+  return (
+    <Section help="speed-edits" title="Speed edits">
+      <p className="-mt-1 text-[11px] text-faint">Built on this clip’s beats. Tap again to try another; Normal speed removes it.</p>
+      <div className="grid grid-cols-2 gap-1.5" data-speed-edits>
+        {SPEED_EDIT_IDS.map((s) => (
+          <Tip key={s} label={SPEED_EDITS[s].description}>
+            <button
+              type="button"
+              data-speed-edit={s}
+              aria-pressed={current === s}
+              onClick={() => cmd.applySpeedEdit(s)}
+              className={cn("rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors", current === s ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg")}
+            >
+              {SPEED_EDITS[s].label}
+            </button>
+          </Tip>
+        ))}
+      </div>
+      {current === null && <p className="text-[10px] text-faint">This clip has your own speed keyframes.</p>}
+    </Section>
+  );
+}
+
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label={label} className="flex-1">
+      <input type="color" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
+    </Field>
+  );
+}
+
+/** Every setting of a light layer: the light, its atmosphere, fades and timing. */
+function LightPanel({ clip }: { clip: Clip }) {
+  const fx = clip.fx!;
+  const L = fx.light ?? makeLight("none");
+  const info = LIGHT_KINDS[L.kind];
+  const u = info.uses;
+  const A = L.atmos ?? null;
+  const set = (fn: (x: NonNullable<Draft<Clip>["fx"]>) => void) => patchClip(clip.id, (c) => c.fx && fn(c.fx));
+  const setL = (fn: (l: Draft<LightSpec>) => void) => set((x) => x.light && fn(x.light));
+  const setA = (fn: (a: Draft<AtmosSpec>) => void) => setL((l) => l.atmos && fn(l.atmos));
+  const aim = () => {
+    const p = S().project;
+    if (!p) return;
+    const pt = subjectPoint(p, S().assets, clip.start + clip.duration / 2);
+    if (!pt) return S().notify("No photo under this light to aim at.");
+    // Kinds with their own rule (backlight behind the head, rim from the side…), else right on it.
+    const placed = placeLight(L, pt);
+    const to = placed !== L ? placed : { x: r3(pt.x), y: r3(pt.y) };
+    setL((l) => {
+      l.x = to.x;
+      l.y = to.y;
+    });
+  };
+  return (
+    <div data-light-panel>
+      <Section title={clip.label ?? "Light"}>
+        <p className="-mt-1 text-[11px] text-faint">{info.description || "Light and atmosphere over everything below."}</p>
+        <Toggle label="On" checked={!fx.off} onChange={(v) => set((x) => void (x.off = !v))} />
+        <Field label="Light">
+          <Select<LightKind>
+            aria-label="Light type"
+            value={L.kind}
+            options={LIGHT_KIND_IDS.map((k) => ({ value: k, label: LIGHT_KINDS[k].label }))}
+            onChange={(v) =>
+              setL((l) => {
+                const d = LIGHT_KINDS[v].defaults;
+                // A new kind starts from its own look, keeping the place you chose.
+                Object.assign(l, { ...d, x: l.x, y: l.y, kind: v });
+              })
+            }
+          />
+        </Field>
+        {L.kind !== "none" && (
+          <>
+            <ClipSlider label="Strength" value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={pct} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+            <ClipSlider label="Opacity" value={fx.opacity ?? 1} min={0} max={1} step={0.01} defaultValue={1} format={pct} onChange={(v) => set((x) => void (x.opacity = r3(v)))} />
+            {(u.color || u.color2) && (
+              <div className="flex gap-3">
+                {u.color && <ColorField label="Colour" value={L.color} onChange={(v) => setL((l) => void (l.color = v))} />}
+                {u.color2 && <ColorField label="Second colour" value={L.color2} onChange={(v) => setL((l) => void (l.color2 = v))} />}
+              </div>
+            )}
+            {u.place && (
+              <>
+                <ClipSlider label="Light from: left ↔ right" value={L.x} min={-0.2} max={1.2} step={0.01} format={pct} onChange={(v) => setL((l) => void (l.x = r3(v)))} />
+                <ClipSlider label="Light from: top ↕ bottom" value={L.y} min={-0.2} max={1.2} step={0.01} format={pct} onChange={(v) => setL((l) => void (l.y = r3(v)))} />
+                <Button size="sm" onClick={aim}>
+                  Aim at the photo’s subject
+                </Button>
+              </>
+            )}
+            {u.angle && <ClipSlider label="Direction" value={L.angle} min={-180} max={180} step={1} format={(v) => `${Math.round(v)}°`} onChange={(v) => setL((l) => void (l.angle = Math.round(v)))} />}
+            {u.size && <ClipSlider label="Size" value={L.size} min={0.1} max={1.5} step={0.01} defaultValue={LIGHT_KINDS[L.kind].defaults.size} format={pct} onChange={(v) => setL((l) => void (l.size = r3(v)))} />}
+            {u.dim && <ClipSlider label="Shadows (darker around)" value={L.dim} min={0} max={1} step={0.01} defaultValue={LIGHT_KINDS[L.kind].defaults.dim} format={pct} onChange={(v) => setL((l) => void (l.dim = r3(v)))} />}
+            {u.speed && <ClipSlider label="Animation speed" value={L.speed} min={0} max={3} step={0.05} defaultValue={LIGHT_KINDS[L.kind].defaults.speed} format={(v) => (v === 0 ? "still" : `${v.toFixed(2)}×`)} onChange={(v) => setL((l) => void (l.speed = r3(v)))} />}
+            {u.blend && (
+              <Field label="Blend">
+                <Select<LightBlend> aria-label="Blend mode" value={L.blend} options={(Object.keys(LIGHT_BLENDS) as LightBlend[]).map((b) => ({ value: b, label: LIGHT_BLENDS[b] }))} onChange={(v) => setL((l) => void (l.blend = v))} />
+              </Field>
+            )}
+          </>
+        )}
+      </Section>
+      <Section title="Atmosphere">
+        <Field label="Type">
+          <Select<AtmosKind>
+            aria-label="Atmosphere type"
+            value={A?.kind ?? "none"}
+            options={(["none", ...ATMOS_KIND_IDS] as AtmosKind[]).map((k) => ({ value: k, label: ATMOS_KINDS[k].label }))}
+            onChange={(v) => setL((l) => void (l.atmos = v === "none" ? null : makeAtmos(v, l.atmos ? { color: l.atmos.kind === v ? l.atmos.color : ATMOS_KINDS[v].defaults.color } : {})))}
+          />
+        </Field>
+        {A && A.kind !== "none" && (
+          <>
+            <ClipSlider label="Amount" value={A.amount} min={0} max={1} step={0.01} defaultValue={ATMOS_KINDS[A.kind].defaults.amount} format={pct} onChange={(v) => setA((a) => void (a.amount = r3(v)))} />
+            <ClipSlider label="Speed" value={A.speed} min={0} max={3} step={0.05} defaultValue={ATMOS_KINDS[A.kind].defaults.speed} format={(v) => (v === 0 ? "still" : `${v.toFixed(2)}×`)} onChange={(v) => setA((a) => void (a.speed = r3(v)))} />
+            <ClipSlider label="Direction" value={A.angle} min={-180} max={180} step={1} format={(v) => `${Math.round(v)}°`} onChange={(v) => setA((a) => void (a.angle = Math.round(v)))} />
+            <ClipSlider label="Size" value={A.scale} min={0.3} max={3} step={0.05} defaultValue={1} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => setA((a) => void (a.scale = r3(v)))} />
+            <ColorField label="Colour" value={A.color} onChange={(v) => setA((a) => void (a.color = v))} />
+          </>
+        )}
+      </Section>
+      <Section title="Fade">
+        <ClipSlider label="Fade in" value={clip.fadeIn} min={0} max={Math.max(0.1, Math.min(5, clip.duration / 2))} step={0.05} defaultValue={0.3} format={(v) => `${v.toFixed(2)}s`} onChange={(v) => patchClip(clip.id, (c) => void (c.fadeIn = r3(v)))} />
+        <ClipSlider label="Fade out" value={clip.fadeOut} min={0} max={Math.max(0.1, Math.min(5, clip.duration / 2))} step={0.05} defaultValue={0.3} format={(v) => `${v.toFixed(2)}s`} onChange={(v) => patchClip(clip.id, (c) => void (c.fadeOut = r3(v)))} />
+      </Section>
+      <Section title="Timing">
+        <TimingFields clip={clip} />
+      </Section>
+    </div>
   );
 }
 

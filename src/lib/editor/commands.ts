@@ -6,6 +6,9 @@
 import { fillMissingBeats, type FillKind } from "@/lib/engine/beat-fill";
 import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
+import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
+import type { LightPreset, LookPreset } from "@/lib/engine/lights";
+import { applySpeedEdit, type SpeedEdit } from "@/lib/engine/speed";
 import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import {
@@ -264,6 +267,53 @@ export const cmd = {
       d.clips.push(clip);
     });
     S().select([clip.id]);
+  },
+
+  /** Slow motion / speed ramp / freeze on the selected video clips, built on their beats. */
+  applySpeedEdit(edit: SpeedEdit) {
+    const p = S().project;
+    if (!p) return;
+    const { assets } = S();
+    const vids = editableSelection().filter((c) => c.type === "media" && c.assetId && assets[c.assetId]?.kind === "video");
+    if (!vids.length) return S().notify("Select a video clip first.");
+    const beats = timelineBeats(p).map((b) => b.t);
+    S().update((d) => {
+      for (const v of vids) {
+        const c = d.clips.find((x) => x.id === v.id);
+        if (!c) continue;
+        const local = localBeats(beats, v);
+        const done = applySpeedEdit(v, edit, assets[v.assetId!]?.duration, { beats: local, hit: local[0] });
+        c.keyframes = done.keyframes as typeof c.keyframes;
+        c.sourceIn = done.sourceIn;
+        if (done.speedEdit) c.speedEdit = done.speedEdit;
+        else delete c.speedEdit;
+      }
+    });
+  },
+
+  /** A light or atmosphere over the selected photos (or the one at the playhead). */
+  addLight(preset: LightPreset) {
+    const { project, time, selection, assets } = S();
+    if (!project) return;
+    if (!project.clips.some((c) => c.type === "media")) return S().notify("Add photos or videos first, then add light.");
+    const { clips, id } = addLightLayer(project, assets, preset, lightSpan(project, time, selection));
+    S().update((d) => {
+      d.clips = clips as typeof d.clips;
+    });
+    S().select([id]);
+  },
+
+  /** One of the reference looks (window sun, dark rim, golden smoke, text ending). */
+  addLook(look: LookPreset) {
+    const { project, time, selection, assets } = S();
+    if (!project) return;
+    if (!project.clips.some((c) => c.type === "media")) return S().notify("Add photos or videos first.");
+    const { clips, id } = addLookLayer(project, assets, look, lightSpan(project, time, selection));
+    S().update((d) => {
+      d.clips = clips as typeof d.clips;
+    });
+    S().select([id]);
+    if (look.ending) S().notify("Ending card added over the last 2 seconds. Tap the text to change it.", "ok");
   },
 
   /** An effect on every beat that has none on the Beat FX row ("match": follows the music). */

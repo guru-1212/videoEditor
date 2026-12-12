@@ -32,7 +32,10 @@ import { useMyTemplates } from "@/lib/client/user-templates";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { BuildUpMode, ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
 import type { FillKind } from "@/lib/engine/beat-fill";
-import { transitionScene } from "@/lib/client/demo";
+import { lightScene, transitionScene } from "@/lib/client/demo";
+import { FEEL_IDS, FEELS, lightsOn, speedOn } from "@/lib/engine/feel";
+import { ATMOS_PRESETS, LIGHT_PRESETS, LOOK_PRESETS, type LightGroup } from "@/lib/engine/lights";
+import type { LightSpec } from "@/lib/engine/types";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
@@ -603,6 +606,24 @@ function StyleTab() {
             ]}
           />
         </Field>
+        <Field help="feel" label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
+          <div className="grid grid-cols-3 gap-1.5" data-feel-picker>
+            {FEEL_IDS.map((f) => (
+              <button
+                key={f}
+                type="button"
+                data-feel={f}
+                aria-pressed={(st.feel ?? "auto") === f}
+                onClick={() => set((s) => void (s.feel = f))}
+                className={cn("rounded-md border px-1.5 py-1.5 text-[11px] transition-colors", (st.feel ?? "auto") === f ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg")}
+              >
+                {FEELS[f].label}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Toggle label="Light effects from the music (build-ups, drops, calm parts)" checked={lightsOn(st)} onChange={(v) => set((s) => void (s.autoLights = v))} />
+        <Toggle label="Speed edits on videos (slow motion, speed ramps, freeze on the drop)" checked={speedOn(st)} onChange={(v) => set((s) => void (s.autoSpeed = v))} />
         <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
         <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
         <Field help="buildups" label="On build-ups (drum rolls, rising sound before the drop)" hint="orange on the Beats row">
@@ -798,6 +819,7 @@ function EffectsTab() {
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Nothing selected: applies to the whole reel."}</p>
         <LookGrid value="" onPick={(l) => cmd.applyLook(l)} marks={media.length ? countBy(media, (c) => c.look) : { [wholeLook]: 1 }} of={media.length || 1} />
       </Section>
+      <LightsSection />
       <Section help="fill-beats" title="Fill missing beats">
         <FillBeats />
       </Section>
@@ -813,6 +835,67 @@ function EffectsTab() {
         </div>
       </Section>
     </>
+  );
+}
+
+const LIGHT_GROUPS: { id: LightGroup; title: string }[] = [
+  { id: "natural", title: "Natural light" },
+  { id: "cinematic", title: "Cinematic light" },
+  { id: "neon", title: "Neon" },
+];
+
+function LightTile({ preset, onPick, id, still = 1.4 }: { preset: { label: string; light: LightSpec; intensity?: number }; onPick: () => void; id: string; still?: number }) {
+  return (
+    <button type="button" onClick={onPick} className="group relative text-left" data-light-preset={id}>
+      <ScenePreview id={`lp-light-${id}`} build={() => lightScene(preset.light, preset.intensity ?? 1, LIGHT_IMAGE[preset.light.kind] ?? 0)} width={84} height={112} still={still} className="ring-1 ring-line transition group-hover:ring-accent" />
+      <p className="mt-1 truncate text-[10px] text-muted group-hover:text-fg">{preset.label}</p>
+    </button>
+  );
+}
+
+/** Demo photo per light kind (darker pictures show neon and rim light better). */
+const LIGHT_IMAGE: Partial<Record<LightSpec["kind"], number>> = { neon: 2, rim: 2, border: 2, rgb: 2, pulse: 2, silhouette: 3, back: 3, dark: 1 };
+
+function LightsSection() {
+  const selCount = useEditor((s) => s.selection.length);
+  const layers = useEditor((s) => s.project?.clips.filter((c) => c.fx?.kind === "light").length ?? 0);
+  return (
+    <Section help="lights" title="Light & atmosphere">
+      <p className="-mt-1 text-[11px] text-muted">
+        {selCount ? "Adds over the selected photos." : "Adds over the photo at the playhead."} Tap another to switch it. Every value can be changed after: tap the yellow layer on the Light row.
+        {layers > 0 && ` ${layers} on the timeline.`}
+      </p>
+      <p className="pt-1 text-[11px] font-medium text-fg">Looks from the reference reel</p>
+      <div className="grid grid-cols-2 gap-2" data-look-presets>
+        {LOOK_PRESETS.map((l) => (
+          <button key={l.id} type="button" data-look-preset={l.id} onClick={() => cmd.addLook(l)} className="flex items-center gap-2 rounded-lg border border-line bg-panel-2 p-1.5 text-left hover:border-accent/60">
+            <ScenePreview id={`lp-look-${l.id}`} build={() => lightScene(l.light, l.intensity, l.id === "darkRim" ? 2 : l.id === "goldenSmoke" ? 3 : 0)} width={36} height={56} still={1.4} className="shrink-0 rounded ring-1 ring-line" />
+            <span className="min-w-0">
+              <span className="block truncate text-[11px] font-medium text-fg">{l.label}</span>
+              <span className="line-clamp-2 block text-[10px] text-faint">{l.description}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {LIGHT_GROUPS.map((g) => (
+        <div key={g.id} className="space-y-1.5 pt-1">
+          <p className="text-[11px] font-medium text-fg">{g.title}</p>
+          <div className="grid grid-cols-3 gap-2">
+            {LIGHT_PRESETS.filter((p) => p.group === g.id).map((p) => (
+              <LightTile key={p.id} id={p.id} preset={p} onPick={() => cmd.addLight(p)} />
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="space-y-1.5 pt-1">
+        <p className="text-[11px] font-medium text-fg">Atmosphere</p>
+        <div className="grid grid-cols-3 gap-2">
+          {ATMOS_PRESETS.map((p) => (
+            <LightTile key={p.id} id={p.id} preset={p} onPick={() => cmd.addLight(p)} />
+          ))}
+        </div>
+      </div>
+    </Section>
   );
 }
 

@@ -26,6 +26,7 @@ import {
   trackBeats,
 } from "./rhythm";
 import { findRolls } from "../../engine/buildups";
+import { detectBassHits, markBassBeats } from "./bass";
 import { buildSections, energyBoundaries, mergeBoundaries, MIN_SECTION_S, segmentBoundaries, snapToDownbeats, type Section } from "./sections";
 
 export const SCHEMA_VERSION = 1;
@@ -182,6 +183,8 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
       type: s >= strongThr || isDown ? "strong" : "weak",
     };
   });
+  const bass = detectBassHits(feat, sensitivity);
+  const beatsWithBass = markBassBeats(beatList, bass);
   const downbeats = beatList.filter((b) => b.isDownbeat).map((b) => b.time);
 
   report(75, "Computing tempo curve");
@@ -212,10 +215,11 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
   report(100, "Done");
   return result({
     rolls,
+    bass,
     bpm: pyRound(bpm, 1),
     bpmConfidence: r3(confidence),
     meter,
-    beats: beatList,
+    beats: beatsWithBass,
     downbeats,
     onsets,
     tempoCurve,

@@ -7,11 +7,12 @@ import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
 import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
-import { ASPECT_RATIOS, type AspectRatio, type ReelLength } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength } from "@/lib/engine/types";
+import { FEEL_IDS, FEELS } from "@/lib/engine/feel";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { Button, cn, Field, Progress, Segmented, Spinner, TextInput, Toggle } from "@/components/ui";
+import { Button, cn, Field, Progress, Segmented, Select, Spinner, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS, SONG_PARTS, StylePicker } from "./LeftPanel";
 import { getTextTemplate, templateValues } from "@/lib/engine/text-templates";
 import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
@@ -460,6 +461,9 @@ function StepDetails() {
               { value: "shuffle", label: "Shuffle" },
             ]}
           />
+        </Field>
+        <Field label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
+          <Select<Feel> aria-label="Feel" value={st.feel ?? "auto"} options={FEEL_IDS.map((f) => ({ value: f, label: FEELS[f].label }))} onChange={(v) => S().update((d) => void (d.style.feel = v))} />
         </Field>
         <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
         <Toggle label="Best moments — use the most interesting part of each video" checked={st.smartMoments !== false} onChange={(v) => S().update((d) => void (d.style.smartMoments = v))} />
