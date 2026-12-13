@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.25",
+    title: "Beats by instrument and loudness",
+    items: [
+      {
+        id: "25-beat-colours",
+        title: "Coloured beats: which instrument, how loud",
+        what: "The app now listens for which instrument hits on each beat and how loud it is. On the Beats row the dot shows the instrument (blue = kick / bass, pink = snare / clap, white = hi-hat) and the line's colour shows the loudness (red = loud, yellow = medium, green = soft). Songs added before: analyse the song again (Media & style › Music › Beat analysis, or the button in Effects).",
+        test: ["Create a reel with a song (or analyse an older song again).", "Timeline › Beats row: lines are red, yellow or green, with blue, pink or white dots on top."],
+        help: "beat-sounds",
+      },
+      {
+        id: "25-beat-groups",
+        title: "Effects and transitions on one instrument's beats",
+        what: "Media & style › Effects › “Effects by instrument & loudness”: pick Kick, Snare, Hi-hat, Loud, Medium or Soft, pick an effect (Flash, Zoom, Shake…) and add it on all those beats at once. The list under it puts a transition on every cut that lands on those beats. Beats that already have an effect keep it.",
+        test: [
+          "Effects › Effects by instrument & loudness › tap Snare › Flash › “Add Flash on N snare beats”.",
+          "Play: a flash on every snare hit.",
+          "Tap Loud › in the list pick Zoom in: the cuts on loud beats get a zoom-in transition.",
+        ],
+        help: "beat-sounds",
+      },
+    ],
+  },
+  {
     version: "1.0.24",
     title: "Select the whole row, bigger time row",
     items: [

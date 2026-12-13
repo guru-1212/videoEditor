@@ -37,7 +37,8 @@ import { FX_KINDS } from "@/lib/engine/labels";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { moveClip, snap, snapPoints, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS } from "@/lib/engine/transitions";
-import type { Asset, Clip, Project, Track } from "@/lib/engine/types";
+import type { Asset, BeatInstrument, Clip, Project, Track } from "@/lib/engine/types";
+import { BEAT_GROUPS, levelTier } from "@/lib/engine/beat-fill";
 import { cn, IconButton, Menu, Tip } from "@/components/ui";
 import { useIsMobile } from "@/lib/client/media-query";
 import { usePrefs } from "@/lib/client/prefs";
@@ -954,21 +955,34 @@ function BeatLane({
               key={b.id}
               onPointerDown={(e) => onBeatDown(e, b)}
               data-bass={b.bass ? "" : undefined}
-              title={`${b.downbeat ? "Downbeat" : "Beat"}${b.bass ? " · bass hit" : ""} · ${b.t.toFixed(2)}s${b.locked ? " · locked" : ""}${b.manual ? " · manual" : ""}`}
+              data-inst={b.inst}
+              data-level={levelTier(b.level) ?? undefined}
+              title={`${b.downbeat ? "Downbeat" : "Beat"}${b.inst ? ` · ${INST_LABEL[b.inst]}` : b.bass ? " · bass hit" : ""}${levelTier(b.level) ? ` · ${levelTier(b.level)}` : ""} · ${b.t.toFixed(2)}s${b.locked ? " · locked" : ""}${b.manual ? " · manual" : ""}`}
               className="absolute bottom-0 -ml-[3px] w-[7px] cursor-ew-resize touch-none pointer-coarse:-ml-[8px] pointer-coarse:w-[17px]"
               style={{ left: t * zoom, height: b.downbeat ? 18 : 11 }}
             >
               <div
-                className={cn("mx-auto h-full rounded-t-sm", b.downbeat ? "w-[3px]" : "w-[2px]", selected ? "bg-accent-2" : b.locked ? "bg-[#ff6b9d]" : "bg-beat")}
-                style={{ opacity: selected ? 1 : 0.35 + b.strength * 0.65 }}
+                className={cn("mx-auto h-full rounded-t-sm", b.downbeat ? "w-[3px]" : "w-[2px]", selected ? "bg-accent-2" : b.locked ? "bg-[#ff6b9d]" : levelTier(b.level) ? "" : "bg-beat")}
+                // Loudness: red = loud, yellow = medium, green = soft (songs analysed before: yellow as before).
+                style={{
+                  opacity: selected ? 1 : levelTier(b.level) ? 0.95 : 0.35 + b.strength * 0.65,
+                  ...(!selected && !b.locked && levelTier(b.level) ? { backgroundColor: LEVEL_COLOR[levelTier(b.level)!] } : {}),
+                }}
               />
-              {b.bass && <div className="pointer-events-none absolute -top-[5px] left-1/2 h-[5px] w-[5px] -translate-x-1/2 rounded-full bg-[#38bdf8]" />}
+              {/* Instrument: blue = kick / bass, pink = snare / clap, white = hi-hat. */}
+              {(b.inst || b.bass) && (
+                <div className="pointer-events-none absolute -top-[5px] left-1/2 h-[5px] w-[5px] -translate-x-1/2 rounded-full" style={{ backgroundColor: INST_COLOR[b.inst ?? "kick"] }} />
+              )}
             </div>
           );
         })}
     </div>
   );
 }
+
+const INST_LABEL: Record<BeatInstrument, string> = { kick: "kick / bass", snare: "snare / clap", hat: "hi-hat" };
+const INST_COLOR: Record<BeatInstrument, string> = Object.fromEntries(BEAT_GROUPS.slice(0, 3).map((g) => [g.id, g.color])) as Record<BeatInstrument, string>;
+const LEVEL_COLOR: Record<"loud" | "medium" | "soft", string> = Object.fromEntries(BEAT_GROUPS.slice(3).map((g) => [g.id, g.color])) as Record<"loud" | "medium" | "soft", string>;
 
 /** Make a row small or big (remembered on this device). */
 function setRowSize(id: string, size: "small" | "big") {

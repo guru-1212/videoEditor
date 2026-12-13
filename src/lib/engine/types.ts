@@ -536,7 +536,14 @@ export interface AnalysisBeat {
   type: "strong" | "weak";
   /** Lands on a bass hit (kick / 808). Missing in analyses made before. */
   bass?: boolean;
+  /** The instrument that hits on this beat (estimated). Missing in analyses made before. */
+  inst?: BeatInstrument;
+  /** Loudness among the song's beats: 0 softest … 1 loudest. Missing in analyses made before. */
+  level?: number;
 }
+
+/** Kick drum / 808 (low), snare / clap (middle), hi-hat / cymbal (high). */
+export type BeatInstrument = "kick" | "snare" | "hat";
 
 export interface AnalysisSection {
   start: number;
@@ -577,6 +584,10 @@ export interface BeatMarker {
   manual: boolean;
   /** On a bass hit. */
   bass?: boolean;
+  /** The instrument that hits on this beat (estimated). */
+  inst?: BeatInstrument;
+  /** Loudness among the song's beats: 0 softest … 1 loudest. */
+  level?: number;
 }
 
 /* ------------------------------------------------------------------ */

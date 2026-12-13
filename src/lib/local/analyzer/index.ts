@@ -27,6 +27,7 @@ import {
 } from "./rhythm";
 import { findRolls } from "../../engine/buildups";
 import { detectBassHits, markBassBeats } from "./bass";
+import { beatSounds } from "./instruments";
 import { buildSections, energyBoundaries, mergeBoundaries, MIN_SECTION_S, segmentBoundaries, snapToDownbeats, type Section } from "./sections";
 
 export const SCHEMA_VERSION = 1;
@@ -184,7 +185,10 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
     };
   });
   const bass = detectBassHits(feat, sensitivity);
-  const beatsWithBass = markBassBeats(beatList, bass);
+  const marked = markBassBeats(beatList, bass);
+  // Which instrument hits on each beat, and how loud it is.
+  const sounds = beatSounds(feat, melDb, marked);
+  const beatsWithBass = marked.map((b, i) => ({ ...b, ...sounds[i] }));
   const downbeats = beatList.filter((b) => b.isDownbeat).map((b) => b.time);
 
   report(75, "Computing tempo curve");

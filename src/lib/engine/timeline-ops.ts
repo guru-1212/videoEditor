@@ -7,7 +7,7 @@ import { kfId, scaleKeyframes, sliceKeyframes, sourceTimeAt } from "./keyframes"
 import { uid } from "./project";
 import { Rng } from "./random";
 import { TRANSITIONS } from "./transitions";
-import type { AnimProp, Asset, Clip, KeyframeMap, TransitionSpec, TransitionType } from "./types";
+import type { AnimProp, Asset, BeatInstrument, Clip, KeyframeMap, TransitionSpec, TransitionType } from "./types";
 
 export const MIN_CLIP = 0.1;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -380,11 +380,13 @@ export interface TimelineBeat {
   manual: boolean;
   /** On a bass hit. */
   bass?: boolean;
+  inst?: BeatInstrument;
+  level?: number;
 }
 
 /** Beat markers mapped from song time onto the timeline (through the music clip's offset). */
 export function timelineBeats(project: {
-  beats: { id: string; time: number; strength: number; downbeat: boolean; locked: boolean; manual: boolean; bass?: boolean }[];
+  beats: { id: string; time: number; strength: number; downbeat: boolean; locked: boolean; manual: boolean; bass?: boolean; inst?: BeatInstrument; level?: number }[];
   clips: Clip[];
   audioAssetId: string | null;
   generation: { songStart: number } | null;
@@ -397,7 +399,17 @@ export function timelineBeats(project: {
   for (const b of project.beats) {
     const t = r3(b.time + offset);
     if (t < 0 || t < lo - 1e-3 || t > hi + 1e-3) continue;
-    out.push({ id: b.id, t, strength: b.strength, downbeat: b.downbeat, locked: b.locked, manual: b.manual, ...(b.bass ? { bass: true } : {}) });
+    out.push({
+      id: b.id,
+      t,
+      strength: b.strength,
+      downbeat: b.downbeat,
+      locked: b.locked,
+      manual: b.manual,
+      ...(b.bass ? { bass: true } : {}),
+      ...(b.inst ? { inst: b.inst } : {}),
+      ...(b.level != null ? { level: b.level } : {}),
+    });
   }
   return out;
 }

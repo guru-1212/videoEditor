@@ -3,7 +3,7 @@
  * Editing commands shared by the toolbar, context menus and keyboard shortcuts.
  * Each reads the current state, applies a pure timeline operation and commits one undo step.
  */
-import { fillMissingBeats, type FillKind } from "@/lib/engine/beat-fill";
+import { BEAT_GROUPS, cutsOnBeats, fillMissingBeats, inBeatGroup, type BeatGroup, type FillKind } from "@/lib/engine/beat-fill";
 import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { valueAt } from "@/lib/engine/keyframes";
@@ -482,6 +482,46 @@ export const cmd = {
     });
     S().notify(`Added ${add.length} effect${add.length === 1 ? "" : "s"} on the empty beats. Undo removes them all.`, "ok");
     return add.length;
+  },
+
+  /** An effect on every beat of a group (e.g. all kick beats, or all loud beats) that has none yet. */
+  effectsOnBeatGroup(group: BeatGroup, kind: FillKind = "match") {
+    const p = S().project;
+    if (!p) return 0;
+    const add = fillMissingBeats(p, kind, (b) => inBeatGroup(b, group));
+    const name = BEAT_GROUPS.find((g) => g.id === group)?.label.toLowerCase() ?? group;
+    if (!add.length) {
+      S().notify(`Every ${name} beat already has an effect (or there are none in the reel).`);
+      return 0;
+    }
+    S().update((d) => {
+      d.clips.push(...add);
+    });
+    S().notify(`Added ${add.length} effect${add.length === 1 ? "" : "s"} on the ${name} beats. Undo removes them all.`, "ok");
+    return add.length;
+  },
+
+  /** A transition on every cut that lands on a beat of the group. */
+  transitionOnBeatGroup(group: BeatGroup, type: TransitionType) {
+    const p = S().project;
+    if (!p) return 0;
+    const ids = cutsOnBeats(p, group);
+    const name = BEAT_GROUPS.find((g) => g.id === group)?.label.toLowerCase() ?? group;
+    if (!ids.length) {
+      S().notify(`No cut lands on a ${name} beat.`);
+      return 0;
+    }
+    cmd.setTransition(type, ids);
+    S().notify(`${TRANSITIONS[type].label} on ${ids.length} cut${ids.length === 1 ? "" : "s"} that land on ${name} beats.`, "ok");
+    return ids.length;
+  },
+
+  /** Highlight a group's beats on the Beats row. */
+  selectBeatGroup(group: BeatGroup) {
+    const p = S().project;
+    if (!p) return;
+    const ids = new Set(p.beats.filter((b) => inBeatGroup(b, group)).map((b) => b.id));
+    S().set({ selectedBeats: [...ids], selection: [] });
   },
 
   /** Growing shake + zoom from `start` to `end` (a build-up), with nothing else on the Beat FX row there. */

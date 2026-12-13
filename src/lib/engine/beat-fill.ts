@@ -5,10 +5,51 @@
  */
 import { findBuildUps, type BuildUp } from "./buildups";
 import { makeClip, TRACK_IDS } from "./project";
-import { timelineBeats, timelineEnd } from "./timeline-ops";
+import { timelineBeats, timelineEnd, type TimelineBeat } from "./timeline-ops";
 import type { Clip, FxKind, Project } from "./types";
 
 export type FillKind = "match" | "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "strobe";
+
+/** Beats picked by what they sound like: an instrument, or how loud they are. */
+export type BeatGroup = "kick" | "snare" | "hat" | "loud" | "medium" | "soft";
+
+export const BEAT_GROUPS: { id: BeatGroup; label: string; short: string; color: string }[] = [
+  { id: "kick", label: "Kick / bass", short: "Kick", color: "#38bdf8" },
+  { id: "snare", label: "Snare / clap", short: "Snare", color: "#f472b6" },
+  { id: "hat", label: "Hi-hat", short: "Hi-hat", color: "#e5e7eb" },
+  { id: "loud", label: "Loud", short: "Loud", color: "#ef4444" },
+  { id: "medium", label: "Medium", short: "Medium", color: "#facc15" },
+  { id: "soft", label: "Soft", short: "Soft", color: "#22c55e" },
+];
+
+/** Loudness band of a beat (red / yellow / green on the Beats row); null for songs analysed before. */
+export function levelTier(level: number | undefined): "loud" | "medium" | "soft" | null {
+  if (level == null) return null;
+  return level >= 0.67 ? "loud" : level >= 0.34 ? "medium" : "soft";
+}
+
+export function inBeatGroup(b: Pick<TimelineBeat, "inst" | "level">, g: BeatGroup): boolean {
+  return g === "kick" || g === "snare" || g === "hat" ? b.inst === g : levelTier(b.level) === g;
+}
+
+/** True when the song's analysis knows instruments and loudness (songs analysed from 1.0.25 on). */
+export function hasBeatSounds(project: Pick<Project, "beats">): boolean {
+  return project.beats.some((b) => b.level != null);
+}
+
+/** The reel's beats in a group (timeline time, inside the reel). */
+export function beatsInGroup(project: Project, g: BeatGroup): TimelineBeat[] {
+  const reelEnd = timelineEnd(project.clips.filter((c) => c.trackId === TRACK_IDS.main));
+  return timelineBeats(project).filter((b) => b.t >= 0 && b.t < reelEnd - 0.05 && inBeatGroup(b, g));
+}
+
+/** Photos/videos on Main whose cut lands on a beat of the group (not the very first one). */
+export function cutsOnBeats(project: Project, g: BeatGroup): string[] {
+  const ts = beatsInGroup(project, g).map((b) => b.t);
+  return project.clips
+    .filter((c) => c.trackId === TRACK_IDS.main && c.type === "media" && c.start > 0.05 && ts.some((t) => Math.abs(t - c.start) <= 0.06))
+    .map((c) => c.id);
+}
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -47,11 +88,17 @@ function hitLength(kind: FxKind, period: number): number {
   }
 }
 
-export function fillMissingBeats(project: Project, kind: FillKind = "match"): Clip[] {
+/**
+ * `only`: just these beats (e.g. the kick beats); build-ups are then left alone.
+ */
+export function fillMissingBeats(project: Project, kind: FillKind = "match", only?: (b: TimelineBeat) => boolean): Clip[] {
   const a = project.analysis;
   const reelEnd = timelineEnd(project.clips.filter((c) => c.trackId === TRACK_IDS.main));
   if (!a || reelEnd <= 0) return [];
-  const beats = timelineBeats(project).filter((b) => b.t >= 0.05 && b.t < reelEnd - 0.1);
+  const all = timelineBeats(project).filter((b) => b.t >= 0.05 && b.t < reelEnd - 0.1);
+  // Hit lengths still use the gap to the next beat of the song, not the next beat of the group.
+  const nextOf = new Map(all.map((b, i) => [b.id, all[i + 1]?.t ?? b.t + 0.5]));
+  const beats = only ? all.filter(only) : all;
   if (!beats.length) return [];
   const off = songOffset(project);
   const vals = a.energy.values;
@@ -70,7 +117,7 @@ export function fillMissingBeats(project: Project, kind: FillKind = "match"): Cl
   };
 
   // Build-ups first, so the beats inside them are covered by the growing shake.
-  if (kind === "match") {
+  if (kind === "match" && !only) {
     const mode = project.style.buildUps && project.style.buildUps !== "auto" && project.style.buildUps !== "off" ? project.style.buildUps : "both";
     for (const b of projectBuildUps(project)) {
       const s = Math.max(0, b.start);
@@ -81,9 +128,9 @@ export function fillMissingBeats(project: Project, kind: FillKind = "match"): Cl
   }
 
   let strongCount = 0;
-  beats.forEach((b, i) => {
+  beats.forEach((b) => {
     if (covered(b.t)) return;
-    const next = beats[i + 1]?.t ?? b.t + 0.5;
+    const next = nextOf.get(b.id) ?? b.t + 0.5;
     const period = Math.max(0.15, next - b.t);
     const strong = b.downbeat || b.strength >= 0.7;
     const e = energy(b.t);

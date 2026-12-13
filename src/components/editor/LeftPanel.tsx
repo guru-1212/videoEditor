@@ -31,7 +31,7 @@ import { applyStyleChoice, PLAIN_STYLE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/
 import { useMyTemplates } from "@/lib/client/user-templates";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { BuildUpMode, ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
-import type { FillKind } from "@/lib/engine/beat-fill";
+import { BEAT_GROUPS, beatsInGroup, cutsOnBeats, fillMissingBeats, hasBeatSounds, inBeatGroup, type BeatGroup, type FillKind } from "@/lib/engine/beat-fill";
 import { lightScene, transitionScene } from "@/lib/client/demo";
 import { FEEL_IDS, FEELS, lightsOn, speedOn } from "@/lib/engine/feel";
 import { ATMOS_PRESETS, LIGHT_PRESETS, LOOK_PRESETS, type LightGroup } from "@/lib/engine/lights";
@@ -43,7 +43,7 @@ import { captionClips, type CaptionSource } from "@/lib/editor/commands";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
+import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, Segmented, Select, Slider, Spinner, TextInput, Tip, Toggle } from "@/components/ui";
 import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
@@ -757,6 +757,82 @@ function FillBeats() {
   );
 }
 
+/** Pick beats by instrument (kick, snare, hi-hat) or loudness, then put an effect or a transition on them. */
+function BeatSounds() {
+  const project = useEditor((s) => s.project);
+  const [group, setGroup] = useState<BeatGroup>("kick");
+  const [kind, setKind] = useState<FillKind>("zoomPunch");
+  const info = useMemo(() => {
+    if (!project?.analysis || !project.beats.length) return null;
+    if (!hasBeatSounds(project)) return { known: false as const };
+    const counts = Object.fromEntries(BEAT_GROUPS.map((g) => [g.id, beatsInGroup(project, g.id).length])) as Record<BeatGroup, number>;
+    // Beats that already have an effect keep it: count only the ones that will get one.
+    const free = fillMissingBeats(project, kind, (b) => inBeatGroup(b, group)).length;
+    return { known: true as const, counts, free, cuts: cutsOnBeats(project, group).length };
+  }, [project, group, kind]);
+  if (!info) return <p className="text-[11px] text-faint">Add a song first.</p>;
+  if (!info.known)
+    return (
+      <div className="space-y-1.5" data-beat-sounds="old">
+        <p className="text-[11px] text-muted">This song was analysed before instruments were added. Analyse it again to see kick, snare and hi-hat beats.</p>
+        <Button size="sm" className="w-full" icon={<RefreshCw size={13} />} onClick={() => void S().analyze()}>
+          Analyse the song again
+        </Button>
+      </div>
+    );
+  const n = info.counts[group];
+  const g = BEAT_GROUPS.find((x) => x.id === group)!;
+  const kindLabel = FILL_OPTIONS.find((o) => o.value === kind)?.label ?? "";
+  return (
+    <div className="space-y-2" data-beat-sounds>
+      <p className="text-[10px] text-faint">On the Beats row: the dot is the instrument, the line&rsquo;s colour is how loud the beat is.</p>
+      <div className="grid grid-cols-3 gap-1">
+        {BEAT_GROUPS.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            data-beat-group={g.id}
+            onClick={() => {
+              setGroup(g.id);
+              cmd.selectBeatGroup(g.id);
+            }}
+            className={cn("flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[11px]", group === g.id ? "bg-fx/25 text-fg ring-1 ring-fx/60" : "bg-panel-3 text-muted hover:text-fg")}
+          >
+            <span className={cn("shrink-0", g.id === "kick" || g.id === "snare" || g.id === "hat" ? "h-2 w-2 rounded-full" : "h-3 w-1 rounded-sm")} style={{ backgroundColor: g.color }} />
+            <span className="min-w-0 flex-1 truncate" title={g.label}>
+              {g.short}
+            </span>
+            <span className="text-[10px] tabular-nums text-faint">{info.counts[g.id]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {FILL_OPTIONS.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            data-beat-sound-kind={o.value}
+            onClick={() => setKind(o.value)}
+            className={cn("rounded-md px-2 py-1 text-[11px]", kind === o.value ? "bg-fx/25 text-fg ring-1 ring-fx/60" : "bg-panel-3 text-muted hover:text-fg")}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <Button size="sm" variant="primary" className="w-full" data-beat-sound-go disabled={!info.free} onClick={() => cmd.effectsOnBeatGroup(group, kind)}>
+        {!n ? `No ${g.short.toLowerCase()} beats in the reel` : info.free ? `${kindLabel === "Match the music" ? "Add effects" : `Add ${kindLabel}`} on ${info.free} ${g.short.toLowerCase()} beat${info.free === 1 ? "" : "s"}` : `All ${g.short.toLowerCase()} beats have an effect`}
+      </Button>
+      {n > info.free && info.free > 0 && <p className="-mt-1 text-[10px] text-faint">{n - info.free} of the {n} already have an effect and keep it.</p>}
+      <Select
+        value=""
+        options={[{ value: "", label: info.cuts ? `Transition on the ${info.cuts} cut${info.cuts === 1 ? "" : "s"} on these beats…` : "No cut lands on these beats" }, ...TRANSITION_TYPES.filter((t) => t !== "cut").map((t) => ({ value: t, label: TRANSITIONS[t].label }))]}
+        onChange={(v) => v && cmd.transitionOnBeatGroup(group, v as (typeof TRANSITION_TYPES)[number])}
+      />
+      <p className="text-[10px] text-faint">Beats that already have an effect keep it. Instruments are guessed from the sound, so a few beats can be off.</p>
+    </div>
+  );
+}
+
 function useSelectedMedia() {
   const project = useEditor((s) => s.project);
   const selection = useEditor((s) => s.selection);
@@ -829,6 +905,9 @@ function EffectsTab() {
       <LightsSection />
       <Section help="fill-beats" title="Fill missing beats">
         <FillBeats />
+      </Section>
+      <Section help="beat-sounds" title="Effects by instrument & loudness">
+        <BeatSounds />
       </Section>
       <Section help="beat-fx" title="Beat effects at playhead">
         <div className="grid grid-cols-2 gap-1.5">
