@@ -515,7 +515,7 @@ function StyleGrid({ ids, value, onChange, compact }: { ids: (StyleId | "auto")[
               type="button"
               onClick={() => onChange(id)}
               className={cn(
-                "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                "flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
                 value === id ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:border-line-2 hover:text-fg",
               )}
             >

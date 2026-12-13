@@ -18,6 +18,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.21",
+    title: "Pick a style fits the phone",
+    items: [
+      {
+        id: "21-style-step",
+        title: "Pick a style (guided setup) fixed on phones",
+        what: "Picking a style with a long description used to squeeze the list until only the colour dots showed. Now on phones a small preview with the style's name and description sits on top, and the full list stays readable below. On bigger screens the description wraps under the preview.",
+        test: [
+          "Create a reel › go to step 5 “Pick a style”.",
+          "Tap “One take (uncut)” or “Before → After” (long descriptions): the list below keeps its full width and all names stay readable.",
+          "The small preview on top plays the picked style.",
+        ],
+      },
+    ],
+  },
+  {
     version: "1.0.19",
     title: "Share from the gallery",
     items: [

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Download, Film, 
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
+import { useMediaQuery } from "@/lib/client/media-query";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
@@ -354,16 +355,28 @@ function StepStyle() {
   const project = useEditor((s) => s.project)!;
   const id = project.style.presetId;
   const preview = id === "auto" ? "dynamic" : id;
+  // Phones: a small preview with its text beside it, above a full-width list. Wider screens:
+  // the list with the preview beside it. Either way the preview's column is exactly as wide as
+  // the preview, so a long description wraps under it instead of squeezing the list.
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const pw = narrow ? 96 : 150;
+  const name = id === "auto" ? "Auto" : styleOf(preview, project.style.custom).name;
+  const about = id === "auto" ? "Picks a style from the song’s tempo and energy" : styleOf(preview, project.style.custom).description;
   return (
     <>
       <Hero icon={<Wand2 size={20} />} title="Pick a style" text="Styles set the pacing, camera motion, transitions, colour and beat effects. Auto chooses from the song’s tempo and energy." />
-      <div className="flex gap-6">
-        <div className="flex-1">
-          <StylePicker value={id} onChange={(v) => S().update((d) => applyStyleChoice(d.style, v))} />
+      <div className="flex flex-col gap-4 sm:flex-row-reverse sm:items-start sm:gap-6">
+        <div className="flex items-center gap-3 rounded-xl bg-panel-2 p-2 sm:shrink-0 sm:flex-col sm:items-stretch sm:bg-transparent sm:p-0 sm:text-center" style={{ width: narrow ? undefined : pw }} data-style-preview>
+          <div className="shrink-0 overflow-hidden rounded-lg" style={{ width: pw }}>
+            <ScenePreview key={`${preview}:${project.style.textTemplate}:${pw}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : name, project.style.textTemplate ?? "none", {}, project.style.custom)} width={pw} height={Math.round((pw * 16) / 9)} autoplay />
+          </div>
+          <div className="min-w-0 flex-1 sm:flex-none">
+            <p className="text-sm font-semibold sm:hidden">{name}</p>
+            <p className="break-words text-[11px] leading-snug text-muted sm:mt-1">{about}</p>
+          </div>
         </div>
-        <div className="shrink-0 text-center">
-          <ScenePreview key={`${preview}:${project.style.textTemplate}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : styleOf(preview, project.style.custom).name, project.style.textTemplate ?? "none", {}, project.style.custom)} width={150} height={266} autoplay />
-          <p className="mt-2 text-[11px] text-muted">{id === "auto" ? "Auto picks per song" : styleOf(preview, project.style.custom).description}</p>
+        <div className="min-w-0 flex-1" data-style-list>
+          <StylePicker value={id} onChange={(v) => S().update((d) => applyStyleChoice(d.style, v))} />
         </div>
       </div>
     </>
