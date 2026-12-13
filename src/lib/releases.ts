@@ -18,6 +18,37 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.22",
+    title: "Listen to your song, take songs from Instagram links",
+    items: [
+      {
+        id: "22-song-listen",
+        title: "Listen to the song right after adding it",
+        what: "In the guided setup (step 2, Music) and in Media & style › Music, a player appears under the song so you can check it's the right one before going on.",
+        test: ["Create a reel › step 2 › add a song.", "Tap ▶ under the song name: it plays. Pause and drag to skip around."],
+        help: "song-listen",
+      },
+      {
+        id: "22-song-link",
+        title: "Song from an Instagram link",
+        what: "Paste an Instagram reel link (YouTube works too) where you add the song and tap “Get song”. The app downloads the reel, keeps only the music and uses it as the song for your reel. Works in the Android app.",
+        test: [
+          "In Instagram, tap Share › Copy link on a reel.",
+          "Create a reel › step 2 › paste the link in “Take the song from an Instagram link” › Get song.",
+          "When it finishes the song shows with a player; Next goes on to the beat detection as usual.",
+        ],
+        help: "song-link",
+      },
+      {
+        id: "22-song-save",
+        title: "Save the song to your phone",
+        what: "“Save song to phone” under the player saves the song in Music › Reel Studio. Music is not shown in the photo gallery: open it with your Music or Files app.",
+        test: ["Under the song tap “Save song to phone”.", "Open the Files app › Music › Reel Studio: the song is there and plays."],
+        help: "song-listen",
+      },
+    ],
+  },
+  {
     version: "1.0.21",
     title: "Pick a style fits the phone",
     items: [

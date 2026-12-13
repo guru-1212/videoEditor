@@ -48,6 +48,7 @@ import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor, setUses, UsesBadge } from "./MediaUses";
+import { SongFromLink, SongPlayer } from "./SongTools";
 
 const S = () => useEditor.getState();
 
@@ -362,7 +363,9 @@ function MusicTab() {
             </IconButton>
           </div>
         ) : null}
+        {music && <SongPlayer asset={music} />}
         <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.music} multiple={false} compact title={music ? "Replace music" : "Add a song"} hint={`${FORMATS.audio.label}, or a video: its sound is used`} />
+        <SongFromLink compact />
         <Button size="sm" variant="ghost" className="w-full" icon={<FolderOpen size={13} />} onClick={() => setLibOpen(true)}>
           Choose from library
         </Button>

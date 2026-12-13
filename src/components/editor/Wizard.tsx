@@ -19,6 +19,7 @@ import { getTextTemplate, templateValues } from "@/lib/engine/text-templates";
 import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor } from "./MediaUses";
+import { SongFromLink, SongPlayer } from "./SongTools";
 
 const S = () => useEditor.getState();
 
@@ -211,7 +212,15 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           <Check size={18} className="text-ok" />
         </div>
       )}
+      {music && (
+        <div className="-mt-2 mb-4">
+          <SongPlayer asset={music} />
+        </div>
+      )}
       <DropZone onFiles={(f) => void S().upload(f.slice(0, 1), { asMusic: true, addToProject: false })} accept={ACCEPT.music} multiple={false} title={music ? "Use a different song" : "Drop a song here or click to browse"} hint={`${FORMATS.audio.label}, or a video: its sound is used`} />
+      <div className="mt-3">
+        <SongFromLink compact={!!music} />
+      </div>
       <div className="mt-3 flex items-center gap-3">
         {library.length > 0 && (
           <Button variant="ghost" size="sm" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>
