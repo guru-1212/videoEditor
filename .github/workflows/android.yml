@@ -120,5 +120,5 @@ jobs:
           body: |
             Download the .apk below on your Android phone and install it.
             Everything runs on the phone: no server, no account, no internet needed.
-            ${{ env.KEYSTORE_BASE64 == '' && 'Debug build (no signing key set): uninstall the previous version before installing this one.' || '' }}
+            ${{ env.KEYSTORE_BASE64 == '' && 'Debug build (no signing key set): uninstall the previous version before installing this one. Use Settings › Back up everything first.' || 'Installs over the previous version (Android says "Update"): your reels, library and templates stay. Coming from a version that said "Debug build"? Uninstall that one once, after Settings › Back up everything.' }}
           files: apk/*.apk

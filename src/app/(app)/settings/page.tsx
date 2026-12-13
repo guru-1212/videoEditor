@@ -5,6 +5,8 @@ import { api } from "@/lib/client/api";
 import { usePrefs } from "@/lib/client/prefs";
 import { STYLES, STYLE_IDS } from "@/lib/engine/styles";
 import type { AspectRatio, ExportQuality, ReelLength, StyleId } from "@/lib/engine/types";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { PhoneData } from "@/components/settings/PhoneData";
 import { Field, Section, Select, Spinner, Toggle } from "@/components/ui";
 
 type Health = { workerOnline: boolean; worker: { python?: string; ffmpeg?: string; lanes?: { name: string; busy: boolean }[]; at?: number } | null; dataDir?: string };
@@ -22,6 +24,7 @@ export default function SettingsPage() {
       <p className="mb-6 text-sm text-muted">Defaults for new reels. Stored in this browser.</p>
 
       <div className="overflow-hidden rounded-xl border border-line bg-panel">
+        {LOCAL_MODE && <PhoneData />}
         <Section title="New reels">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Default style">
