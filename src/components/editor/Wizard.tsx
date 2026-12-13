@@ -20,6 +20,7 @@ import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
+import { MyStylePreview } from "./StylePreview";
 
 const S = () => useEditor.getState();
 
@@ -368,16 +369,21 @@ function StepStyle() {
   // the list with the preview beside it. Either way the preview's column is exactly as wide as
   // the preview, so a long description wraps under it instead of squeezing the list.
   const narrow = useMediaQuery("(max-width: 639px)");
-  const pw = narrow ? 96 : 150;
+  const pw = narrow ? 112 : 150;
+  const ar = ASPECT_RATIOS[project.settings.aspectRatio] ?? ASPECT_RATIOS["9:16"];
+  const ph = Math.round((pw * ar.h) / ar.w);
   const name = id === "auto" ? "Auto" : styleOf(preview, project.style.custom).name;
   const about = id === "auto" ? "Picks a style from the song’s tempo and energy" : styleOf(preview, project.style.custom).description;
+  const demo = (
+    <ScenePreview key={`${preview}:${project.style.textTemplate}:${pw}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : name, project.style.textTemplate ?? "none", {}, project.style.custom)} width={pw} height={Math.round((pw * 16) / 9)} autoplay />
+  );
   return (
     <>
       <Hero icon={<Wand2 size={20} />} title="Pick a style" text="Styles set the pacing, camera motion, transitions, colour and beat effects. Auto chooses from the song’s tempo and energy." />
       <div className="flex flex-col gap-4 sm:flex-row-reverse sm:items-start sm:gap-6">
         <div className="flex items-center gap-3 rounded-xl bg-panel-2 p-2 sm:shrink-0 sm:flex-col sm:items-stretch sm:bg-transparent sm:p-0 sm:text-center" style={{ width: narrow ? undefined : pw }} data-style-preview>
           <div className="shrink-0 overflow-hidden rounded-lg" style={{ width: pw }}>
-            <ScenePreview key={`${preview}:${project.style.textTemplate}:${pw}`} id={`wiz-${preview}-${project.style.textTemplate}`} build={() => styleScene(preview, `wiz-${preview}`, 8, id === "auto" ? "" : name, project.style.textTemplate ?? "none", {}, project.style.custom)} width={pw} height={Math.round((pw * 16) / 9)} autoplay />
+            <MyStylePreview styleId={id} width={pw} height={ph} fallback={demo} />
           </div>
           <div className="min-w-0 flex-1 sm:flex-none">
             <p className="text-sm font-semibold sm:hidden">{name}</p>

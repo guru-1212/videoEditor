@@ -18,6 +18,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.23",
+    title: "See each style with your own photos and song",
+    items: [
+      {
+        id: "23-my-style-preview",
+        title: "Pick a style shows your reel, with your song",
+        what: "In the guided setup's “Pick a style” step, the little preview now uses your own photos and videos, cut on your song's real beats, and your song plays along. Tap another style to see and hear your reel in that style. The 🔊 button on the preview turns the song off or on. If you skipped the song it uses a steady beat; with no photos yet it shows the sample pictures.",
+        test: [
+          "Create a reel › add photos (step 1) › add a song (step 2) › go on to “Pick a style”.",
+          "The preview shows your photos changing on the beat, and your song plays.",
+          "Tap a few styles: the preview restarts in each style. Tap 🔊 to mute it; going to the next step stops the song.",
+        ],
+      },
+    ],
+  },
+  {
     version: "1.0.22",
     title: "Listen to your song, take songs from Instagram links",
     items: [
