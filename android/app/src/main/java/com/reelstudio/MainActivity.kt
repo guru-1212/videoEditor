@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     val links by lazy { LinkDownloads(applicationContext) }
+    val shared by lazy { SharedMedia(applicationContext) }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = fileCallback
@@ -56,6 +57,8 @@ class MainActivity : ComponentActivity() {
             .setDomain(AppAssets.HOST)
             // Reference reels downloaded from a link, for the page to measure.
             .addPathHandler("/${LinkDownloads.DIR}/", WebViewAssetLoader.InternalStoragePathHandler(this, links.dir))
+            // Photos and videos shared to the app from the gallery, for the page to import.
+            .addPathHandler("/${SharedMedia.DIR}/", WebViewAssetLoader.InternalStoragePathHandler(this, shared.dir))
             .addPathHandler("/", AppAssets(this))
             .build()
 
@@ -119,17 +122,28 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        val shared = sharedLink(intent)
-        if (savedInstanceState != null && shared == null) web.restoreState(savedInstanceState)
-        if (shared != null) web.loadUrl(templatePage(shared))
+        // A share is handled once: not again when Android recreates the screen.
+        val page = if (savedInstanceState == null) sharePage(intent) else null
+        if (savedInstanceState != null) web.restoreState(savedInstanceState)
+        if (page != null) web.loadUrl(page)
         else if (web.url == null) web.loadUrl("https://${AppAssets.HOST}/")
     }
 
-    /** A link shared to the app (Share → Reel Studio in YouTube or Instagram): make a template from it. */
+    /** Shared while the app is open: photos/videos from the gallery, or a reel link. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        sharedLink(intent)?.let { web.loadUrl(templatePage(it)) }
+        sharePage(intent)?.let { web.loadUrl(it) }
+    }
+
+    /**
+     * The page for something shared to the app: photos/videos from the gallery go to the home
+     * page, which offers a new reel or a project to add them to; a YouTube / Instagram link goes
+     * to Templates, to make a template from that reel.
+     */
+    private fun sharePage(intent: Intent?): String? {
+        shared.receive(intent)?.let { return "https://${AppAssets.HOST}/?shared=$it" }
+        return sharedLink(intent)?.let { templatePage(it) }
     }
 
     private fun templatePage(link: String) = "https://${AppAssets.HOST}/templates?link=" + Uri.encode(link)

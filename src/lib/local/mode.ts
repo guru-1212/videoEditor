@@ -22,6 +22,10 @@ interface AndroidBridge {
   linkCancel?(id: string): void;
   /** Delete the downloaded files. */
   linkCleanup?(id: string): void;
+  /** Photos/videos shared from the gallery. JSON: { status, total, copied, skipped, message, files: [{ path, name, mime }] }. */
+  sharedStatus?(id: string): string;
+  /** Delete the app's copies of the shared files. */
+  sharedCleanup?(id: string): void;
 }
 
 /** The Android app's bridge (see android/), when running inside it. */

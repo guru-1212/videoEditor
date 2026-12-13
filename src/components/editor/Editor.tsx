@@ -10,6 +10,7 @@ import { ExportDialog } from "./ExportDialog";
 import { Inspector } from "./Inspector";
 import { LeftPanel } from "./LeftPanel";
 import { UsesSheet } from "./MediaUses";
+import { importSharedFromUrl } from "./shared-import";
 import { AskSearch } from "./AskSearch";
 import { Notices, RecoveryBanner } from "./Notices";
 import { Preview } from "./Preview";
@@ -38,6 +39,8 @@ export function Editor({ id }: { id: string }) {
         // Opened from What's new › Show me: point at the feature instead of starting the guided setup.
         const trying = typeof sessionStorage !== "undefined" && !!sessionStorage.getItem(TRY_KEY);
         if (st.project && st.project.clips.length === 0 && !trying) st.set({ wizardOpen: prefs.showWizard });
+        // Photos/videos shared from the gallery to the app (Share → Reel Studio).
+        void importSharedFromUrl();
       });
     const off = installUnloadSave();
     return () => {

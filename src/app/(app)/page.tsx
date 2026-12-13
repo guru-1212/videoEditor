@@ -7,6 +7,7 @@ import { createReel } from "@/lib/client/actions";
 import { PLAIN_STYLE_IDS, STYLES, STYLE_IDS, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { Button, Empty, Spinner } from "@/components/ui";
 import { ProjectCard } from "@/components/projects/ProjectCard";
+import { SharedSheet } from "@/components/projects/SharedSheet";
 import { useProjects } from "@/components/projects/useProjects";
 
 const STEPS = [
@@ -33,6 +34,7 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-5 md:px-8 md:py-8">
+      <SharedSheet projects={projects} />
       <section className="relative overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-[#1b1433] via-panel to-[#2a0f22] p-5 md:p-8">
         <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-accent/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 right-40 h-60 w-60 rounded-full bg-[#ff5c9a]/20 blur-3xl" />

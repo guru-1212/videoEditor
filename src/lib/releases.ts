@@ -18,6 +18,24 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.19",
+    title: "Share from the gallery",
+    items: [
+      {
+        id: "19-share-gallery",
+        title: "Share photos and videos straight from the gallery",
+        what: "Select photos and videos in your gallery (or Google Photos, Files, WhatsApp…), tap Share and pick Reel Studio. The app opens and asks: make a new reel with them, or add them to one of your projects. Up to 60 at a time. Other kinds of files are left out.",
+        test: [
+          "Open the gallery, select 3 photos and 1 video, tap Share › Reel Studio (“Make a reel”).",
+          "A window shows them: tap “Make a new reel”. The editor opens with them in Media; the guided setup asks for a song next.",
+          "Share 2 more photos and pick an existing reel under “Or add to a project”: they're added and it asks how often to use them.",
+          "Share a PDF or other file: it says only photos and videos can be added.",
+        ],
+        help: "share-gallery",
+      },
+    ],
+  },
+  {
     version: "1.0.18",
     title: "Person cut-out, captions, follow, green screen, stickers",
     items: [
