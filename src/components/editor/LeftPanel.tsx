@@ -49,6 +49,7 @@ import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor, setUses, UsesBadge } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
+import { LyricsPanel } from "./Lyrics";
 
 const S = () => useEditor.getState();
 
@@ -1093,6 +1094,9 @@ function TextTab() {
   const texts = project.clips.filter((c) => c.type === "text").sort((a, b) => a.start - b.start);
   return (
     <>
+      <Section help="lyrics" title="Song lyrics">
+        <LyricsPanel />
+      </Section>
       <AutoCaptions />
       <Section help="add-text" title="Add text at playhead">
         <div className="grid grid-cols-2 gap-2">

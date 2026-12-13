@@ -763,7 +763,11 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
       break;
     case "wordByWord": {
       const words = content.split(" ");
-      const n = Math.ceil(words.length * clamp(lt / Math.max(0.3, Math.min(2, words.length * 0.18)), 0, 1));
+      // With word times (song lyrics, captions) each word comes in when it's sung; else evenly.
+      const n =
+        spec.words?.length === words.length
+          ? currentWord(spec.words, lt) + 1
+          : Math.ceil(words.length * clamp(lt / Math.max(0.3, Math.min(2, words.length * 0.18)), 0, 1));
       content = words.slice(0, Math.max(1, n)).join(" ");
       alpha *= Math.min(1, inP * 6);
       break;

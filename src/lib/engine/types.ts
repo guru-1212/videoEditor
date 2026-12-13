@@ -664,6 +664,34 @@ export interface StyleSettings {
   autoLights?: boolean;
   /** Video speed edits: slow motion, speed ramps and freezes on the music (missing = on for Dynamic, Cinematic and High energy). */
   autoSpeed?: boolean;
+  /** The song's words on the reel (missing = off). */
+  lyrics?: LyricsStyle;
+}
+
+/** How the song's words show on the reel. */
+export interface LyricsStyle {
+  on: boolean;
+  look: LyricLookId;
+  /** Font instead of the look's own (missing = the look's). */
+  font?: string | null;
+}
+
+export type LyricLookId = "karaoke" | "wordPop" | "neon" | "bounce" | "cinematic" | "handwritten" | "impact" | "boxed";
+
+/** One line of the song's words, in song seconds; each word's time is relative to the line start. */
+export interface LyricLine {
+  start: number;
+  end: number;
+  text: string;
+  words: { s: number; e: number }[];
+}
+
+/** The words heard in the song (found on the phone by the speech model). */
+export interface SongLyrics {
+  /** The song they belong to. */
+  assetId: string;
+  language: string;
+  lines: LyricLine[];
 }
 
 export type Feel = "auto" | "subtle" | "balanced" | "dynamic" | "cinematic" | "high";
@@ -767,6 +795,8 @@ export interface Project {
   tracks: Track[];
   clips: Clip[];
   style: StyleSettings;
+  /** The song's words (missing until found). */
+  lyrics?: SongLyrics | null;
   generation: GenerationInfo | null;
   exportSettings: ExportSettings;
   versions: ProjectVersion[];

@@ -33,8 +33,10 @@ import { Rng } from "./random";
 import { matchReferenceSound } from "./reference";
 import { autoStyle, fitToTempo, resolveStyle, type ReferenceCues, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
+import { lyricClips } from "./lyrics";
 import { TRANSITIONS } from "./transitions";
 import type {
+  BeatInstrument,
   Asset,
   BeatMarker,
   BuildUpMode,
@@ -79,6 +81,8 @@ interface TBeat {
   locked: boolean;
   /** On a bass hit (kick / 808). */
   bass?: boolean;
+  inst?: BeatInstrument;
+  level?: number;
 }
 
 interface TSection {
@@ -263,7 +267,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
 
   const beats: TBeat[] = markers
     .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
-    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass }));
+    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass, inst: m.inst, level: m.level }));
 
   const sections: TSection[] = (a?.sections ?? [])
     .filter((s) => s.end > songStart && s.start < songEnd)
@@ -1473,6 +1477,24 @@ function templateClips(ctx: Ctx, main: Clip[]): Clip[] {
   );
 }
 
+/** The song's words on the reel (when turned on and found for this song). */
+function songLyricClips(ctx: Ctx): Clip[] {
+  const st = ctx.project.style.lyrics;
+  const ly = ctx.project.lyrics;
+  if (!st?.on || !ly || ly.assetId !== ctx.project.audioAssetId || !ly.lines.length) return [];
+  return lyricClips(ly.lines, {
+    songStart: ctx.songStart,
+    songEnd: ctx.songEnd,
+    duration: ctx.duration,
+    beats: ctx.beats,
+    drop: ctx.reveal ?? firstDrop(ctx),
+    look: st.look,
+    font: st.font,
+    seed: ctx.seed,
+    base: BASE_TEXT,
+  });
+}
+
 function titleClip(ctx: Ctx): Clip | null {
   if (getTextTemplate(ctx.project.style.textTemplate)) return null; // the template brings its own text
   const text = ctx.project.style.title?.trim();
@@ -1576,6 +1598,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     for (const t of templateClips(ctx, allMain)) {
       if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) extras.push(t);
     }
+    extras.push(...songLyricClips(ctx));
     const music = musicClip(ctx);
     if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
     // Light effects from the music (feel / auto lights), never over lights the user placed.
@@ -1606,6 +1629,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     for (const t of templateClips(ctx, main)) {
       if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) text.push(t);
     }
+    text.push(...songLyricClips(ctx));
     clips = [...keep, ...text];
   } else if (opts.mode === "section") {
     const [ra, rb] = opts.range ?? [0, ctx.duration];

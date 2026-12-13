@@ -18,6 +18,41 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.26",
+    title: "Song lyrics on your reel",
+    items: [
+      {
+        id: "26-lyrics-find",
+        title: "The song's words are found by themselves",
+        what: "After you add a song, the app listens to the part used in the reel and writes down the sung words with their times. It uses a free speech model, downloaded once (about 75 MB), then works offline; the song never leaves the phone. English works best; singing over loud music, rap, Hindi and Telugu make more mistakes, so check the words.",
+        test: [
+          "Create a reel with a song that has clear singing.",
+          "On the Beats step, wait for “Finding the song's words…” to finish.",
+          "Older songs: Media & style › Text › Song lyrics › Find again.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "26-lyrics-looks",
+        title: "Animated lyrics that move with the beat",
+        what: "Turn on “Show the song's words on the reel” in the Text step (or Media & style › Text › Song lyrics). Pick one of 8 looks (Karaoke, Word by word, Neon, Bounce, Cinematic, Handwritten, Impact, Boxed) and a font. The word being sung lights up, each line comes in with its own move, the text punches on the beats (harder on loud ones), and the line on the drop comes in big.",
+        test: [
+          "Text step › Song lyrics › turn it on › tap Neon: the preview shows your photos with the words.",
+          "Play the reel: words appear when they are sung and jump on the beats.",
+          "Try Karaoke and Impact to compare.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "26-lyrics-fix",
+        title: "Check & fix the words",
+        what: "Media & style › Text › Song lyrics › Check & fix shows every line with its time. Tap a line to fix a word; empty a line or tap ✕ to remove it. The reel updates by itself.",
+        test: ["Check & fix › change a word in the first line › tap outside: the reel shows the new word."],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.25",
     title: "Beats by instrument and loudness",
     items: [

@@ -154,3 +154,53 @@ export async function hearWords(clips: Clip[], assets: Record<string, Asset>, op
   onProgress({ phase: "listen", progress: 1 });
   return out.sort((x, y) => x.start - y.start);
 }
+
+/**
+ * Every word sung in a song, in song seconds (for lyrics). Listens in 30-second parts that overlap
+ * by 2 s (a word cut at a border is heard whole in one of them), reporting progress per part.
+ */
+export async function hearSong(asset: Asset, opts: { model: CaptionModel; language: string }, onProgress: (p: CaptionProgress) => void): Promise<HeardWord[]> {
+  onProgress({ phase: "download", progress: 0 });
+  let asr: Asr;
+  try {
+    asr = await loadModel(opts.model, (f) => onProgress({ phase: "download", progress: f }));
+  } catch {
+    throw new Error("Couldn't download the speech model. Connect to the internet once and try again.");
+  }
+  onProgress({ phase: "listen", progress: 0 });
+  const all = await audioOf(asset);
+  const STEP = 28;
+  const LEN = 30;
+  const parts = Math.max(1, Math.ceil(Math.max(0, all.length / RATE - 2) / STEP));
+  const out: HeardWord[] = [];
+  for (let i = 0; i < parts; i++) {
+    const from = i * STEP;
+    const a = Math.floor(from * RATE);
+    const b = Math.min(all.length, Math.ceil((from + LEN) * RATE));
+    if (b - a < RATE * 0.5) break;
+    const base = { task: "transcribe", ...(opts.language !== "auto" ? { language: opts.language } : {}) };
+    let res: { chunks?: AsrChunk[] };
+    let wordLevel = true;
+    try {
+      res = await asr(all.slice(a, b), { ...base, return_timestamps: "word" });
+    } catch {
+      wordLevel = false;
+      res = await asr(all.slice(a, b), { ...base, return_timestamps: true });
+    }
+    const chunks = (res.chunks ?? []).map((k) => {
+      const s = k.timestamp[0] ?? 0;
+      const e = k.timestamp[1] ?? s + 0.3;
+      return { text: k.text, start: s, end: Math.max(s, e) };
+    });
+    // Keep each word from the part where it's away from the border: [from + 1, from + STEP + 1).
+    const lo = i === 0 ? -Infinity : from + 1;
+    const hi = i === parts - 1 ? Infinity : from + STEP + 1;
+    for (const w of wordLevel ? chunks : spreadWords(chunks)) {
+      const s = from + w.start;
+      if (s < lo || s >= hi) continue;
+      out.push({ text: w.text, start: s, end: from + w.end });
+    }
+    onProgress({ phase: "listen", progress: (i + 1) / parts });
+  }
+  return out.sort((x, y) => x.start - y.start);
+}

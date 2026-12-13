@@ -8,7 +8,8 @@ import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { valueAt } from "@/lib/engine/keyframes";
 import { followPoint } from "@/lib/client/follow";
-import { hearWords, type CaptionModel } from "@/lib/client/captions";
+import { hearSong, hearWords, type CaptionModel } from "@/lib/client/captions";
+import { editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
 import { CAPTION_STYLES, groupCaptions, type CaptionStyleId } from "@/lib/engine/captions";
 import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
 import type { LightPreset, LookPreset } from "@/lib/engine/lights";
@@ -294,6 +295,7 @@ export const cmd = {
     const st = S();
     const p = st.project;
     if (!p || st.captioning) return;
+    if (st.lyricsJob) return S().notify("One moment: the song's words are being found. Try again when that's done.");
     const clips = captionClips(p, st.assets, o.source);
     if (!clips.length) return S().notify(o.source === "videos" ? "No video with sound on the timeline." : o.source === "music" ? "No music on the timeline." : "Nothing on the Audio 2 row.");
     S().set({ captioning: { phase: "download", progress: 0 } });
@@ -326,6 +328,68 @@ export const cmd = {
     } finally {
       S().set({ captioning: null });
     }
+  },
+
+  /**
+   * Find the song's words (lyrics) with the speech model, on the phone. `auto`: started by itself
+   * after the beats were found, so it stays quiet unless it worked.
+   */
+  async findLyrics(o: { language?: string; auto?: boolean } = {}) {
+    const st = S();
+    const p = st.project;
+    if (!p?.audioAssetId || st.lyricsJob || st.captioning) return;
+    const assetId = p.audioAssetId;
+    const asset = st.assets[assetId];
+    if (!asset?.files.original) return;
+    const language = o.language ?? p.lyrics?.language ?? "auto";
+    S().set({ lyricsJob: { phase: "download", progress: 0 }, lyricsError: null });
+    try {
+      const words = await hearSong(asset, { model: "better", language }, (pr) => S().set({ lyricsJob: pr }));
+      if (S().project?.audioAssetId !== assetId) return; // the song changed meanwhile
+      const lines = lyricsFromWords(words);
+      S().update((d) => void (d.lyrics = { assetId, language, lines }), { history: false });
+      if (!lines.length) {
+        S().set({ lyricsError: "No singing was found in this song." });
+        if (!o.auto) S().notify("No singing was found. If the song has words, pick its language and try again.");
+        return;
+      }
+      S().notify(`Found the song's words: ${lines.length} lines. Text › Song lyrics puts them on the reel.`, "ok");
+      cmd.refreshLyrics();
+    } catch (e) {
+      const m = e instanceof Error ? e.message : "Couldn't find the song's words.";
+      S().set({ lyricsError: m });
+      if (!o.auto) S().notify(m, "error");
+    } finally {
+      S().set({ lyricsJob: null });
+    }
+  },
+
+  /** Rebuild the lyric text on the reel (after the words or their look changed). */
+  refreshLyrics() {
+    const p = S().project;
+    if (!p || !p.clips.some((c) => c.trackId === TRACK_IDS.main)) return;
+    const shown = p.clips.some((c) => c.gen?.reason === "lyrics");
+    if (p.style.lyrics?.on || shown) S().generate({ mode: "text" });
+  },
+
+  /** Turn the song's words on or off, or change their look or font. */
+  setLyricsStyle(change: Partial<NonNullable<Project["style"]["lyrics"]>>) {
+    S().update((d) => {
+      d.style.lyrics = { on: false, look: "karaoke", ...(d.style.lyrics ?? {}), ...change };
+    });
+    cmd.refreshLyrics();
+  },
+
+  /** Fix the words of one line (empty text removes the line). */
+  editLyric(index: number, text: string) {
+    const ly = S().project?.lyrics;
+    if (!ly?.lines[index]) return;
+    S().update((d) => {
+      if (!d.lyrics) return;
+      if (!text.trim()) d.lyrics.lines.splice(index, 1);
+      else d.lyrics.lines[index] = editLyricLine(ly.lines[index], text);
+    });
+    cmd.refreshLyrics();
   },
 
   removeCaptions() {

@@ -79,6 +79,10 @@ interface EditorState {
   tracking: number | null;
   /** Auto captions under way, or null. */
   captioning: { phase: "download" | "listen"; progress: number } | null;
+  /** Finding the song's words under way, or null. */
+  lyricsJob: { phase: "download" | "listen"; progress: number } | null;
+  /** Why the song's words couldn't be found (cleared when they are found). */
+  lyricsError: string | null;
   wizardOpen: boolean;
   exportOpen: boolean;
   shortcutsOpen: boolean;
@@ -172,6 +176,8 @@ const initial: EditorState = {
   picking: null,
   tracking: null,
   captioning: null,
+  lyricsJob: null,
+  lyricsError: null,
   wizardOpen: false,
   exportOpen: false,
   shortcutsOpen: false,
@@ -226,6 +232,9 @@ export const useEditor = create<Editor>()((set, get) => {
       }, { history: false });
       void get().refreshAssets(p.audioAssetId ? [p.audioAssetId] : undefined);
       get().notify(`Found ${analysis.beats.length} beats · ${analysis.bpm} BPM`, "ok");
+      // Then listen for the song's words, in the background (once per song).
+      const cur = get().project;
+      if (cur?.audioAssetId && cur.lyrics?.assetId !== cur.audioAssetId) void import("./commands").then(({ cmd }) => cmd.findLyrics({ auto: true }));
     } else {
       get().update((d) => {
         d.analysisStatus = "error";

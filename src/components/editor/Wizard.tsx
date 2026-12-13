@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Download, Film, FolderOpen, ImagePlus, Loader2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Download, Film, FolderOpen, ImagePlus, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
@@ -21,6 +21,7 @@ import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { MyStylePreview } from "./StylePreview";
+import { LyricsPanel, LyricsStatus } from "./Lyrics";
 
 const S = () => useEditor.getState();
 
@@ -276,6 +277,9 @@ function StepBeats() {
       )}
       {status === "done" && a && (
         <div className="space-y-5">
+          <div className="max-w-lg">
+            <LyricsStatus />
+          </div>
           <div className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               ["Tempo", `${Math.round(a.bpm)} BPM`],
@@ -424,16 +428,29 @@ function StepText() {
         title={tpl ? "Add your words" : "Text on your reel"}
         text={tpl ? "These words go on your reel, timed to the music. Change them to your own." : "Pick a text style for your reel, or just add a title. You can also skip this."}
       />
+      {project.audioAssetId && (
+        <div className="mb-5 space-y-2 rounded-xl border border-audio/40 bg-audio/5 p-3" data-wizard-lyrics>
+          <p className="flex items-center gap-1.5 text-sm font-semibold">
+            <Mic2 size={15} className="text-audio" /> Song lyrics
+          </p>
+          <LyricsPanel big />
+        </div>
+      )}
       <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start">
         <div className="shrink-0 self-center text-center sm:self-start">
-          <ScenePreview
-            key={words}
-            id={`wiz-text-${preview}-${words}`}
-            build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {}, st.custom)}
-            width={132}
-            height={234}
-            autoplay
-          />
+          {st.lyrics?.on ? (
+            // The song's words: show them on the user's own photos, with the song.
+            <MyStylePreview styleId={st.presetId} width={132} height={234} fallback={null} />
+          ) : (
+            <ScenePreview
+              key={words}
+              id={`wiz-text-${preview}-${words}`}
+              build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {}, st.custom)}
+              width={132}
+              height={234}
+              autoplay
+            />
+          )}
           <p className="mt-1.5 text-[11px] text-muted">Preview with your words</p>
         </div>
         <div className="min-w-0 flex-1 space-y-5">

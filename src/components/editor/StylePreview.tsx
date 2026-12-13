@@ -15,12 +15,12 @@ import type { StyleId } from "@/lib/engine/types";
 export function MyStylePreview({ styleId, width, height, fallback }: { styleId: StyleId | "auto"; width: number; height: number; fallback: React.ReactNode }) {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
-  const { media: picks, style, analysis, analysisStatus, beats, audioAssetId, settings } = project;
+  const { media: picks, style, analysis, analysisStatus, beats, audioAssetId, settings, lyrics } = project;
   // Rebuilt only when something that changes the preview changes (not on every project edit).
   const reel = useMemo(
     () => (typeof document === "undefined" ? null : buildStylePreview(useEditor.getState().project!, assets, styleId)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [styleId, assets, picks, style, analysis, analysisStatus, beats, audioAssetId, settings],
+    [styleId, assets, picks, style, analysis, analysisStatus, beats, audioAssetId, settings, lyrics],
   );
   const [sound, setSound] = useState(true);
   const [media] = useState(() => new PreviewMedia());
