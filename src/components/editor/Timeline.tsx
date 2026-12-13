@@ -24,6 +24,7 @@ import {
   Unlock,
   Volume2,
   VolumeX,
+  ListChecks,
   X,
   Zap,
 } from "lucide-react";
@@ -45,7 +46,9 @@ import { findBuildUps } from "@/lib/engine/buildups";
 
 /** Width of the sticky track-name column: narrower on phones to leave room for clips. */
 const useHeaderW = () => (useIsMobile() ? 76 : 150);
+/** Height of the bottom time row: tall on phones, so a finger can drag the playhead along it. */
 const RULER_H = 26;
+const RULER_H_PHONE = 44;
 const BEAT_H = 30;
 /** Height of a row made small (empty rows are small until something is put on them). */
 const SMALL_H = 16;
@@ -139,6 +142,7 @@ export function Timeline() {
   const [view, setView] = useState({ w: 1200, left: 0, h: 0 });
   const HEADER_W = useHeaderW();
   const isMobile = useIsMobile();
+  const rulerH = isMobile ? RULER_H_PHONE : RULER_H;
 
   /* Phone multi-select: a long-press adds a clip to the selection (keeping the others) and turns on
      "select mode", where each tap adds or removes a clip. */
@@ -160,6 +164,15 @@ export function Timeline() {
       }),
     [],
   );
+  /** Select every clip on a row (e.g. all photos and videos on Main, to give them one motion). */
+  const selectRow = (trackId: string) => {
+    const st = useEditor.getState();
+    const ids = (st.project?.clips ?? []).filter((c) => c.trackId === trackId).map((c) => c.id);
+    if (!ids.length) return;
+    st.select(ids);
+    if (isMobile) setMulti(true);
+    navigator.vibrate?.(15);
+  };
   const lastPointer = useRef<string>("mouse");
   /** Set when a clip drag really moved, so the click that ends it isn't taken as a tap. */
   const dragMoved = useRef(false);
@@ -623,7 +636,7 @@ export function Timeline() {
         onDragLeave={() => setDropHint(null)}
         onDrop={onDrop}
       >
-        <div ref={content} className="no-select relative flex flex-col" style={{ width: contentW + HEADER_W, minHeight: Math.max(view.h, tracksH + BEAT_H + RULER_H) }}>
+        <div ref={content} className="no-select relative flex flex-col" style={{ width: contentW + HEADER_W, minHeight: Math.max(view.h, tracksH + BEAT_H + rulerH) }}>
           {/* Beat grid behind tracks */}
           <svg className="pointer-events-none absolute" style={{ left: HEADER_W, top: 0, width: contentW, height: tracksH }}>
             {beats
@@ -649,6 +662,7 @@ export function Timeline() {
                 index={rows.findIndex((r) => r.track.id === track.id)}
                 count={rows.length}
                 onGrip={() => setDrag({ kind: "row", id: track.id, overId: track.id })}
+                onSelectRow={() => selectRow(track.id)}
                 onMove={(dir) => {
                   const ids = rows.map((r) => r.track.id);
                   const i = ids.indexOf(track.id);
@@ -700,7 +714,7 @@ export function Timeline() {
 
           <div className="flex-1" />
           {/* Beat lane */}
-          <div data-beat-row className="sticky z-20 flex shrink-0 bg-panel" style={{ height: BEAT_H, bottom: RULER_H }}>
+          <div data-beat-row className="sticky z-20 flex shrink-0 bg-panel" style={{ height: BEAT_H, bottom: rulerH }}>
             <div
               className="sticky left-0 z-10 flex shrink-0 items-center gap-1.5 border-r border-t border-line bg-panel px-2"
               style={{ width: HEADER_W }}
@@ -748,14 +762,15 @@ export function Timeline() {
           </div>
 
           {/* Ruler */}
-          <div data-time-row className="sticky bottom-0 z-20 flex shrink-0" style={{ height: RULER_H }}>
-            <div className="sticky left-0 z-10 flex shrink-0 items-center border-r border-t border-line bg-panel px-2 text-[9px] font-semibold uppercase tracking-wider text-faint" style={{ width: HEADER_W }}>
+          <div data-time-row className="sticky bottom-0 z-20 flex shrink-0" style={{ height: rulerH }}>
+            <div className="sticky left-0 z-10 flex shrink-0 flex-col justify-center border-r border-t border-line bg-panel px-2 text-[9px] font-semibold uppercase tracking-wider text-faint" style={{ width: HEADER_W }}>
               Time
+              {isMobile && <span className="text-[8px] font-normal normal-case tracking-normal">drag here</span>}
             </div>
             <div className="relative flex-1 cursor-col-resize touch-none border-t border-line bg-panel-2" onPointerDown={onRulerDown}>
-              <Ruler zoom={zoom} major={major} minor={minor} from={visibleRange[0]} to={Math.min(visibleRange[1], contentW / zoom)} />
+              <Ruler zoom={zoom} major={major} minor={minor} from={visibleRange[0]} to={Math.min(visibleRange[1], contentW / zoom)} big={isMobile} />
               {range && <div className="absolute inset-y-0 bg-accent/20 ring-1 ring-inset ring-accent/60" style={{ left: range[0] * zoom, width: (range[1] - range[0]) * zoom }} />}
-              <PlayheadHandle zoom={zoom} onDown={() => setDrag({ kind: "scrub" })} />
+              <PlayheadHandle zoom={zoom} big={isMobile} onDown={() => setDrag({ kind: "scrub" })} />
             </div>
           </div>
 
@@ -763,14 +778,14 @@ export function Timeline() {
           <Playhead zoom={zoom} />
         </div>
       </div>
-      {menu && <ClipMenu x={menu.x} y={menu.y} clipId={menu.clipId} onClose={() => setMenu(null)} />}
+      {menu && <ClipMenu x={menu.x} y={menu.y} clipId={menu.clipId} onClose={() => setMenu(null)} onSelectRow={selectRow} />}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
 
-const Ruler = memo(function Ruler({ zoom, major, minor, from, to }: { zoom: number; major: number; minor: number; from: number; to: number }) {
+const Ruler = memo(function Ruler({ zoom, major, minor, from, to, big = false }: { zoom: number; major: number; minor: number; from: number; to: number; big?: boolean }) {
   const ticks: React.ReactNode[] = [];
   const start = Math.floor(from / minor) * minor;
   for (let t = start; t <= to; t += minor) {
@@ -778,8 +793,8 @@ const Ruler = memo(function Ruler({ zoom, major, minor, from, to }: { zoom: numb
     const x = t * zoom;
     ticks.push(
       <div key={t.toFixed(3)} className="absolute bottom-0" style={{ left: x }}>
-        <div className={cn("w-px", isMajor ? "h-2.5 bg-muted/70" : "h-1.5 bg-line-2")} />
-        {isMajor && <span className="absolute -top-[13px] left-1 whitespace-nowrap text-[10px] tabular-nums text-muted">{fmtRuler(t, major)}</span>}
+        <div className={cn("w-px", isMajor ? (big ? "h-3.5 bg-muted/70" : "h-2.5 bg-muted/70") : big ? "h-2 bg-line-2" : "h-1.5 bg-line-2")} />
+        {isMajor && <span className={cn("absolute left-1 whitespace-nowrap tabular-nums text-muted", big ? "-top-[22px] text-[12px] font-medium" : "-top-[13px] text-[10px]")}>{fmtRuler(t, major)}</span>}
       </div>,
     );
   }
@@ -798,12 +813,15 @@ function Playhead({ zoom }: { zoom: number }) {
 }
 
 /** Handle of the blue line, pointing up from the bottom time row: drag it to move through the reel. */
-function PlayheadHandle({ zoom, onDown }: { zoom: number; onDown: () => void }) {
+function PlayheadHandle({ zoom, onDown, big = false }: { zoom: number; onDown: () => void; big?: boolean }) {
   const time = useEditor((s) => s.time);
   return (
     <div
       data-playhead-handle
-      className="absolute bottom-[2px] z-10 -ml-[8px] h-[16px] w-[17px] cursor-col-resize touch-none rounded-sm bg-accent [clip-path:polygon(50%_0,100%_40%,100%_100%,0_100%,0_40%)]"
+      className={cn(
+        "absolute bottom-[2px] z-10 cursor-col-resize touch-none rounded-sm bg-accent [clip-path:polygon(50%_0,100%_40%,100%_100%,0_100%,0_40%)]",
+        big ? "-ml-[11px] h-[24px] w-[23px]" : "-ml-[8px] h-[16px] w-[17px]",
+      )}
       style={{ left: time * zoom }}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -966,6 +984,7 @@ function TrackHeader({
   count,
   onGrip,
   onMove,
+  onSelectRow,
 }: {
   track: Track;
   h: number;
@@ -974,7 +993,9 @@ function TrackHeader({
   count: number;
   onGrip: () => void;
   onMove: (dir: -1 | 1) => void;
+  onSelectRow: () => void;
 }) {
+  const clipCount = useEditor((s) => s.project?.clips.filter((c) => c.trackId === track.id).length ?? 0);
   const toggle = (k: "locked" | "muted" | "solo" | "hidden") =>
     useEditor.getState().update((d) => {
       const t = d.tracks.find((x) => x.id === track.id);
@@ -1023,6 +1044,7 @@ function TrackHeader({
             </button>
           }
           items={[
+            ...(clipCount > 0 ? [{ label: `Select whole row (${clipCount})`, icon: <ListChecks size={14} />, onSelect: onSelectRow }] : []),
             ...layoutItems,
             ...(track.kind !== "audio" ? [{ label: track.hidden ? "Show track" : "Hide track", icon: track.hidden ? <EyeOff size={14} /> : <Eye size={14} />, onSelect: () => toggle("hidden") }] : []),
             ...(track.kind === "audio" || track.kind === "video" ? [{ label: track.muted ? "Unmute" : "Mute", icon: track.muted ? <VolumeX size={14} /> : <Volume2 size={14} />, onSelect: () => toggle("muted") }] : []),
@@ -1050,6 +1072,11 @@ function TrackHeader({
       {grip}
       <span className={cn("h-4 w-1 shrink-0 rounded-full", color)} />
       <span className={cn("min-w-0 flex-1 truncate pl-1 font-medium", small ? "text-[10px]" : "text-[11px]", track.hidden && "text-faint line-through")}>{track.name}</span>
+      {clipCount > 0 && (
+        <IconButton size="sm" label={`Select whole row (${clipCount})`} onClick={onSelectRow}>
+          <ListChecks size={12} />
+        </IconButton>
+      )}
       <IconButton size="sm" label="Make row small" onClick={() => setRowSize(track.id, "small")}>
         <ChevronsDownUp size={12} />
       </IconButton>
@@ -1356,8 +1383,18 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
   );
 }
 
-function ClipMenu({ x, y, clipId, onClose }: { x: number; y: number; clipId: string; onClose: () => void }) {
+function ClipMenu({ x, y, clipId, onClose, onSelectRow }: { x: number; y: number; clipId: string; onClose: () => void; onSelectRow: (trackId: string) => void }) {
   const clip = useEditor((s) => s.project?.clips.find((c) => c.id === clipId));
+  const project = useEditor((s) => s.project);
+  const selection = useEditor((s) => s.selection);
+  // Long items wrap on phones: measure the menu and keep all of it on screen.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, window.innerHeight - 8 - r.height)}px`;
+  });
   useEffect(() => {
     const close = () => onClose();
     window.addEventListener("pointerdown", close);
@@ -1368,7 +1405,11 @@ function ClipMenu({ x, y, clipId, onClose }: { x: number; y: number; clipId: str
     };
   }, [onClose]);
   if (!clip) return null;
+  const row = (project?.clips ?? []).filter((c) => c.trackId === clip.trackId);
+  const rowName = project?.tracks.find((t) => t.id === clip.trackId)?.name ?? "row";
+  const wholeRow = row.length > 0 && row.every((c) => selection.includes(c.id));
   const items: { label: string; onClick: () => void; danger?: boolean; hint?: string }[] = [
+    ...(row.length > 1 && !wholeRow ? [{ label: `Select whole row: all ${row.length} on ${rowName}`, onClick: () => onSelectRow(clip.trackId) }] : []),
     { label: "Split at playhead", hint: "S", onClick: cmd.splitAtPlayhead },
     { label: "Duplicate", hint: "Ctrl+D", onClick: cmd.duplicateSelected },
     { label: clip.locked ? "Unlock" : "Lock (keep on regenerate)", hint: "L", onClick: cmd.toggleLock },
@@ -1389,8 +1430,9 @@ function ClipMenu({ x, y, clipId, onClose }: { x: number; y: number; clipId: str
   ];
   return (
     <div
-      className="fixed z-[80] min-w-[220px] rounded-xl border border-line-2 bg-panel-2 p-1 shadow-2xl"
-      style={{ left: Math.min(x, window.innerWidth - 240), top: Math.min(y, window.innerHeight - items.length * 34 - 12) }}
+      ref={box}
+      className="fixed z-[80] max-h-[calc(100dvh-16px)] min-w-[220px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-line-2 bg-panel-2 p-1 shadow-2xl"
+      style={{ left: Math.max(8, Math.min(x, window.innerWidth - 240)), top: Math.max(8, Math.min(y, window.innerHeight - items.length * 34 - 12)) }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {items.map((it) => (

@@ -18,6 +18,36 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.24",
+    title: "Select the whole row, bigger time row",
+    items: [
+      {
+        id: "24-select-row",
+        title: "Select whole row from the ⋯ menu",
+        what: "Tap one clip on the timeline, tap ⋯ and choose “Select whole row”: every photo and video on that row gets selected. Then open Edit and pick a motion, look or transition once: it goes on all of them. The row's name menu (Main, Music…) has “Select whole row” too.",
+        test: [
+          "Timeline › tap a photo on Main › tap ⋯ › “Select whole row: all N on Main”.",
+          "The bar shows “N selected”. Open Edit › Motion (all selected) › pick Zoom in.",
+          "Play: every photo now zooms in.",
+        ],
+        help: "select-row",
+      },
+      {
+        id: "24-time-row",
+        title: "Taller time row for dragging the playhead",
+        what: "The Time row at the bottom of the timeline is taller on phones, with bigger numbers and a bigger handle, so it's easy to put your finger on it and drag the purple line exactly where you want.",
+        test: ["Timeline › put your finger on the Time row (“drag here”) and drag: the purple line follows your finger."],
+        help: "time-row",
+      },
+      {
+        id: "24-menu-fit",
+        title: "The clip ⋯ menu stays on screen",
+        what: "On phones the bottom items of the clip menu (Delete…) could fall off the screen. The menu now moves up to fit, and scrolls if it's very long.",
+        test: ["Timeline › tap a clip › ⋯: all items, down to “Delete & extend previous”, are visible."],
+      },
+    ],
+  },
+  {
     version: "1.0.23",
     title: "See each style with your own photos and song",
     items: [
