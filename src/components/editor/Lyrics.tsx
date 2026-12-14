@@ -6,7 +6,7 @@
  */
 import { ClipboardPaste, Loader2, Mic2, Move, RefreshCw, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { bestModelSize, CAPTION_MODELS, type CaptionModel } from "@/lib/client/captions";
+import { bestModelSize, CAPTION_MODELS, gpuReady, type CaptionModel } from "@/lib/client/captions";
 import { cmd } from "@/lib/editor/commands";
 import { lyricsMissPart, lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "@/lib/editor/lyrics-prefs";
 import { useEditor } from "@/lib/editor/store";
@@ -24,24 +24,50 @@ export function songLyrics(p: Project) {
   return p.lyrics && p.lyrics.assetId === p.audioAssetId ? p.lyrics : null;
 }
 
-/** "Listening for the song's words… 40% · about 2 min left" with Stop, while it runs. */
+/**
+ * "Listening for the song's words… 40% · 1:20 · about 2 min left" with Stop, while it runs: the
+ * time ticks so the user can see the app is working, and a slow phone gets a tip.
+ */
 export function LyricsStatus() {
   const job = useEditor((s) => s.lyricsJob);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!job) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [job]);
   if (!job) return null;
+  const listening = job.phase === "listen";
+  const secs = listening && job.since ? Math.max(0, Math.round((now - job.since) / 1000)) : 0;
+  const clock = listening && job.since ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
   const left = job.left != null && job.progress < 1 ? (job.left >= 90 ? ` · about ${Math.round(job.left / 60)} min left` : ` · about ${Math.max(5, Math.round(job.left / 5) * 5)} s left`) : "";
+  const label = !listening
+    ? job.progress < 0.99
+      ? `Downloading the speech model (once)… ${Math.round(job.progress * 100)}%`
+      : "Getting the speech model ready…"
+    : `Listening for the song's words… ${Math.round(job.progress * 100)}%${clock}${left}`;
+  const slow = listening && job.progress === 0 && secs > 150;
   return (
     <div className="space-y-1.5 rounded-lg border border-audio/40 bg-audio/5 p-2.5" data-lyrics-progress>
       <div className="flex items-center gap-2">
         <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted">
           <Loader2 size={13} className="shrink-0 animate-spin text-accent-2" />
-          {job.phase === "download" ? `Downloading the speech model (once)… ${Math.round(job.progress * 100)}%` : `Listening for the song's words… ${Math.round(job.progress * 100)}%${left}`}
+          {label}
         </p>
         <Button size="sm" variant="ghost" icon={<Square size={12} />} onClick={() => cmd.stopLyrics()} data-lyrics-stop>
           Stop
         </Button>
       </div>
-      <Progress value={job.progress} />
-      <p className="text-[10px] text-faint">Keep the app open. You can carry on with other steps meanwhile.</p>
+      <Progress value={job.progress} indeterminate={(listening && job.progress === 0) || (!listening && job.progress >= 0.99)} />
+      <p className="text-[10px] text-faint">
+        {listening && job.engine ? (job.engine === "gpu" ? "Using the phone's graphics chip. " : "Using the phone's processor (slower). ") : ""}
+        Keep the app open. You can carry on with other steps meanwhile.
+      </p>
+      {slow && (
+        <p className="text-[11px] text-warn" data-lyrics-slow>
+          This is slow on this phone. You can wait, or tap Stop and then: turn off “Use the graphics chip” if the phone stutters, pick Quick (faster, best for English), or paste the words.
+        </p>
+      )}
     </div>
   );
 }
@@ -54,9 +80,12 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
   const [language, setLanguage] = useState(() => ly?.language ?? lyricsPrefs().language);
   const [model, setModel] = useState<CaptionModel>(() => lyricsPrefs().model ?? (language === "english" ? "better" : "best"));
   const [bestSize, setBestSize] = useState("560-760 MB");
+  const [hasGpu, setHasGpu] = useState(false);
+  const [gpu, setGpu] = useState(() => lyricsPrefs().gpu !== false);
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState(() => (ly?.pasted ? ly.lines.map((l) => l.text).join("\n") : ""));
-  useEffect(() => void bestModelSize().then(setBestSize), []);
+  useEffect(() => void bestModelSize(gpu).then(setBestSize), [gpu]);
+  useEffect(() => void gpuReady().then(setHasGpu), []);
 
   const pickLanguage = (l: string) => {
     setLanguage(l);
@@ -97,6 +126,19 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
           />
         </div>
       </div>
+      {model === "best" && hasGpu && (
+        <div data-lyrics-gpu>
+          <Toggle
+            label={<span className="text-xs text-fg">Use the graphics chip (faster)</span>}
+            checked={gpu}
+            onChange={(on) => {
+              setGpu(on);
+              saveLyricsPrefs({ gpu: on });
+            }}
+          />
+          <p className="mt-0.5 text-[10px] text-faint">If your phone hangs or the screen stutters while listening, turn this off: slower, but the phone stays smooth.</p>
+        </div>
+      )}
       <p className="text-[11px] text-faint" data-lyrics-model-note>
         {model === "best"
           ? `Best: the large model, good at Hindi, Telugu and other languages. One-time download (${bestSize}), then it works offline. Can take a few minutes on a phone.`

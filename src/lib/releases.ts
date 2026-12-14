@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.29",
+    title: "Song words no longer freeze the app",
+    items: [
+      {
+        id: "29-no-freeze",
+        title: "Finding the song's words keeps the app working",
+        what: "The speech model now runs in the background, away from the screen, so the app no longer freezes at “Listening… 0%”. While it listens you see the time passing, whether it uses the graphics chip or the processor, and a tip if it is slow. Stop now ends it within about a second, and you can tap Find again straight away.",
+        test: [
+          "Words step › Hindi › Best › Find the words in the song.",
+          "While it says Listening…: scroll and tap around: the app responds, and the clock ticks.",
+          "Tap Stop: it ends within a second. Tap Find again: it starts again.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "29-gpu-switch",
+        title: "“Use the graphics chip” switch",
+        what: "Under Accuracy › Best (on phones with a graphics chip that can run it): on = faster; off = the processor, slower but the screen stays smooth. Turn it off if your phone still hangs or stutters while listening. The processor version is a separate one-time download (about 760 MB).",
+        test: ["Words step › Best › turn off “Use the graphics chip” › Find the words: the bar says “Using the phone's processor”."],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.28",
     title: "Whole videos in order, and no more empty gaps",
     items: [

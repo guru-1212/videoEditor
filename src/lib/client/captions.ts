@@ -27,7 +27,172 @@ interface AsrChunk {
 }
 type Asr = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ text: string; chunks?: AsrChunk[] }>;
 
-const loaded = new Map<CaptionModel, Promise<Asr>>();
+/**
+ * The speech model runs in its own background worker, never on the page: listening with the big
+ * model takes minutes of hard work, and on the page it would freeze the app (no taps, no Stop).
+ * The worker loads Transformers.js and the model, tries the graphics chip first for the big model
+ * (falling back to the processor if that fails, even on the first listen), and answers "run"
+ * requests one at a time. Stop doesn't end the worker (ending it in the middle of graphics-chip
+ * work can stall the screen): the app stops waiting at once and the part being listened to
+ * finishes quietly in the background; the next request waits its turn.
+ */
+const WORKER_SRC = `
+let tf = null;
+const pipes = new Map();
+async function lib(url) {
+  if (!tf) {
+    tf = await import(url);
+    tf.env.allowLocalModels = false;
+    tf.env.backends.onnx.wasm.proxy = false;
+  }
+  return tf;
+}
+async function gpuOk() {
+  try {
+    const a = self.navigator.gpu ? await self.navigator.gpu.requestAdapter() : null;
+    return !!a && a.features.has("shader-f16");
+  } catch (e) {
+    return false;
+  }
+}
+async function build(m, useGpu, id) {
+  const t = await lib(m.lib);
+  const files = new Map();
+  const progress_callback = (p) => {
+    if (p.status !== "progress" || !p.file || !p.total) return;
+    files.set(p.file, [p.loaded || 0, p.total]);
+    let a = 0, b = 0;
+    for (const [x, y] of files.values()) { a += x; b += y; }
+    postMessage({ type: "progress", id, f: b ? a / b : 0 });
+  };
+  if (useGpu && m.gpu && (await gpuOk())) {
+    try {
+      const pipe = await t.pipeline("automatic-speech-recognition", m.repo, { dtype: m.gpu, device: "webgpu", progress_callback });
+      return { pipe, engine: "gpu", m };
+    } catch (e) {
+      files.clear();
+    }
+  }
+  const pipe = await t.pipeline("automatic-speech-recognition", m.repo, { dtype: m.cpu, device: "wasm", progress_callback });
+  return { pipe, engine: "cpu", m };
+}
+self.onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (m.type === "load") {
+      if (!pipes.has(m.model)) pipes.set(m.model, await build(m, true, m.id));
+      postMessage({ type: "ready", id: m.id, engine: pipes.get(m.model).engine });
+    } else if (m.type === "run") {
+      let p = pipes.get(m.model);
+      let r;
+      try {
+        r = await p.pipe(m.audio, m.opts);
+      } catch (err) {
+        if (p.engine !== "gpu") throw err;
+        // The graphics chip failed while listening: carry on with the processor.
+        postMessage({ type: "engine", id: m.id, engine: "cpu" });
+        p = await build(p.m, false, m.id);
+        pipes.set(m.model, p);
+        r = await p.pipe(m.audio, m.opts);
+      }
+      postMessage({ type: "result", id: m.id, result: { text: r.text, chunks: r.chunks } });
+    }
+  } catch (err) {
+    postMessage({ type: "error", id: m.id, message: String((err && err.message) || err) });
+  }
+};
+`;
+
+type Engine = "gpu" | "cpu";
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  onProgress?: (f: number) => void;
+  onEngine?: (e: Engine) => void;
+}
+let worker: Worker | null = null;
+let seq = 0;
+const pending = new Map<number, Pending>();
+const loaded = new Map<string, Promise<{ asr: Asr; engine: Engine }>>();
+
+function failAll(e: Error) {
+  for (const p of pending.values()) p.reject(e);
+  pending.clear();
+}
+
+function speechWorker(): Worker {
+  if (worker) return worker;
+  const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+  const w = new Worker(url, { type: "module" });
+  w.onmessage = (e: MessageEvent<{ type: string; id: number; f?: number; engine?: Engine; result?: unknown; message?: string }>) => {
+    const m = e.data;
+    if (m.type === "ready" || m.type === "result" || m.type === "error") {
+      answered.get(m.id)?.();
+      answered.delete(m.id);
+    }
+    const p = pending.get(m.id);
+    if (!p) return; // given up (Stop): the answer is ignored
+    if (m.type === "progress") p.onProgress?.(m.f ?? 0);
+    else if (m.type === "engine") p.onEngine?.(m.engine!);
+    else if (m.type === "ready") {
+      pending.delete(m.id);
+      p.resolve(m.engine);
+    } else if (m.type === "result") {
+      pending.delete(m.id);
+      p.resolve(m.result);
+    } else if (m.type === "error") {
+      pending.delete(m.id);
+      p.reject(new Error(m.message || "The speech model stopped."));
+    }
+  };
+  w.onerror = () => {
+    // The worker crashed (e.g. out of memory): start fresh next time.
+    crashed(new Error("The speech model stopped (the phone may be low on memory). Try again, or pick Quick."));
+  };
+  worker = w;
+  return w;
+}
+
+/** Requests go to the worker one after another (the model can do one thing at a time). */
+let queue: Promise<unknown> = Promise.resolve();
+
+function ask<T>(msg: Record<string, unknown>, more: Omit<Pending, "resolve" | "reject"> = {}): Promise<T> {
+  const id = ++seq;
+  const w = speechWorker();
+  const done = new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject, ...more });
+  });
+  // The worker gets the request when the one before has finished (or was given up).
+  const turn = queue.then(() => {
+    if (!pending.has(id) || worker !== w) return; // given up before its turn
+    const answer = finished(id);
+    w.postMessage({ ...msg, id });
+    return answer;
+  });
+  queue = turn.catch(() => undefined);
+  return done;
+}
+
+/** Resolves when the worker has answered request `id` (even if nobody is waiting for it any more). */
+const answered = new Map<number, () => void>();
+function finished(id: number): Promise<void> {
+  return new Promise<void>((r) => answered.set(id, r));
+}
+
+/** Stop: whatever the app is waiting for from the speech model fails at once with StoppedError. */
+export function stopSpeech(): void {
+  failAll(new StoppedError());
+}
+
+/** The worker crashed: start a fresh one next time. */
+function crashed(why: Error): void {
+  worker?.terminate();
+  worker = null;
+  loaded.clear();
+  failAll(why);
+  for (const r of answered.values()) r();
+  answered.clear();
+}
 
 /** True when the phone's graphics chip can run the big model (WebGPU with 16-bit maths). */
 let gpuCheck: Promise<boolean> | null = null;
@@ -44,53 +209,32 @@ export function gpuReady(): Promise<boolean> {
   return gpuCheck;
 }
 
-/** The big model's one-time download on this phone. */
-export async function bestModelSize(): Promise<string> {
-  return (await gpuReady()) ? "about 560 MB" : "about 760 MB";
+/** The big model's one-time download on this phone (`gpu` false: the processor's files). */
+export async function bestModelSize(gpu = true): Promise<string> {
+  return gpu && (await gpuReady()) ? "about 560 MB" : "about 760 MB";
 }
 
-/** Load the speech model (download on first use). onProgress: 0..1. */
-function loadModel(model: CaptionModel, onProgress: (f: number) => void): Promise<Asr> {
-  let p = loaded.get(model);
+/**
+ * Load the speech model in the worker (download on first use). onProgress: 0..1. `gpu`: false
+ * keeps the big model on the processor (slower, but the screen stays smooth).
+ */
+function loadModel(model: CaptionModel, onProgress: (f: number) => void, onEngine?: (e: Engine) => void, gpu = true): Promise<{ asr: Asr; engine: Engine }> {
+  const key = model === "best" && !gpu ? `${model}:cpu` : model;
+  let p = loaded.get(key);
   if (p) return p;
-  p = (async () => {
-    const load = new Function("u", "return import(u)") as (u: string) => Promise<{
-      pipeline: (task: string, model: string, opts: Record<string, unknown>) => Promise<Asr>;
-      env: { allowLocalModels: boolean; backends: { onnx: { wasm: { proxy?: boolean } } } };
-    }>;
-    const tf = await load(LIB);
-    tf.env.allowLocalModels = false;
-    // Run the model off the main thread so the editor stays responsive.
-    tf.env.backends.onnx.wasm.proxy = true;
-    const files = new Map<string, { loaded: number; total: number }>();
-    const progress_callback = (e: { status: string; file?: string; loaded?: number; total?: number }) => {
-        if (e.status !== "progress" || !e.file || !e.total) return;
-        files.set(e.file, { loaded: e.loaded ?? 0, total: e.total });
-        let a = 0;
-        let b = 0;
-        for (const f of files.values()) {
-          a += f.loaded;
-          b += f.total;
-        }
-        onProgress(b ? a / b : 0);
-    };
-    const id = CAPTION_MODELS[model].id;
-    if (model === "best") {
-      // The big model: on the graphics chip when the phone has one that can (much faster),
-      // otherwise on the processor in 4-bit form.
-      if (await gpuReady()) {
-        try {
-          return await tf.pipeline("automatic-speech-recognition", id, { dtype: { encoder_model: "q4f16", decoder_model_merged: "q4f16" }, device: "webgpu", progress_callback });
-        } catch {
-          files.clear();
-        }
-      }
-      return tf.pipeline("automatic-speech-recognition", id, { dtype: { encoder_model: "q4", decoder_model_merged: "q4" }, device: "wasm", progress_callback });
-    }
-    return tf.pipeline("automatic-speech-recognition", id, { dtype: { encoder_model: "q8", decoder_model_merged: "q8" }, device: "wasm", progress_callback });
-  })();
-  p.catch(() => loaded.delete(model));
-  loaded.set(model, p);
+  const repo = CAPTION_MODELS[model].id;
+  // The big model: on the graphics chip when the phone has one that can (much faster),
+  // otherwise on the processor in 4-bit form.
+  const cfg =
+    model === "best"
+      ? { gpu: gpu ? { encoder_model: "q4f16", decoder_model_merged: "q4f16" } : null, cpu: { encoder_model: "q4", decoder_model_merged: "q4" } }
+      : { gpu: null, cpu: { encoder_model: "q8", decoder_model_merged: "q8" } };
+  p = ask<Engine>({ type: "load", model: key, repo, lib: LIB, ...cfg }, { onProgress }).then((engine) => ({
+    engine,
+    asr: (audio: Float32Array, opts: Record<string, unknown>) => ask<{ text: string; chunks?: AsrChunk[] }>({ type: "run", model: key, audio, opts }, { onEngine }),
+  }));
+  p.catch(() => loaded.delete(key));
+  loaded.set(key, p);
   return p;
 }
 
@@ -152,6 +296,10 @@ export interface CaptionProgress {
   progress: number;
   /** Seconds still to go while listening (known after the first part). */
   left?: number;
+  /** Where the model runs: the graphics chip or the processor. */
+  engine?: Engine;
+  /** When listening started (ms, Date.now()). */
+  since?: number;
 }
 
 /** Thrown when the user stops listening. */
@@ -169,8 +317,9 @@ export async function hearWords(clips: Clip[], assets: Record<string, Asset>, op
   onProgress({ phase: "download", progress: 0 });
   let asr: Asr;
   try {
-    asr = await loadModel(opts.model, (f) => onProgress({ phase: "download", progress: f }));
-  } catch {
+    asr = (await loadModel(opts.model, (f) => onProgress({ phase: "download", progress: f }))).asr;
+  } catch (e) {
+    if (e instanceof StoppedError) throw e;
     throw new Error("Couldn't download the speech model. Connect to the internet once and try again.");
   }
   const out: HeardWord[] = [];
@@ -189,7 +338,8 @@ export async function hearWords(clips: Clip[], assets: Record<string, Asset>, op
     let wordLevel = true;
     try {
       res = await asr(part, { ...base, return_timestamps: "word" });
-    } catch {
+    } catch (e) {
+      if (e instanceof StoppedError || !worker) throw e; // stopped or crashed
       // Older/other models: phrase times only; the words share them.
       wordLevel = false;
       res = await asr(part, { ...base, return_timestamps: true });
@@ -220,19 +370,29 @@ export async function hearWords(clips: Clip[], assets: Record<string, Asset>, op
  */
 export async function hearSong(
   asset: Asset,
-  opts: { model: CaptionModel; language: string; from?: number; to?: number },
+  opts: { model: CaptionModel; language: string; from?: number; to?: number; gpu?: boolean },
   onProgress: (p: CaptionProgress) => void,
   stopped: () => boolean = () => false,
 ): Promise<HeardWord[]> {
   onProgress({ phase: "download", progress: 0 });
   let asr: Asr;
+  let engine: Engine = "cpu";
   try {
-    asr = await loadModel(opts.model, (f) => onProgress({ phase: "download", progress: f }));
-  } catch {
+    const m = await loadModel(
+      opts.model,
+      (f) => onProgress({ phase: "download", progress: f }),
+      (e) => (engine = e),
+      opts.gpu !== false,
+    );
+    asr = m.asr;
+    engine = m.engine;
+  } catch (e) {
+    if (e instanceof StoppedError) throw e;
     throw new Error("Couldn't download the speech model. Connect to the internet once and try again.");
   }
   if (stopped()) throw new StoppedError();
-  onProgress({ phase: "listen", progress: 0 });
+  const since = Date.now();
+  onProgress({ phase: "listen", progress: 0, engine, since });
   const all = await audioOf(asset, true);
   const total = all.length / RATE;
   const from0 = Math.max(0, Math.min(total, opts.from ?? 0));
@@ -252,7 +412,8 @@ export async function hearSong(
     let wordLevel = true;
     try {
       res = await asr(all.slice(a, b), { ...base, return_timestamps: "word" });
-    } catch {
+    } catch (e) {
+      if (e instanceof StoppedError || !worker) throw e; // stopped or crashed
       wordLevel = false;
       res = await asr(all.slice(a, b), { ...base, return_timestamps: true });
     }
@@ -271,7 +432,7 @@ export async function hearSong(
     }
     const done = i + 1;
     const per = (performance.now() - t0) / 1000 / done;
-    onProgress({ phase: "listen", progress: done / parts, left: Math.round(per * (parts - done)) });
+    onProgress({ phase: "listen", progress: done / parts, left: Math.round(per * (parts - done)), engine, since });
     if (done < parts && stopped()) throw new StoppedError();
   }
   return out.sort((x, y) => x.start - y.start);

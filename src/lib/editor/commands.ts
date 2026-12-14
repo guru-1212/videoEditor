@@ -8,7 +8,7 @@ import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { valueAt } from "@/lib/engine/keyframes";
 import { followPoint } from "@/lib/client/follow";
-import { hearSong, hearWords, StoppedError, type CaptionModel } from "@/lib/client/captions";
+import { hearSong, hearWords, stopSpeech, StoppedError, type CaptionModel } from "@/lib/client/captions";
 import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
 import { lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "./lyrics-prefs";
 import { toRoman } from "@/lib/engine/translit";
@@ -396,7 +396,7 @@ export const cmd = {
     lyricsStop = false;
     S().set({ lyricsJob: { phase: "download", progress: 0 }, lyricsError: null });
     try {
-      const words = await hearSong(asset, { model, language, from: win?.from, to: win?.to }, (pr) => S().set({ lyricsJob: pr }), () => lyricsStop);
+      const words = await hearSong(asset, { model, language, from: win?.from, to: win?.to, gpu: lyricsPrefs().gpu !== false }, (pr) => S().set({ lyricsJob: pr }), () => lyricsStop);
       if (S().project?.audioAssetId !== assetId) return; // the song changed meanwhile
       const native = lyricsFromWords(words);
       const roman = prefs.script === "roman" && native.some((l) => toRoman(l.text, language) !== l.text);
@@ -425,9 +425,10 @@ export const cmd = {
     }
   },
 
-  /** Stop finding the song's words (after the part being listened to). */
+  /** Stop finding the song's words, at once (the speech model is ended). */
   stopLyrics() {
     lyricsStop = true;
+    if (S().lyricsJob) stopSpeech();
   },
 
   /** Show the words in Roman letters (Hinglish) or in their own letters. Remembered for next time. */

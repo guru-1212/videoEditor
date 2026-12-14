@@ -12,12 +12,14 @@ export interface LyricsPrefs {
   language: string;
   model?: CaptionModel;
   script?: "roman" | "native";
+  /** False: the big model runs on the processor (slower, smooth screen). Default true. */
+  gpu?: boolean;
 }
 
 export function lyricsPrefs(): LyricsPrefs {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<LyricsPrefs> | null;
-    return { language: typeof v?.language === "string" ? v.language : "auto", model: v?.model, script: v?.script };
+    return { language: typeof v?.language === "string" ? v.language : "auto", model: v?.model, script: v?.script, gpu: v?.gpu };
   } catch {
     return { language: "auto" };
   }

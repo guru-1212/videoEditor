@@ -80,7 +80,7 @@ interface EditorState {
   /** Auto captions under way, or null. */
   captioning: { phase: "download" | "listen"; progress: number } | null;
   /** Finding the song's words under way, or null. */
-  lyricsJob: { phase: "download" | "listen"; progress: number; left?: number } | null;
+  lyricsJob: { phase: "download" | "listen"; progress: number; left?: number; engine?: "gpu" | "cpu"; since?: number } | null;
   /** Why the song's words couldn't be found (cleared when they are found). */
   lyricsError: string | null;
   wizardOpen: boolean;
