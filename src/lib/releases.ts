@@ -18,6 +18,21 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.32",
+    title: "Template from a reel: camera moves read better",
+    items: [
+      {
+        id: "32-careful-scan",
+        title: "Reels are read at normal speed, and each unsure shot says why",
+        what: "A reference reel up to 75 seconds is now played at normal speed while it is measured, so the phone skips fewer frames and more camera moves (zoom, pan, turn, shake) are read. Shots are accepted from 35% sure (was 45%). In “Camera move in each shot”, a shot that is not sure now says why: “short shot” (too few frames) or “busy picture” (flashes, blur or text over it).",
+        test: [
+          "Templates › Make a template from a reel › pick a reel (or paste a link) › wait for the scan (it takes about as long as the reel).",
+          "Open “Camera move in each shot”: more shots show a move and a percentage; grey ones say “short shot” or “busy picture”.",
+        ],
+      },
+    ],
+  },
+  {
     version: "1.0.31",
     title: "Song words: only what is sung, ghost text, moving text",
     items: [

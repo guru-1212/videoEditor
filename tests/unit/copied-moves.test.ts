@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SURE, type CamStep } from "@/lib/engine/camera-motion";
+import { SURE, trackShot, type CamStep } from "@/lib/engine/camera-motion";
 import { generateReel } from "@/lib/engine/generator";
 import { transformAt } from "@/lib/engine/keyframes";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
@@ -177,5 +177,18 @@ describe("copied camera moves: on the user's photos", () => {
     // Subject at the left: the zoom leans left (positive x moves the picture right, bringing the left in).
     const left = buildMotionKeyframes({ preset: "copied", intensity: 1, path: { keys }, focusX: 0.2, focusY: 0.5 }, { duration: 2 });
     expect(left.x![left.x!.length - 1].v).toBeGreaterThan(0);
+  });
+  it("says why a shot is not sure: too short, or a picture that can't be tracked", () => {
+    const frames = (n: number, c: number, dt = 1 / 15) =>
+      Array.from({ length: n }, (_, i) => ({ t: i * dt, cam: i === 0 ? undefined : ({ s: 1.008, r: 0, x: 0, y: 0, c, from: (i - 1) * dt } as CamStep) }));
+    const short = trackShot(frames(30, 0.9), 0, 0.13);
+    expect(short.conf).toBeLessThan(SURE);
+    expect(short.why).toBe("short");
+    const busy = trackShot(frames(30, 0.1), 0, 2);
+    expect(busy.conf).toBeLessThan(SURE);
+    expect(busy.why).toBe("unclear");
+    const clear = trackShot(frames(30, 0.9), 0, 2);
+    expect(clear.conf).toBeGreaterThanOrEqual(SURE);
+    expect(clear.why).toBeUndefined();
   });
 });

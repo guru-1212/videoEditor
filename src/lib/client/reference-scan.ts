@@ -1,6 +1,6 @@
 "use client";
 /**
- * Measure a reference reel in the browser: play it (muted, at double speed) and summarise every
+ * Measure a reference reel in the browser: play it (muted, at normal speed, double for a long one) and summarise every
  * frame the browser shows (brightness, colour histogram, change since the last frame), and run
  * the beat analyzer on its sound. engine/reference.ts turns that into a template.
  */
@@ -11,6 +11,8 @@ import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/loc
 
 /** Longest stretch of a reference that is measured (reels are shorter; long videos are cut). */
 export const MAX_REFERENCE_S = 180;
+/** A reference up to this long is scanned at normal speed (more frames, fewer skipped), longer ones at double speed. */
+const CAREFUL_S = 75;
 const PIXELS = 48 * 48;
 const SR = 22050;
 
@@ -113,7 +115,10 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     }
 
     const scanPart = (f: number) => onProgress(f * 0.9);
-    const played = "requestVideoFrameCallback" in v ? await byPlaying(v, meter, end, signal, scanPart, grabThumb) : false;
+    // Normal speed reads the camera moves best (a busy phone skips frames at double speed); a long
+    // reference is played faster so the wait stays reasonable.
+    const rate = end <= CAREFUL_S ? 1 : 2;
+    const played = "requestVideoFrameCallback" in v ? await byPlaying(v, meter, end, rate, signal, scanPart, grabThumb) : false;
     if (!played) {
       // No frame callbacks (or the video wouldn't play): step through it instead, 10 frames a second.
       meter.reset();
@@ -139,8 +144,8 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
   }
 }
 
-/** Play at double speed and measure each frame the browser presents. False if it never played. */
-function byPlaying(v: VideoWithFrames, meter: FrameMeter, end: number, signal: AbortSignal, onProgress: (f: number) => void, grabThumb: (t: number) => void): Promise<boolean> {
+/** Play at the given speed and measure each frame the browser presents. False if it never played. */
+function byPlaying(v: VideoWithFrames, meter: FrameMeter, end: number, rate: number, signal: AbortSignal, onProgress: (f: number) => void, grabThumb: (t: number) => void): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
     let handle = 0;
     let settled = false;
@@ -183,7 +188,7 @@ function byPlaying(v: VideoWithFrames, meter: FrameMeter, end: number, signal: A
     handle = v.requestVideoFrameCallback(onFrame);
     v.muted = true;
     v.currentTime = 0;
-    v.playbackRate = 2;
+    v.playbackRate = rate;
     v.play().catch(() => finish(false));
   });
 }

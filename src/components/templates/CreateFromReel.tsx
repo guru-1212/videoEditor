@@ -300,7 +300,7 @@ function ShotMoves({ shots }: { shots: CamShot[] }) {
           <li key={i} data-shot-move={i} data-sure={s.conf >= SURE ? "1" : "0"} className={cn("flex gap-2", s.conf < SURE && "text-faint")}>
             <span className="w-5 shrink-0 text-right text-faint">{i + 1}</span>
             <span className="min-w-0 flex-1">{moveText(s.tags)}</span>
-            <span className="shrink-0 tabular-nums">{s.conf >= SURE ? `${Math.round(s.conf * 100)}%` : "not sure"}</span>
+            <span className="shrink-0 text-right tabular-nums">{s.conf >= SURE ? `${Math.round(s.conf * 100)}%` : s.why === "short" ? "not sure: short shot" : s.why === "unclear" ? "not sure: busy picture" : "not sure"}</span>
           </li>
         ))}
       </ol>

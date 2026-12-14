@@ -57,7 +57,11 @@ export interface ShotMove {
   /** 0..1: how sure the measurement is. */
   conf: number;
   tags: MoveTag[];
+  /** Why the move is not sure (missing when it is): too few frames in a short shot, or a picture that could not be tracked. */
+  why?: WhyUnsure;
 }
+
+export type WhyUnsure = "short" | "unclear";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -447,7 +451,7 @@ interface Sample {
  * (each with its step from the frame before, when it could be measured).
  */
 export function trackShot(frames: { t: number; cam?: CamStep | null }[], start: number, end: number, aspect = 9 / 16): ShotMove {
-  const still: ShotMove = { start, end, keys: [key(0), key(1)], shake: 0, conf: 0, tags: ["still"] };
+  const still: ShotMove = { start, end, keys: [key(0), key(1)], shake: 0, conf: 0, tags: ["still"], why: "short" };
   // Frames with a step (or a failed one); frames skipped for motion have none and are left out.
   const inShot: { t: number; cam: CamStep | null; prevT: number }[] = [];
   for (let i = 1; i < frames.length; i++) {
@@ -456,7 +460,7 @@ export function trackShot(frames: { t: number; cam?: CamStep | null }[], start: 
     const prevT = f.cam?.from ?? frames[i - 1].t;
     if (prevT >= start - 1e-4 && f.t <= end + 1e-4) inShot.push({ t: f.t, cam: f.cam, prevT });
   }
-  if (inShot.length < 3 || end - start < 0.12) return still;
+  if (inShot.length < 3 || end - start < 0.12) return end - start < 0.5 ? still : { ...still, why: "unclear" };
 
   // Chain the steps (complex numbers: z' = α·z + β, α = a + ib).
   let ar = 1;
@@ -538,7 +542,7 @@ export function trackShot(frames: { t: number; cam?: CamStep | null }[], start: 
   const loose = Math.max(1, (jitter * 2.5) / TOL.x);
   const moving = range((s) => s.ls, TOL.s) > loose || range((s) => s.x, TOL.x) > loose || range((s) => s.y, TOL.y) > loose || range((s) => s.r, TOL.r) > loose;
   const keys = moving ? simplify(pts, loose) : [key(0), key(1)];
-  return { start, end, keys, shake: r4(shake), conf: r4(conf), tags: tagsOf(keys, shake) };
+  return { start, end, keys, shake: r4(shake), conf: r4(conf), tags: tagsOf(keys, shake), ...(conf < SURE ? { why: (end - start < 0.5 ? "short" : "unclear") as WhyUnsure } : {}) };
 }
 
 function key(p: number, s = 1, x = 0, y = 0, r = 0, e: EasingName = "linear"): PathKey {
@@ -691,7 +695,7 @@ export const MOVE_LABELS: Record<MoveTag, string> = {
 export const moveText = (tags: MoveTag[]) => tags.map((t) => MOVE_LABELS[t]).join(" + ");
 
 /** Below this a shot's move isn't copied: the clip gets a similar move instead. */
-export const SURE = 0.45;
+export const SURE = 0.35;
 
 /** A shot's move as a template keeps it. */
 export interface CamShot {
@@ -701,6 +705,7 @@ export interface CamShot {
   shake: number;
   conf: number;
   tags: MoveTag[];
+  why?: WhyUnsure;
 }
 
 /** The camera moves of a reference reel, shot by shot (same order as its shots). */
@@ -711,7 +716,7 @@ export interface CameraTrack {
 }
 
 export function toCamShot(m: ShotMove): CamShot {
-  return { len: r4(m.end - m.start), keys: m.keys, shake: m.shake, conf: m.conf, tags: m.tags };
+  return { len: r4(m.end - m.start), keys: m.keys, shake: m.shake, conf: m.conf, tags: m.tags, ...(m.why ? { why: m.why } : {}) };
 }
 
 /** How many shots have each kind of move (sure ones only), for the report. */
