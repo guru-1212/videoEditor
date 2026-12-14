@@ -18,6 +18,24 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.30",
+    title: "After a delete, the cuts follow the music again",
+    items: [
+      {
+        id: "30-refit-rhythm",
+        title: "Delete, move or trim: cuts keep to the strong beats and the drop",
+        what: "When the clips after an edit move up, each cut now picks a strong beat (a downbeat) close to where it would land, and a cut near the song's drop or a new part lands right on it, the way Generate does. Beat effects (flashes, punches) that moved with their clip stay exactly on their beat.",
+        test: [
+          "Make a reel with Generate, then delete a clip in the middle of the main row.",
+          "Look at the yellow beat lines: every cut still sits on one, and the cuts are on the bigger beats, not the small ones.",
+          "If the song has a drop after the deleted clip, a cut lands on the drop.",
+          "The flashes and punches on the Effects row are still on beat lines.",
+        ],
+        help: "delete",
+      },
+    ],
+  },
+  {
     version: "1.0.29",
     title: "Song words no longer freeze the app",
     items: [

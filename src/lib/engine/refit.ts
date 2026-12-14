@@ -19,6 +19,31 @@ export interface RefitOptions {
   /** Beat times on the timeline. */
   beats: number[];
   assets: Record<string, Asset>;
+  /** How strong each beat is (same beat times), so cuts prefer the strong ones like Generate does. */
+  strong?: { t: number; strength: number; downbeat: boolean }[];
+  /** Song section starts (the drop, the chorus…) on the timeline: a cut near one lands on it. */
+  anchors?: number[];
+}
+
+/** Everything the re-fit needs from a project: beats with their strength, and the song's sections. */
+export function refitContext(
+  project: {
+    beats: { time: number; strength: number; downbeat: boolean }[];
+    clips: Clip[];
+    audioAssetId: string | null;
+    generation: { songStart: number } | null;
+    analysis: { sections: { start: number }[] } | null;
+  },
+  assets: Record<string, Asset>,
+): RefitOptions {
+  const music = project.clips.find((c) => c.type === "audio" && c.assetId === project.audioAssetId);
+  const offset = music ? music.start - music.sourceIn : -(project.generation?.songStart ?? 0);
+  const strong = project.beats
+    .map((b) => ({ t: r3(b.time + offset), strength: b.strength, downbeat: b.downbeat }))
+    .filter((b) => b.t >= 0)
+    .sort((a, b) => a.t - b.t);
+  const anchors = (project.analysis?.sections ?? []).map((x) => r3(x.start + offset)).filter((t) => t > 0.5);
+  return { beats: strong.map((b) => b.t), assets, strong, anchors };
 }
 
 /** Beat times on the timeline (song beats moved by the music clip's offset), not cut off at its end. */
@@ -34,15 +59,36 @@ function footageLeft(c: Clip, asset: Asset | undefined, dur: number): boolean {
   return sourceTimeAt({ ...c, duration: dur }, dur) <= asset.duration + 0.02;
 }
 
-/** End for a clip starting at `start` that wants `want` seconds: the nearest beat when one is close. */
+/**
+ * End for a clip starting at `start` that wants `want` seconds. It lands on a beat close to
+ * `start + want`: the nearest one, or, when the beats' strength is known, a clearly stronger
+ * one a beat away, and on a song section's start (the drop) when one is in reach, as Generate does.
+ */
 function snappedEnd(c: Clip, start: number, want: number, o: RefitOptions): number {
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
   const raw = start + Math.max(MIN, want);
   const period = beatGap(o.beats, raw);
-  const reach = Math.min(period * 0.55, Math.max(0.12, want * 0.45));
-  const near = o.beats
-    .filter((b) => b > start + MIN && Math.abs(b - raw) <= reach && footageLeft(c, asset, b - start))
-    .sort((a, b) => Math.abs(a - raw) - Math.abs(b - raw));
+  const info = o.strong?.length ? o.strong : null;
+  const ok = (t: number) => t > start + MIN && footageLeft(c, asset, t - start);
+  const reach = info ? Math.min(period * 1.1, Math.max(0.12, want * 0.5)) : Math.min(period * 0.55, Math.max(0.12, want * 0.45));
+  if (info) {
+    const lands = (o.anchors ?? []).filter((a) => ok(a) && Math.abs(a - raw) <= Math.max(reach, period * 2) && a - start >= want * 0.5);
+    const cands = [...(info.filter((b) => Math.abs(b.t - raw) <= reach && ok(b.t)) as { t: number; strength: number; downbeat: boolean }[])];
+    for (const a of lands) if (!cands.some((b) => Math.abs(b.t - a) < 0.03)) cands.push({ t: a, strength: 1, downbeat: true });
+    let best: number | null = null;
+    let bestScore = 0;
+    for (const b of cands) {
+      const near = Math.exp(-(((b.t - raw) / Math.max(0.1, period)) ** 2));
+      const onAnchor = lands.some((a) => Math.abs(a - b.t) < 0.06);
+      const score = near * (1 + 1.2 * b.strength + (b.downbeat ? 0.8 : 0) + (onAnchor ? 3 : 0));
+      if (score > bestScore) {
+        bestScore = score;
+        best = b.t;
+      }
+    }
+    if (best != null) return best;
+  }
+  const near = o.beats.filter((b) => ok(b) && Math.abs(b - raw) <= reach).sort((a, b) => Math.abs(a - raw) - Math.abs(b - raw));
   if (near.length) return near[0];
   // No beat close by that the footage reaches: the last beat it does reach, else as it is.
   if (!footageLeft(c, asset, raw - start)) {
@@ -108,6 +154,11 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
         if (c.gen) continue; // an auto effect of the deleted shot
       } else if (Math.abs(h.start - host.start) > 1e-4) {
         moved = { ...c, start: r3(Math.max(0, c.start + h.start - host.start)) };
+        // Beat effects stay on their beat (the beats aren't perfectly even, so a plain shift can miss it).
+        if (c.gen && (c.trackId === TRACK_IDS.fx || c.trackId === TRACK_IDS.light)) {
+          const b = o.beats.filter((t) => Math.abs(t - moved.start) <= 0.15).sort((x, y) => Math.abs(x - moved.start) - Math.abs(y - moved.start))[0];
+          if (b != null) moved = { ...moved, start: b };
+        }
       }
     }
     if (moved.start >= newEnd - 0.05 && laid.length) continue; // past the reel's new end

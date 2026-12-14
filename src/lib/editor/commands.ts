@@ -33,7 +33,7 @@ import {
   timelineEnd,
   trackClips,
 } from "@/lib/engine/timeline-ops";
-import { deleteAndRefit, moveAndRefit, refitBeats, trimAndRefit } from "@/lib/engine/refit";
+import { deleteAndRefit, moveAndRefit, refitContext, trimAndRefit } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { useEditor } from "./store";
@@ -79,7 +79,7 @@ export function editableSelection(): Clip[] {
 /** Beats and media for re-fitting the main row after an edit. */
 function refitOptions() {
   const { project, assets } = S();
-  return { beats: project ? refitBeats(project) : [], assets };
+  return project ? refitContext(project, assets) : { beats: [], assets };
 }
 
 export function beatPeriod(p: Project): number {

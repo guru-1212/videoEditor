@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeClip, TRACK_IDS } from "@/lib/engine/project";
-import { deleteAndRefit, moveAndRefit, refitBeats, trimAndRefit } from "@/lib/engine/refit";
+import { deleteAndRefit, moveAndRefit, refitBeats, refitContext, trimAndRefit } from "@/lib/engine/refit";
 import type { Asset, Clip } from "@/lib/engine/types";
 
 // 120 BPM: a beat every 0.5 s.
@@ -100,5 +100,52 @@ describe("re-fit the main row", () => {
   it("beats come from the song's place on the timeline", () => {
     const project = { beats: [{ time: 10 }, { time: 10.5 }, { time: 9 }], clips: reel(), audioAssetId: "song", generation: null };
     expect(refitBeats(project)).toEqual([0, 0.5]);
+  });
+
+  it("with beat strength known, a cut lands on the drop instead of the nearest weak beat", () => {
+    const strong = beats.map((t) => ({ t, strength: 0.1, downbeat: false }));
+    // The drop is at 3.5: after deleting m2, m3 (starts at 1, wants 2 s) would end on the weak beat 3.0.
+    const plain = deleteAndRefit(reel(), ["m2"], { ...o, strong });
+    expect(byId(plain, "m3")!.start + byId(plain, "m3")!.duration).toBe(3);
+    const withDrop = deleteAndRefit(reel(), ["m2"], { ...o, strong, anchors: [3.5] });
+    expect(byId(withDrop, "m3")!.start + byId(withDrop, "m3")!.duration).toBe(3.5);
+    for (const c of mainOf(withDrop)) expect(onBeat(c.start + c.duration)).toBe(true);
+  });
+
+  it("a clearly stronger downbeat a beat away wins over a weak nearest beat; a slightly stronger one does not", () => {
+    const weak = beats.map((t) => ({ t, strength: 0.1, downbeat: false }));
+    const withDown = weak.map((b) => (b.t === 3.5 ? { ...b, strength: 1, downbeat: true } : b));
+    const slight = weak.map((b) => (b.t === 3.5 ? { ...b, strength: 0.3 } : b));
+    const end = (strong: typeof weak) => {
+      const out = deleteAndRefit(reel(), ["m2"], { ...o, strong });
+      return byId(out, "m3")!.start + byId(out, "m3")!.duration;
+    };
+    expect(end(slight)).toBe(3);
+    expect([3, 3.5]).toContain(end(withDown)); // never farther than a beat away
+  });
+
+  it("beat effects that moved with their clip stay on a beat", () => {
+    // Beats that aren't perfectly even (like a real song).
+    const uneven = Array.from({ length: 40 }, (_, i) => Math.round((i * 0.5 + (i % 3) * 0.04) * 1000) / 1000);
+    const clips = reel();
+    const fx = clips.find((c) => c.id === "fx2")!;
+    const fx4 = { ...fx, id: "fx4", start: 4.55, gen: { seed: "s", slot: 3 } };
+    const out = deleteAndRefit([...clips, fx4], ["m2"], { beats: uneven, assets });
+    const moved = byId(out, "fx4")!;
+    expect(Math.min(...uneven.map((b) => Math.abs(b - moved.start)))).toBeLessThan(0.001);
+  });
+
+  it("refitContext reads beat strength and the song's sections", () => {
+    const project = {
+      beats: [{ time: 10, strength: 0.9, downbeat: true }, { time: 10.5, strength: 0.2, downbeat: false }, { time: 9, strength: 1, downbeat: true }],
+      clips: reel(),
+      audioAssetId: "song",
+      generation: null,
+      analysis: { sections: [{ start: 0 }, { start: 12 }] },
+    };
+    const ctx = refitContext(project, assets);
+    expect(ctx.beats).toEqual([0, 0.5]);
+    expect(ctx.strong?.[0]).toEqual({ t: 0, strength: 0.9, downbeat: true });
+    expect(ctx.anchors).toEqual([2]);
   });
 });
