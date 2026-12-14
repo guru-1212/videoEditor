@@ -351,7 +351,25 @@ export interface TextSpec {
   words?: { s: number; e: number }[];
   /** Colour of the word being said (with `words`); missing = no highlight. */
   highlight?: string | null;
+  /**
+   * With `words`: "words" shows each word only when it is sung (the line builds up, nothing is
+   * shown early), "single" shows only the word being sung, "line" (or missing) shows the whole line.
+   */
+  reveal?: "line" | "words" | "single";
+  /** How each word comes in when it is sung (with reveal "words"/"single"). */
+  wordMove?: WordMove;
+  /** Words already sung are drawn at this opacity (0..1, with reveal "words"); missing = 1. */
+  pastOpacity?: number;
+  /** See-through letters: only a thin outline, the inside barely coloured. The word being sung is drawn solid. */
+  ghost?: boolean;
+  /** Inside colour strength of ghost letters (0..1, missing = 0.15). */
+  ghostFill?: number;
+  /** Slow movement for as long as the text is on screen. */
+  drift?: TextDrift;
 }
+
+export type WordMove = "pop" | "slideUp" | "blurIn" | "bounce" | "fade" | "zoomOut";
+export type TextDrift = "none" | "float" | "drift" | "sway" | "breathe" | "grow";
 
 export type FitMode = "cover" | "contain" | "blur";
 
@@ -687,11 +705,21 @@ export interface LyricsStyle {
   motion?: TextAnimation | null;
   /** How the words move on the beats; missing = the look's. */
   beat?: LyricBeatMove | null;
+  /** Words appear as they are sung ("words", the default), one at a time ("single"), or the whole line at once ("line"). */
+  reveal?: "line" | "words" | "single" | null;
+  /** How each word comes in; missing = the look's. */
+  wordMove?: WordMove | null;
+  /** See-through text: 1 = solid (missing), lower = more transparent. */
+  opacity?: number | null;
+  /** See-through outline letters; missing = the look's. */
+  ghost?: boolean | null;
+  /** Slow movement while a line is on screen; missing = the look's. */
+  drift?: TextDrift | null;
 }
 
 export type LyricBeatMove = "punch" | "soft" | "bounce" | "shake" | "none";
 
-export type LyricLookId = "karaoke" | "wordPop" | "neon" | "bounce" | "cinematic" | "handwritten" | "impact" | "boxed";
+export type LyricLookId = "karaoke" | "wordPop" | "neon" | "bounce" | "cinematic" | "handwritten" | "impact" | "boxed" | "ghost";
 
 /** One line of the song's words, in song seconds; each word's time is relative to the line start. */
 export interface LyricLine {

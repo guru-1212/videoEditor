@@ -8,7 +8,7 @@
 import { cleanWords, spreadWords, type HeardWord } from "./captions";
 import { makeClip, TRACK_IDS } from "./project";
 import { toRoman } from "./translit";
-import type { Clip, Keyframe, LyricBeatMove, LyricLine, LyricLookId, TextAnimation, TextOutAnimation, TextSpec } from "./types";
+import type { Clip, Keyframe, LyricBeatMove, LyricLine, LyricLookId, TextAnimation, TextDrift, TextOutAnimation, TextSpec, WordMove } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -27,6 +27,33 @@ export const LYRIC_MOTIONS: { id: TextAnimation; label: string }[] = [
   { id: "glitch", label: "Glitch" },
   { id: "wave", label: "Wave" },
   { id: "fade", label: "Fade" },
+];
+
+/** How each word comes in when it is sung. */
+export const LYRIC_WORD_MOVES: { id: WordMove; label: string }[] = [
+  { id: "pop", label: "Pop" },
+  { id: "slideUp", label: "Slide up" },
+  { id: "blurIn", label: "Blur in" },
+  { id: "bounce", label: "Bounce" },
+  { id: "zoomOut", label: "Zoom" },
+  { id: "fade", label: "Fade" },
+];
+
+/** Slow movement while a line is on screen. */
+export const LYRIC_DRIFTS: { id: TextDrift; label: string }[] = [
+  { id: "none", label: "Still" },
+  { id: "float", label: "Float" },
+  { id: "drift", label: "Drift" },
+  { id: "sway", label: "Sway" },
+  { id: "breathe", label: "Breathe" },
+  { id: "grow", label: "Slow zoom" },
+];
+
+/** How the words show: as they are sung, one at a time, or the whole line at once. */
+export const LYRIC_REVEALS: { id: "words" | "single" | "line"; label: string }[] = [
+  { id: "words", label: "Words as sung" },
+  { id: "single", label: "One word" },
+  { id: "line", label: "Whole line" },
 ];
 
 /** Beat moves offered for the song's words. */
@@ -48,6 +75,12 @@ export interface LyricLook {
   beat: BeatMove;
   /** Height on the screen (0 = middle, + = lower). */
   y: number;
+  /** How each word comes in as it is sung. */
+  wordMove: WordMove;
+  /** Words already sung stay at this opacity (missing = fully visible). */
+  past?: number;
+  /** Slow movement while a line is on screen. */
+  drift?: TextDrift;
 }
 
 export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
@@ -58,6 +91,7 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["fade"],
     beat: "punch",
     y: 0.2,
+    wordMove: "pop",
   },
   wordPop: {
     label: "Word by word",
@@ -66,6 +100,8 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["shrink"],
     beat: "punch",
     y: 0.12,
+    wordMove: "pop",
+    drift: "breathe",
   },
   neon: {
     label: "Neon",
@@ -74,6 +110,9 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["blurOut"],
     beat: "punch",
     y: 0.15,
+    wordMove: "blurIn",
+    past: 0.7,
+    drift: "breathe",
   },
   bounce: {
     label: "Bounce",
@@ -82,6 +121,7 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["slideDown"],
     beat: "bounce",
     y: 0.16,
+    wordMove: "bounce",
   },
   cinematic: {
     label: "Cinematic",
@@ -90,6 +130,9 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["blurOut", "fade"],
     beat: "none",
     y: 0.26,
+    wordMove: "fade",
+    past: 0.5,
+    drift: "grow",
   },
   handwritten: {
     label: "Handwritten",
@@ -98,6 +141,9 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["fade"],
     beat: "soft",
     y: 0.18,
+    wordMove: "slideUp",
+    past: 0.75,
+    drift: "sway",
   },
   impact: {
     label: "Impact",
@@ -106,6 +152,7 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["zoomIn", "shrink"],
     beat: "shake",
     y: 0,
+    wordMove: "zoomOut",
   },
   boxed: {
     label: "Boxed",
@@ -114,6 +161,18 @@ export const LYRIC_LOOKS: Record<LyricLookId, LyricLook> = {
     out: ["slideUp"],
     beat: "punch",
     y: 0.22,
+    wordMove: "slideUp",
+  },
+  ghost: {
+    label: "Ghost",
+    spec: { font: "Montserrat", weight: 800, size: 0.062, color: "#ffffff", highlight: "#ffffff", ghost: true, ghostFill: 0.14, shadow: false, uppercase: true, letterSpacing: 0.03 },
+    in: ["fade", "blurIn"],
+    out: ["blurOut"],
+    beat: "soft",
+    y: 0.14,
+    wordMove: "blurIn",
+    past: 0.7,
+    drift: "float",
   },
 };
 
@@ -251,6 +310,13 @@ export interface LyricClipOptions {
   /** One entrance for every line (missing = the look's mix), and the beat move. */
   motion?: TextAnimation | null;
   beat?: BeatMove | null;
+  /** Words as they are sung (default), one word at a time, or the whole line. */
+  reveal?: "line" | "words" | "single" | null;
+  wordMove?: WordMove | null;
+  /** 1 = solid (default), lower = see-through. */
+  opacity?: number | null;
+  ghost?: boolean | null;
+  drift?: TextDrift | null;
   seed: string;
   base: TextSpec;
 }
@@ -262,6 +328,11 @@ export function lyricClips(lines: LyricLine[], o: LyricClipOptions): Clip[] {
   const y = o.y ?? look.y;
   const scale = o.scale && o.scale > 0 ? o.scale : 1;
   const beat = o.beat ?? look.beat;
+  // A line move that builds the text itself (typewriter, word by word, wave) is the whole line's own reveal.
+  const lineBuild = o.motion === "typewriter" || o.motion === "wordByWord" || o.motion === "wave";
+  const reveal = o.reveal ?? (lineBuild ? "line" : "words");
+  const ghost = o.ghost ?? !!look.spec.ghost;
+  const opacity = o.opacity != null && o.opacity > 0 && o.opacity < 1 ? o.opacity : 1;
   const out: Clip[] = [];
   let n = 0;
   for (const line of lines) {
@@ -281,8 +352,19 @@ export function lyricClips(lines: LyricLine[], o: LyricClipOptions): Clip[] {
       content: line.text,
       animation: o.motion ?? (onDrop ? "zoomOut" : look.in[n % look.in.length]),
       animationOut: look.out[n % look.out.length],
-      ...(look.spec.highlight || o.motion === "wordByWord" ? { words } : {}),
+      ...(look.spec.highlight || o.motion === "wordByWord" || reveal !== "line" ? { words } : {}),
     };
+    if (reveal !== "line") {
+      // The words come in one by one by themselves; these line moves would cut the text up.
+      spec.reveal = reveal;
+      spec.wordMove = o.wordMove ?? look.wordMove;
+      if (look.past != null && reveal === "words") spec.pastOpacity = look.past;
+      if (spec.animation === "wordByWord" || spec.animation === "typewriter" || spec.animation === "wave") spec.animation = "fade";
+    }
+    if (ghost) spec.ghost = true;
+    else delete spec.ghost;
+    const drift = o.drift ?? look.drift;
+    if (drift && drift !== "none") spec.drift = drift;
     spec.size = r3((spec.size ?? 0.05) * scale * (onDrop ? 1.2 : 1));
     const clip = makeClip({
       trackId: TRACK_IDS.text,
@@ -290,7 +372,7 @@ export function lyricClips(lines: LyricLine[], o: LyricClipOptions): Clip[] {
       start,
       duration: r3(end - start),
       text: spec,
-      transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
+      transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity, blur: 0 },
       label: "Lyrics",
       gen: { seed: o.seed, slot: -1, reason: "lyrics" },
     });

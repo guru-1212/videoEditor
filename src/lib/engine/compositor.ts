@@ -718,6 +718,11 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   let glitch = 0;
   let spacing = spec.letterSpacing;
   let content = spec.uppercase ? spec.content.toUpperCase() : spec.content;
+  const whole = content;
+  // Song words: each word is drawn only once it is sung (needs one time for every word).
+  const reveal = spec.reveal && spec.reveal !== "line" && spec.words?.length && spec.words.length === whole.split(" ").length ? spec.reveal : null;
+  let dx = 0;
+  let spin = 0;
 
   switch (spec.animation) {
     case "fade":
@@ -781,6 +786,35 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
       break;
   }
 
+  if (reveal) {
+    content = whole;
+    wave = false;
+  }
+  // Slow movement for as long as the line is on screen (steady in time, so exports match).
+  if (spec.drift && spec.drift !== "none") {
+    const run = clamp(lt / Math.max(0.5, clip.duration), 0, 1);
+    switch (spec.drift) {
+      case "float":
+        dy += Math.sin(lt * 2.1) * H * 0.012;
+        dx += Math.sin(lt * 1.3 + 1) * W * 0.008;
+        break;
+      case "drift":
+        dx += (run - 0.5) * W * 0.07;
+        dy += Math.sin(lt * 1.2) * H * 0.006;
+        break;
+      case "sway":
+        spin += Math.sin(lt * 1.9) * 2.6;
+        dx += Math.sin(lt * 1.9) * W * 0.012;
+        break;
+      case "breathe":
+        scale *= 1 + Math.sin(lt * 2.6) * 0.035;
+        break;
+      case "grow":
+        scale *= 1 + run * 0.1;
+        break;
+    }
+  }
+
   // Exit.
   if (outT > 0) {
     const o = ease("easeIn", outT);
@@ -817,8 +851,8 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   const size = Math.max(6, spec.size * H);
   ctx.save();
   ctx.globalAlpha = clamp(alpha, 0, 1);
-  ctx.translate(W / 2 + tr.x * W, H / 2 + tr.y * H + dy);
-  if (tr.rotation) ctx.rotate(rad(tr.rotation));
+  ctx.translate(W / 2 + tr.x * W + dx, H / 2 + tr.y * H + dy);
+  if (tr.rotation + spin) ctx.rotate(rad(tr.rotation + spin));
   ctx.scale(scale * tr.scaleX, scale * tr.scaleY);
   if (blur > 0.3) ctx.filter = `blur(${((blur * Math.min(W, H)) / 1080).toFixed(1)}px)`;
   ctx.font = `${spec.weight} ${size.toFixed(1)}px ${fontStack(spec.font)}`;
@@ -873,9 +907,67 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
       ctx.globalAlpha = base;
     }
     ctx.fillStyle = spec.color;
+    if (reveal && spec.words) {
+      // Only the words already sung, each coming in as it is sung; the line keeps its place
+      // (each word sits where it will be in the whole line, so nothing jumps).
+      const ws = line.split(" ");
+      const cur = currentWord(spec.words, lt);
+      ws.forEach((word, k) => {
+        const gi = wordBase + k;
+        const sung = spec.words![gi]?.s;
+        if (sung == null || lt < sung - 1e-6 || !word) return;
+        const now = gi === cur;
+        if (reveal === "single" && !now) return;
+        const pre = k > 0 ? measure(ctx, `${ws.slice(0, k).join(" ")} `, spacingPx) : 0;
+        const ww = measure(ctx, word, spacingPx);
+        const p = clamp((lt - sung) / 0.28, 0, 1);
+        const e = ease("easeOut", p);
+        let mul = 1;
+        let ws2 = 1;
+        let wy = 0;
+        let wb = 0;
+        switch (spec.wordMove ?? "pop") {
+          case "pop":
+            ws2 = 0.5 + 0.5 * ease("backOut", p);
+            mul = Math.min(1, p * 3);
+            break;
+          case "slideUp":
+            wy = (1 - e) * size * 0.5;
+            mul = e;
+            break;
+          case "blurIn":
+            wb = (1 - e) * 14;
+            mul = e;
+            break;
+          case "bounce":
+            wy = -(1 - ease("bounce", p)) * size * 0.7;
+            mul = Math.min(1, p * 4);
+            break;
+          case "zoomOut":
+            ws2 = 1 + (1 - e) * 0.8;
+            mul = e;
+            break;
+          case "fade":
+            mul = e;
+            break;
+        }
+        if (!now && gi < cur) mul *= spec.pastOpacity ?? 1;
+        ctx.save();
+        const wx = reveal === "single" ? -ww / 2 : x0 + jitter + pre;
+        const rowY = reveal === "single" ? 0 : y;
+        ctx.translate(wx + ww / 2, rowY + wy);
+        ctx.scale(ws2, ws2);
+        if (wb > 0.3) ctx.filter = `blur(${((wb * Math.min(W, H)) / 1080).toFixed(1)}px)`;
+        ctx.fillStyle = now && spec.highlight ? spec.highlight : spec.color;
+        paintText(ctx, word, -ww / 2, 0, spacingPx, spec, size, mul, now);
+        ctx.restore();
+      });
+      wordBase += ws.length;
+      return;
+    }
     if (!wave) {
-      drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
-      if (spec.glow) drawSpaced(ctx, line, x0 + jitter, y, spacingPx);
+      paintText(ctx, line, x0 + jitter, y, spacingPx, spec, size, 1, false);
+      if (spec.glow) paintText(ctx, line, x0 + jitter, y, spacingPx, spec, size, 1, false);
       const ws = line.split(" ");
       const k = hiWord - wordBase;
       if (hiWord >= 0 && k >= 0 && k < ws.length && spec.highlight) {
@@ -929,17 +1021,39 @@ function measure(ctx: Ctx, text: string, spacing: number): number {
   return Math.max(0, w - spacing);
 }
 
-function drawSpaced(ctx: Ctx, text: string, x: number, y: number, spacing: number) {
+function drawSpaced(ctx: Ctx, text: string, x: number, y: number, spacing: number, stroke = false) {
   ctx.textAlign = "left";
+  const put = (s: string, px: number) => (stroke ? ctx.strokeText(s, px, y) : ctx.fillText(s, px, y));
   if (!spacing) {
-    ctx.fillText(text, x, y);
+    put(text, x);
     return;
   }
   let cx = x;
   for (const ch of text) {
-    ctx.fillText(ch, cx, y);
+    put(ch, cx);
     cx += ctx.measureText(ch).width + spacing;
   }
+}
+
+/**
+ * Text in the current colour. Ghost text is a thin outline with the inside barely coloured (the
+ * word being sung, `solid`, is drawn filled); `mul` fades it (words coming in or already sung).
+ */
+function paintText(ctx: Ctx, text: string, x: number, y: number, spacing: number, spec: TextSpec, size: number, mul: number, solid: boolean) {
+  const a = ctx.globalAlpha;
+  if (spec.ghost && !solid) {
+    ctx.globalAlpha = a * mul;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(1.2, size * 0.035);
+    ctx.strokeStyle = ctx.fillStyle as string;
+    drawSpaced(ctx, text, x, y, spacing, true);
+    ctx.globalAlpha = a * mul * clamp(spec.ghostFill ?? 0.15, 0, 1);
+    drawSpaced(ctx, text, x, y, spacing);
+  } else {
+    ctx.globalAlpha = a * mul;
+    drawSpaced(ctx, text, x, y, spacing);
+  }
+  ctx.globalAlpha = a;
 }
 
 function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {

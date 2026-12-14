@@ -1623,6 +1623,11 @@ function songLyricClips(ctx: Ctx): Clip[] {
     scale: st.scale,
     motion: st.motion,
     beat: st.beat,
+    reveal: st.reveal,
+    wordMove: st.wordMove,
+    opacity: st.opacity,
+    ghost: st.ghost,
+    drift: st.drift,
     seed: ctx.seed,
     base: BASE_TEXT,
   });

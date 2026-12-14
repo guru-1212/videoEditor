@@ -13,7 +13,7 @@ import { useEditor } from "@/lib/editor/store";
 import { CAPTION_LANGUAGES } from "@/lib/engine/captions";
 import { FONT_FAMILIES, fontStack } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
-import { LYRIC_BEAT_MOVES, LYRIC_LOOK_IDS, LYRIC_LOOKS, LYRIC_MOTIONS } from "@/lib/engine/lyrics";
+import { LYRIC_BEAT_MOVES, LYRIC_DRIFTS, LYRIC_LOOK_IDS, LYRIC_LOOKS, LYRIC_MOTIONS, LYRIC_REVEALS, LYRIC_WORD_MOVES } from "@/lib/engine/lyrics";
 import { hasIndianLetters, ROMAN_LANGUAGES } from "@/lib/engine/translit";
 import type { Project } from "@/lib/engine/types";
 import { Button, cn, Progress, Segmented, Slider, Toggle } from "@/components/ui";
@@ -218,6 +218,17 @@ export function LyricsDesign({ big = false }: { big?: boolean }) {
       setSizing(null);
     }, 300);
   };
+  const [fading, setFading] = useState<number | null>(null);
+  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setOpacity = (v: number) => {
+    setFading(v);
+    if (fadeTimer.current) clearTimeout(fadeTimer.current);
+    fadeTimer.current = setTimeout(() => {
+      cmd.setLyricsStyle({ opacity: v });
+      setFading(null);
+    }, 300);
+  };
+  const reveal = st.reveal ?? "words";
   const chip = (on: boolean) => cn("h-8 rounded-full border px-3 text-xs font-medium transition-colors", on ? "border-accent bg-accent-soft text-fg" : "border-line text-muted hover:text-fg");
   return (
     <div className="space-y-3" data-lyrics-design>
@@ -246,6 +257,8 @@ export function LyricsDesign({ big = false }: { big?: boolean }) {
                   background: sp.background ?? undefined,
                   padding: sp.background ? "0 4px" : undefined,
                   textShadow: sp.glow ? `0 0 6px ${sp.glow}, 0 0 12px ${sp.glow}` : undefined,
+                  WebkitTextStroke: sp.ghost ? `1px ${sp.color}` : undefined,
+                  WebkitTextFillColor: sp.ghost ? "transparent" : undefined,
                   letterSpacing: sp.letterSpacing ? `${sp.letterSpacing}em` : undefined,
                 }}
               >
@@ -271,6 +284,55 @@ export function LyricsDesign({ big = false }: { big?: boolean }) {
         <div data-lyrics-size>
           <Slider label="Size" value={sizing ?? st.scale ?? 1} min={0.6} max={1.6} step={0.05} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={setSize} />
         </div>
+      </div>
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted">What shows while it is sung</p>
+        <div className="flex flex-wrap gap-1.5" data-lyrics-reveals>
+          {LYRIC_REVEALS.map((m) => (
+            <button key={m.id} type="button" className={chip(reveal === m.id)} onClick={() => cmd.setLyricsStyle({ reveal: m.id })} data-lyrics-reveal={m.id}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-faint">{reveal === "line" ? "The whole line shows from its start; the word being sung lights up." : "Only the words already sung show, each one coming in as it is sung."}</p>
+      </div>
+      {reveal !== "line" && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted">How each word comes in</p>
+          <div className="flex flex-wrap gap-1.5" data-lyrics-word-moves>
+            <button type="button" className={chip(!st.wordMove)} onClick={() => cmd.setLyricsStyle({ wordMove: null })} data-lyrics-word-move="look">
+              {look.label}&rsquo;s own
+            </button>
+            {LYRIC_WORD_MOVES.map((m) => (
+              <button key={m.id} type="button" className={chip(st.wordMove === m.id)} onClick={() => cmd.setLyricsStyle({ wordMove: m.id })} data-lyrics-word-move={m.id}>
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted">Moves while it is on screen</p>
+        <div className="flex flex-wrap gap-1.5" data-lyrics-drifts>
+          <button type="button" className={chip(!st.drift)} onClick={() => cmd.setLyricsStyle({ drift: null })} data-lyrics-drift="look">
+            {look.label}&rsquo;s own
+          </button>
+          {LYRIC_DRIFTS.map((m) => (
+            <button key={m.id} type="button" className={chip(st.drift === m.id)} onClick={() => cmd.setLyricsStyle({ drift: m.id })} data-lyrics-drift={m.id}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <div data-lyrics-opacity>
+          <Slider label="See-through" value={fading ?? st.opacity ?? 1} min={0.2} max={1} step={0.05} defaultValue={1} format={(v) => (v >= 1 ? "Solid" : `${Math.round(v * 100)}%`)} onChange={setOpacity} />
+        </div>
+        <Toggle
+          label={<span className="text-xs text-fg">Outline letters (the inside see-through)</span>}
+          checked={st.ghost ?? !!look.spec.ghost}
+          onChange={(on) => cmd.setLyricsStyle({ ghost: on })}
+        />
       </div>
       <div className="space-y-1.5">
         <p className="text-xs text-muted">How each line comes in</p>

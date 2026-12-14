@@ -18,6 +18,34 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.31",
+    title: "Song words: only what is sung, ghost text, moving text",
+    items: [
+      {
+        id: "31-words-as-sung",
+        title: "Only the words being sung show",
+        what: "The song's words now build up as they are sung: each word appears at its own moment, comes in with its own move (pop, slide, blur, bounce, zoom or fade) and nothing is shown early. The line keeps its place, so nothing jumps. Choose “One word” to show only the word being sung, or “Whole line” for the old way (the whole line with the sung word lit).",
+        test: [
+          "Words step (or Media & style › Text › Song lyrics) › find or paste the words › turn on “Show the song's words”.",
+          "Play: each word shows only when it is sung.",
+          "Try “What shows while it is sung”: Words as sung / One word / Whole line, and “How each word comes in”.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "31-ghost-motion",
+        title: "See-through ghost text and moving text",
+        what: "A new “Ghost” look: thin outline letters with the inside see-through, the word being sung solid. A “See-through” slider makes any look transparent, and “Outline letters” works on every look. “Moves while it is on screen” adds slow movement: float, drift, sway, breathe or a slow zoom.",
+        test: [
+          "Song lyrics › Look › Ghost.",
+          "Drag “See-through” down: the text gets transparent.",
+          "Pick Moves while it is on screen › Float (or Drift, Sway, Breathe, Slow zoom): the text keeps moving while it is shown.",
+        ],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.30",
     title: "After a delete, the cuts follow the music again",
     items: [

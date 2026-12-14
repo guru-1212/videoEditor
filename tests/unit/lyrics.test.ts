@@ -71,7 +71,9 @@ describe("song lyrics", () => {
     for (const look of LYRIC_LOOK_IDS) {
       const clips = lyricClips(lines, { songStart: 0, songEnd: 12, duration: 12, beats, drop: null, look, seed: "s", base: BASE_TEXT });
       expect(clips).toHaveLength(4);
-      expect(clips.map((c) => c.text!.animation)).toEqual(lines.map((_, i) => LYRIC_LOOKS[look].in[i % LYRIC_LOOKS[look].in.length]));
+      // Words come in by themselves as they are sung, so line moves that build the text are a fade.
+      const own = (a: string) => (a === "wordByWord" || a === "typewriter" || a === "wave" ? "fade" : a);
+      expect(clips.map((c) => c.text!.animation)).toEqual(lines.map((_, i) => own(LYRIC_LOOKS[look].in[i % LYRIC_LOOKS[look].in.length])));
       const move = LYRIC_LOOKS[look].beat;
       const k = clips[1].keyframes;
       if (move === "none") expect(Object.keys(k)).toHaveLength(0);
@@ -79,6 +81,38 @@ describe("song lyrics", () => {
       if (move === "shake") expect(k.x?.length).toBeGreaterThan(0);
       if (move === "punch" || move === "soft") expect(k.scaleX?.length).toBeGreaterThan(0);
     }
+  });
+
+  it("shows the words as they are sung by default; the old whole-line show is a choice", () => {
+    const lines = [{ start: 0, end: 3, text: "tum hi ho", words: [{ s: 0, e: 0.5 }, { s: 1, e: 1.4 }, { s: 2, e: 2.5 }] }];
+    const make = (extra: object = {}, look: (typeof LYRIC_LOOK_IDS)[number] = "karaoke") =>
+      lyricClips(lines, { songStart: 0, songEnd: 3, duration: 3, beats: [], drop: null, look, seed: "s", base: BASE_TEXT, ...extra })[0];
+    const a = make();
+    expect(a.text!.reveal).toBe("words");
+    expect(a.text!.words).toHaveLength(3);
+    expect(a.text!.wordMove).toBe(LYRIC_LOOKS.karaoke.wordMove);
+    expect(make({ reveal: "single", wordMove: "bounce" }).text).toMatchObject({ reveal: "single", wordMove: "bounce" });
+    expect(make({ reveal: "line" }).text!.reveal).toBeUndefined();
+    // Picking typewriter is the line's own reveal.
+    expect(make({ motion: "typewriter" }).text).toMatchObject({ animation: "typewriter" });
+    expect(make({ motion: "typewriter" }).text!.reveal).toBeUndefined();
+  });
+
+  it("see-through and moving text: ghost look, opacity, drift", () => {
+    const lines = [{ start: 0, end: 3, text: "tum hi ho", words: [{ s: 0, e: 0.5 }, { s: 1, e: 1.4 }, { s: 2, e: 2.5 }] }];
+    const make = (extra: object = {}, look: (typeof LYRIC_LOOK_IDS)[number] = "ghost") =>
+      lyricClips(lines, { songStart: 0, songEnd: 3, duration: 3, beats: [], drop: null, look, seed: "s", base: BASE_TEXT, ...extra })[0];
+    const g = make();
+    expect(g.text!.ghost).toBe(true);
+    expect(g.text!.drift).toBe("float");
+    expect(g.text!.pastOpacity).toBeLessThan(1);
+    expect(g.transform.opacity).toBe(1);
+    const c = make({ opacity: 0.5, drift: "none", ghost: false });
+    expect(c.transform.opacity).toBe(0.5);
+    expect(c.text!.drift).toBeUndefined();
+    expect(c.text!.ghost).toBeUndefined();
+    expect(make({ drift: "sway" }, "karaoke").text!.drift).toBe("sway");
+    expect(make({ ghost: true }, "karaoke").text!.ghost).toBe(true);
   });
 
   it("loud beats punch harder than soft ones, and nothing moves during the entrance", () => {
