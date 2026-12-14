@@ -18,8 +18,11 @@ export interface StylePreviewReel {
   music: boolean;
 }
 
-/** Null when there is nothing of the user's to show yet (no ready photos, song still being analysed). */
-export function buildStylePreview(project: Project, assets: Record<string, Asset>, styleId: StyleId | "auto"): StylePreviewReel | null {
+/**
+ * Null when there is nothing of the user's to show yet (no ready photos, song still being analysed).
+ * `songFrom`: start the preview at this moment of the song (e.g. where the singing starts).
+ */
+export function buildStylePreview(project: Project, assets: Record<string, Asset>, styleId: StyleId | "auto", songFrom?: number | null): StylePreviewReel | null {
   if (!mediaPool(project, assets).length) return null;
   if (project.audioAssetId && (project.analysisStatus !== "done" || !project.analysis)) return null;
   const rl = project.style.reelLength;
@@ -28,7 +31,7 @@ export function buildStylePreview(project: Project, assets: Record<string, Asset
     ...project,
     clips: [],
     generation: null,
-    style: { ...project.style, presetId: styleId, reelLength },
+    style: { ...project.style, presetId: styleId, reelLength, ...(songFrom != null ? { songStart: songFrom } : {}) },
   };
   try {
     const res = generateReel(draft, assets, { seed: project.style.seed, styleId, mode: "full" });

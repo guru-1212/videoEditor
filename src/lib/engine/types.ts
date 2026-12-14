@@ -674,7 +674,18 @@ export interface LyricsStyle {
   look: LyricLookId;
   /** Font instead of the look's own (missing = the look's). */
   font?: string | null;
+  /** Where the words sit (moved on the preview): x and y like a clip's position. Missing = the look's. */
+  x?: number | null;
+  y?: number | null;
+  /** Size, 1 = the look's. */
+  scale?: number | null;
+  /** How each line comes in: one move for all lines, or missing = the look's mix. */
+  motion?: TextAnimation | null;
+  /** How the words move on the beats; missing = the look's. */
+  beat?: LyricBeatMove | null;
 }
+
+export type LyricBeatMove = "punch" | "soft" | "bounce" | "shake" | "none";
 
 export type LyricLookId = "karaoke" | "wordPop" | "neon" | "bounce" | "cinematic" | "handwritten" | "impact" | "boxed";
 
@@ -692,6 +703,16 @@ export interface SongLyrics {
   assetId: string;
   language: string;
   lines: LyricLine[];
+  /** The part of the song that was listened to (song seconds); missing = all of it. */
+  from?: number;
+  to?: number;
+  /** "roman": shown in Roman letters (Hinglish); `native` keeps the words in their own letters. */
+  script?: "roman" | null;
+  native?: LyricLine[] | null;
+  /** True when the user pasted the words (they stay exactly as pasted). */
+  pasted?: boolean;
+  /** With pasted words: the lines the app heard, kept for timing the next paste. */
+  heard?: LyricLine[] | null;
 }
 
 export type Feel = "auto" | "subtle" | "balanced" | "dynamic" | "cinematic" | "high";

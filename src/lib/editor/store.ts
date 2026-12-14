@@ -80,7 +80,7 @@ interface EditorState {
   /** Auto captions under way, or null. */
   captioning: { phase: "download" | "listen"; progress: number } | null;
   /** Finding the song's words under way, or null. */
-  lyricsJob: { phase: "download" | "listen"; progress: number } | null;
+  lyricsJob: { phase: "download" | "listen"; progress: number; left?: number } | null;
   /** Why the song's words couldn't be found (cleared when they are found). */
   lyricsError: string | null;
   wizardOpen: boolean;
@@ -232,9 +232,7 @@ export const useEditor = create<Editor>()((set, get) => {
       }, { history: false });
       void get().refreshAssets(p.audioAssetId ? [p.audioAssetId] : undefined);
       get().notify(`Found ${analysis.beats.length} beats · ${analysis.bpm} BPM`, "ok");
-      // Then listen for the song's words, in the background (once per song).
-      const cur = get().project;
-      if (cur?.audioAssetId && cur.lyrics?.assetId !== cur.audioAssetId) void import("./commands").then(({ cmd }) => cmd.findLyrics({ auto: true }));
+      // The song's words are only found when the user asks (Song words step or Text › Song lyrics).
     } else {
       get().update((d) => {
         d.analysisStatus = "error";

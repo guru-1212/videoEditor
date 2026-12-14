@@ -8,8 +8,10 @@ import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { valueAt } from "@/lib/engine/keyframes";
 import { followPoint } from "@/lib/client/follow";
-import { hearSong, hearWords, type CaptionModel } from "@/lib/client/captions";
-import { editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
+import { hearSong, hearWords, StoppedError, type CaptionModel } from "@/lib/client/captions";
+import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
+import { lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "./lyrics-prefs";
+import { toRoman } from "@/lib/engine/translit";
 import { CAPTION_STYLES, groupCaptions, type CaptionStyleId } from "@/lib/engine/captions";
 import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
 import type { LightPreset, LookPreset } from "@/lib/engine/lights";
@@ -34,6 +36,9 @@ import {
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { useEditor } from "./store";
+
+/** Set by Stop while the song's words are being found. */
+let lyricsStop = false;
 
 export type CaptionSource = "videos" | "music" | "voice";
 
@@ -331,37 +336,94 @@ export const cmd = {
   },
 
   /**
-   * Find the song's words (lyrics) with the speech model, on the phone. `auto`: started by itself
-   * after the beats were found, so it stays quiet unless it worked.
+   * Find the song's words (lyrics) with the speech model, on the phone: only when the user asks
+   * (Song words step, Text › Song lyrics). Listens to the part of the song the reel uses. The
+   * language, model and writing are remembered for next time.
    */
-  async findLyrics(o: { language?: string; auto?: boolean } = {}) {
+  async findLyrics(o: { language?: string; model?: CaptionModel } = {}) {
     const st = S();
     const p = st.project;
     if (!p?.audioAssetId || st.lyricsJob || st.captioning) return;
     const assetId = p.audioAssetId;
     const asset = st.assets[assetId];
     if (!asset?.files.original) return;
-    const language = o.language ?? p.lyrics?.language ?? "auto";
+    const prefs = lyricsPrefs();
+    const language = o.language ?? prefs.language;
+    const model = o.model ?? prefs.model ?? (language === "english" ? "better" : "best");
+    saveLyricsPrefs({ language, model });
+    const win = lyricsWindow(p);
+    lyricsStop = false;
     S().set({ lyricsJob: { phase: "download", progress: 0 }, lyricsError: null });
     try {
-      const words = await hearSong(asset, { model: "better", language }, (pr) => S().set({ lyricsJob: pr }));
+      const words = await hearSong(asset, { model, language, from: win?.from, to: win?.to }, (pr) => S().set({ lyricsJob: pr }), () => lyricsStop);
       if (S().project?.audioAssetId !== assetId) return; // the song changed meanwhile
-      const lines = lyricsFromWords(words);
-      S().update((d) => void (d.lyrics = { assetId, language, lines }), { history: false });
+      const native = lyricsFromWords(words);
+      const roman = prefs.script === "roman" && native.some((l) => toRoman(l.text, language) !== l.text);
+      const lines = roman ? native.map((l) => ({ ...l, text: toRoman(l.text, language) })) : native;
+      S().update(
+        (d) => {
+          d.lyrics = { assetId, language, lines, from: win?.from, to: win?.to, script: roman ? "roman" : null, native: roman ? native : null };
+          if (lines.length) d.style.lyrics = { look: "karaoke", ...(d.style.lyrics ?? {}), on: true };
+        },
+        { history: false },
+      );
       if (!lines.length) {
-        S().set({ lyricsError: "No singing was found in this song." });
-        if (!o.auto) S().notify("No singing was found. If the song has words, pick its language and try again.");
+        S().set({ lyricsError: "No singing was found in this part of the song." });
+        S().notify("No singing was found. If the song has words, check its language and try again, or paste the words.");
         return;
       }
-      S().notify(`Found the song's words: ${lines.length} lines. Text › Song lyrics puts them on the reel.`, "ok");
+      S().notify(`Found the song's words: ${lines.length} lines.`, "ok");
       cmd.refreshLyrics();
     } catch (e) {
+      if (e instanceof StoppedError) return S().notify("Stopped finding the words.");
       const m = e instanceof Error ? e.message : "Couldn't find the song's words.";
       S().set({ lyricsError: m });
-      if (!o.auto) S().notify(m, "error");
+      S().notify(m, "error");
     } finally {
       S().set({ lyricsJob: null });
     }
+  },
+
+  /** Stop finding the song's words (after the part being listened to). */
+  stopLyrics() {
+    lyricsStop = true;
+  },
+
+  /** Show the words in Roman letters (Hinglish) or in their own letters. Remembered for next time. */
+  setLyricsWriting(script: "roman" | "native") {
+    const ly = S().project?.lyrics;
+    saveLyricsPrefs({ script });
+    if (!ly || ly.pasted) return;
+    if (script === "roman" && ly.script !== "roman") {
+      const native = ly.lines;
+      S().update((d) => void (d.lyrics = { ...ly, script: "roman", native, lines: native.map((l) => ({ ...l, text: toRoman(l.text, ly.language) })) }));
+    } else if (script === "native" && ly.script === "roman" && ly.native) {
+      const native = ly.native;
+      S().update((d) => void (d.lyrics = { ...ly, script: null, native: null, lines: native }));
+    } else return;
+    cmd.refreshLyrics();
+  },
+
+  /**
+   * Use words the user pasted (one line per line), timed with the words the app heard (if it
+   * listened already), otherwise spread over the reel's part of the song.
+   */
+  pasteLyrics(text: string) {
+    const p = S().project;
+    if (!p?.audioAssetId) return;
+    const ly = p.lyrics && p.lyrics.assetId === p.audioAssetId ? p.lyrics : null;
+    const heard = !ly ? [] : ly.pasted ? (ly.heard ?? []) : (ly.native ?? ly.lines);
+    const win = lyricsWindow(p) ?? { from: 0, to: p.analysis?.duration ?? 30 };
+    const lines = alignPasted(text, heard, ly?.from ?? win.from, ly?.to ?? win.to, ly?.language ?? lyricsPrefs().language);
+    if (!lines.length) return S().notify("Paste the song's words first: one line of the song per line.");
+    const assetId = p.audioAssetId;
+    S().update((d) => {
+      d.lyrics = { assetId, language: ly?.language ?? lyricsPrefs().language, lines, from: ly?.from ?? win.from, to: ly?.to ?? win.to, pasted: true, heard: heard.length ? heard : null };
+      d.style.lyrics = { look: "karaoke", ...(d.style.lyrics ?? {}), on: true };
+    });
+    S().set({ lyricsError: null });
+    S().notify(heard.length ? `Using your words: ${lines.length} lines, timed to the singing.` : `Using your words: ${lines.length} lines, spread over the reel. Tap "Find the words" too to time them to the singing.`, "ok");
+    cmd.refreshLyrics();
   },
 
   /** Rebuild the lyric text on the reel (after the words or their look changed). */

@@ -12,15 +12,31 @@ import { buildStylePreview } from "@/lib/editor/style-preview";
 import { renderFrame } from "@/lib/engine/compositor";
 import type { StyleId } from "@/lib/engine/types";
 
-export function MyStylePreview({ styleId, width, height, fallback }: { styleId: StyleId | "auto"; width: number; height: number; fallback: React.ReactNode }) {
+export function MyStylePreview({
+  styleId,
+  width,
+  height,
+  fallback,
+  songFrom,
+  overlay,
+}: {
+  styleId: StyleId | "auto";
+  width: number;
+  height: number;
+  fallback: React.ReactNode;
+  /** Start at this moment of the song (song seconds). */
+  songFrom?: number | null;
+  /** Drawn over the preview (under the sound button). */
+  overlay?: React.ReactNode;
+}) {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
   const { media: picks, style, analysis, analysisStatus, beats, audioAssetId, settings, lyrics } = project;
   // Rebuilt only when something that changes the preview changes (not on every project edit).
   const reel = useMemo(
-    () => (typeof document === "undefined" ? null : buildStylePreview(useEditor.getState().project!, assets, styleId)),
+    () => (typeof document === "undefined" ? null : buildStylePreview(useEditor.getState().project!, assets, styleId, songFrom)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [styleId, assets, picks, style, analysis, analysisStatus, beats, audioAssetId, settings, lyrics],
+    [styleId, assets, picks, style, analysis, analysisStatus, beats, audioAssetId, settings, lyrics, songFrom],
   );
   const [sound, setSound] = useState(true);
   const [media] = useState(() => new PreviewMedia());
@@ -73,6 +89,7 @@ export function MyStylePreview({ styleId, width, height, fallback }: { styleId: 
   return (
     <div className="relative" style={{ width, height }} data-my-style-preview>
       <canvas ref={canvasRef} style={{ width, height }} className="block rounded-lg bg-black" />
+      {overlay}
       {reel.music && (
         <button
           type="button"

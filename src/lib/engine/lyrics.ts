@@ -7,11 +7,36 @@
  */
 import { cleanWords, spreadWords, type HeardWord } from "./captions";
 import { makeClip, TRACK_IDS } from "./project";
-import type { Clip, Keyframe, LyricLine, LyricLookId, TextAnimation, TextOutAnimation, TextSpec } from "./types";
+import { toRoman } from "./translit";
+import type { Clip, Keyframe, LyricBeatMove, LyricLine, LyricLookId, TextAnimation, TextOutAnimation, TextSpec } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-type BeatMove = "punch" | "soft" | "bounce" | "shake" | "none";
+type BeatMove = LyricBeatMove;
+
+/** Line entrances offered for the song's words (one move for every line). */
+export const LYRIC_MOTIONS: { id: TextAnimation; label: string }[] = [
+  { id: "pop", label: "Pop" },
+  { id: "wordByWord", label: "Word by word" },
+  { id: "slideUp", label: "Slide up" },
+  { id: "zoomOut", label: "Zoom" },
+  { id: "blurIn", label: "Blur in" },
+  { id: "typewriter", label: "Typewriter" },
+  { id: "bounce", label: "Bounce" },
+  { id: "tracking", label: "Spread" },
+  { id: "glitch", label: "Glitch" },
+  { id: "wave", label: "Wave" },
+  { id: "fade", label: "Fade" },
+];
+
+/** Beat moves offered for the song's words. */
+export const LYRIC_BEAT_MOVES: { id: BeatMove; label: string }[] = [
+  { id: "punch", label: "Punch" },
+  { id: "bounce", label: "Jump" },
+  { id: "shake", label: "Shake" },
+  { id: "soft", label: "Pulse" },
+  { id: "none", label: "Still" },
+];
 
 export interface LyricLook {
   label: string;
@@ -219,6 +244,13 @@ export interface LyricClipOptions {
   drop: number | null;
   look: LyricLookId;
   font?: string | null;
+  /** Placed by the user (missing = the look's place and size). */
+  x?: number | null;
+  y?: number | null;
+  scale?: number | null;
+  /** One entrance for every line (missing = the look's mix), and the beat move. */
+  motion?: TextAnimation | null;
+  beat?: BeatMove | null;
   seed: string;
   base: TextSpec;
 }
@@ -226,6 +258,10 @@ export interface LyricClipOptions {
 /** Text clips (Titles row) for the lines sung during the reel. */
 export function lyricClips(lines: LyricLine[], o: LyricClipOptions): Clip[] {
   const look = LYRIC_LOOKS[o.look] ?? LYRIC_LOOKS.karaoke;
+  const x = o.x ?? 0;
+  const y = o.y ?? look.y;
+  const scale = o.scale && o.scale > 0 ? o.scale : 1;
+  const beat = o.beat ?? look.beat;
   const out: Clip[] = [];
   let n = 0;
   for (const line of lines) {
@@ -243,25 +279,167 @@ export function lyricClips(lines: LyricLine[], o: LyricClipOptions): Clip[] {
       ...look.spec,
       ...(o.font ? { font: o.font } : {}),
       content: line.text,
-      animation: onDrop ? "zoomOut" : look.in[n % look.in.length],
+      animation: o.motion ?? (onDrop ? "zoomOut" : look.in[n % look.in.length]),
       animationOut: look.out[n % look.out.length],
-      ...(look.spec.highlight ? { words } : {}),
+      ...(look.spec.highlight || o.motion === "wordByWord" ? { words } : {}),
     };
-    if (onDrop) spec.size = r3((spec.size ?? 0.05) * 1.2);
+    spec.size = r3((spec.size ?? 0.05) * scale * (onDrop ? 1.2 : 1));
     const clip = makeClip({
       trackId: TRACK_IDS.text,
       type: "text",
       start,
       duration: r3(end - start),
       text: spec,
-      transform: { x: 0, y: look.y, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
+      transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, rotateY: 0, opacity: 1, blur: 0 },
       label: "Lyrics",
       gen: { seed: o.seed, slot: -1, reason: "lyrics" },
     });
     const inside = o.beats.filter((q) => q.t >= start && q.t < end).map((q) => ({ ...q, t: q.t - start }));
-    clip.keyframes = beatKeyframes(clip.id, clip.duration, inside, look.beat, look.y, onDrop ? 1.3 : 1);
+    clip.keyframes = beatKeyframes(clip.id, clip.duration, inside, beat, y, onDrop ? 1.3 : 1);
+    if (clip.keyframes.x) for (const k of clip.keyframes.x) k.v = r3(k.v + x);
     out.push(clip);
     n++;
   }
   return out;
+}
+
+/** A word reduced to how it sounds in Roman letters, so "पुलिस", "pulis" and "Police" compare. */
+function soundKey(w: string, language: string): string {
+  return toRoman(w, language)
+    .toLowerCase()
+    .replace(/[^a-z]/g, "")
+    .replace(/(aa|ee|oo|ii|uu)/g, (m) => m[0])
+    .replace(/ph/g, "f")
+    .replace(/w/g, "v")
+    .replace(/z/g, "j")
+    .replace(/c(?!h)/g, "k")
+    .replace(/(.)\1+/g, "$1");
+}
+
+/** How alike two sound keys are, 0..1 (1 - edit distance / longer length). */
+function alike(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length;
+  const n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+
+/**
+ * Pasted words (one line per line of text) timed to the song. The words the speech model heard
+ * (`heard`, even if badly spelt) are matched to the pasted words by how they sound, in order,
+ * so each pasted line starts when its words were sung, even when the whole song was pasted and
+ * only part of it was heard. Lines with no heard match are placed between their neighbours.
+ * Without enough heard words, the lines are spread evenly over [from, to).
+ */
+export function alignPasted(text: string, heard: LyricLine[], from: number, to: number, language = "english"): LyricLine[] {
+  const rows = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (!rows.length || !(to > from)) return [];
+  const H = heard
+    .flatMap((l) => {
+      const ws = l.text.split(" ");
+      return l.words.map((w, i) => ({ key: soundKey(ws[i] ?? "", language), s: l.start + w.s, e: l.start + w.e }));
+    })
+    .filter((h) => h.key)
+    .sort((x, y) => x.s - y.s);
+  const P = rows.flatMap((r, line) => r.split(" ").map((w) => ({ key: soundKey(w, language), line })));
+  const spread = () => {
+    const step = (to - from) / rows.length;
+    return fixOverlaps(rows.map((r, i) => timedLine(r, r3(from + i * step), r3(from + (i + 1) * step - 0.1))));
+  };
+  if (H.length < 3) return spread();
+
+  // Match pasted words to heard words in order (free to skip pasted words before and after the
+  // heard part, and heard noise before and after the pasted part).
+  const GAP = -0.5;
+  const n = P.length;
+  const m = H.length;
+  const score: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  const back: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0)); // 0 diag, 1 up (skip pasted), 2 left (skip heard)
+  for (let i = 1; i <= n; i++) back[i][0] = 1;
+  for (let j = 1; j <= m; j++) back[0][j] = 2;
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      const sim = alike(P[i - 1].key, H[j - 1].key);
+      const d = score[i - 1][j - 1] + (sim >= 0.5 ? sim * 2 : -1);
+      const u = score[i - 1][j] + (j === m ? 0 : GAP);
+      const l = score[i][j - 1] + (i === n ? 0 : GAP);
+      if (d >= u && d >= l) score[i][j] = d;
+      else if (u >= l) {
+        score[i][j] = u;
+        back[i][j] = 1;
+      } else {
+        score[i][j] = l;
+        back[i][j] = 2;
+      }
+    }
+  }
+  // Pasted words before the heard part are skipped for free: start from the best end row.
+  const time = new Array<{ s: number; e: number } | null>(n).fill(null);
+  let i = n;
+  let j = m;
+  let best = -Infinity;
+  for (let k = 0; k <= n; k++) if (score[k][m] > best) [best, i] = [score[k][m], k];
+  let matched = 0;
+  while (i > 0 && j > 0) {
+    const bk = back[i][j];
+    if (bk === 0) {
+      if (alike(P[i - 1].key, H[j - 1].key) >= 0.5) {
+        time[i - 1] = { s: H[j - 1].s, e: H[j - 1].e };
+        matched++;
+      }
+      i--;
+      j--;
+    } else if (bk === 1) i--;
+    else j--;
+  }
+  if (matched < 3) return spread();
+
+  // Line times: from their matched words; lines without any are placed between neighbours at
+  // the pace of the matched part (so lines before/after the heard part fall outside the reel).
+  const raw = rows.map((r, line) => {
+    const idx = P.map((p, k) => (p.line === line ? k : -1)).filter((k) => k >= 0);
+    const hit = idx.filter((k) => time[k]);
+    if (!hit.length) return null;
+    const first = hit[0];
+    const last = hit[hit.length - 1];
+    const perWord = (time[last]!.e - time[first]!.s) / Math.max(1, last - first + 1) || 0.4;
+    return { start: Math.max(0, time[first]!.s - (first - idx[0]) * perWord), end: time[last]!.e + (idx[idx.length - 1] - last) * perWord };
+  });
+  const known = raw.map((t, k) => (t ? k : -1)).filter((k) => k >= 0);
+  const pace = known.length > 1 ? (raw[known[known.length - 1]]!.start - raw[known[0]]!.start) / (known[known.length - 1] - known[0]) : 2.5;
+  const lines = rows.map((r, k) => {
+    let t = raw[k];
+    if (!t) {
+      const prev = known.filter((q) => q < k).pop();
+      const next = known.find((q) => q > k);
+      if (prev != null && next != null) {
+        const f = (k - prev) / (next - prev);
+        const s0 = raw[prev]!.start + (raw[next]!.start - raw[prev]!.start) * f;
+        t = { start: s0, end: s0 + (raw[next]!.start - raw[prev]!.start) / (next - prev) };
+      } else if (prev != null) t = { start: raw[prev]!.start + (k - prev) * pace, end: raw[prev]!.start + (k - prev + 1) * pace };
+      else t = { start: raw[next!]!.start - (next! - k) * pace, end: raw[next!]!.start - (next! - k - 1) * pace };
+    }
+    return timedLine(r, r3(t.start), r3(Math.max(t.start + 0.4, t.end)));
+  });
+  return fixOverlaps(lines);
+}
+
+function fixOverlaps(lines: LyricLine[]): LyricLine[] {
+  for (let i = 0; i < lines.length - 1; i++) if (lines[i].end > lines[i + 1].start) lines[i].end = r3(Math.max(lines[i].start + 0.2, lines[i + 1].start));
+  return lines;
+}
+
+function timedLine(text: string, start: number, end: number): LyricLine {
+  const words = spreadWords([{ text, start: 0, end: Math.max(0.2, end - start) }]).map((w) => ({ s: w.start, e: w.end }));
+  return { start, end, text, words };
 }

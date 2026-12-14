@@ -4,6 +4,7 @@ import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
 import { useMediaQuery } from "@/lib/client/media-query";
+import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
@@ -21,13 +22,13 @@ import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { MyStylePreview } from "./StylePreview";
-import { LyricsPanel, LyricsStatus } from "./Lyrics";
+import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
 
 const S = () => useEditor.getState();
 
 /**
  * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
- * reopen on the same step ("Text" came later, so it has id 8).
+ * reopen on the same step ("Text" came later, so it has id 8; "Words", the song's words, id 9).
  */
 const STEPS = [
   { id: 0, name: "Name" },
@@ -37,6 +38,7 @@ const STEPS = [
   { id: 4, name: "Style" },
   { id: 8, name: "Text" },
   { id: 5, name: "Details" },
+  { id: 9, name: "Words" },
   { id: 6, name: "Generate" },
   { id: 7, name: "Done" },
 ] as const;
@@ -94,6 +96,7 @@ export function Wizard() {
             {cur === "Style" && <StepStyle />}
             {cur === "Text" && <StepText />}
             {cur === "Details" && <StepDetails />}
+            {cur === "Words" && <StepWords />}
             {cur === "Generate" && <StepGenerate onDone={() => setStep(at("Done"))} />}
             {cur === "Done" && <StepDone onClose={close} onRedo={() => setStep(at("Generate"))} />}
           </div>
@@ -123,7 +126,13 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   if (step >= at("Generate")) return null;
   const next = () => {
     if (cur === "Music" && !project.audioAssetId) return setStep(at("Media"));
+    // No song: no words to put on the reel.
+    if (cur === "Details" && !project.audioAssetId) return setStep(at("Generate"));
     setStep(step + 1);
+  };
+  const skipWords = () => {
+    if (project.style.lyrics?.on) cmd.setLyricsStyle({ on: false });
+    setStep(at("Generate"));
   };
   return (
     <div className="flex items-center gap-3 border-t border-line px-6 py-3">
@@ -137,8 +146,13 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
         </Button>
       )}
       <span className="ml-auto text-xs text-muted">{hint}</span>
+      {cur === "Words" && (
+        <Button variant="ghost" onClick={skipWords} data-wizard-skip-words>
+          Skip
+        </Button>
+      )}
       <Button variant="primary" disabled={!canNext} onClick={next}>
-        {cur === "Details" ? "Generate" : "Next"} <ArrowRight size={15} />
+        {cur === "Words" || (cur === "Details" && !project.audioAssetId) ? "Generate" : "Next"} <ArrowRight size={15} />
       </Button>
     </div>
   );
@@ -277,9 +291,6 @@ function StepBeats() {
       )}
       {status === "done" && a && (
         <div className="space-y-5">
-          <div className="max-w-lg">
-            <LyricsStatus />
-          </div>
           <div className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               ["Tempo", `${Math.round(a.bpm)} BPM`],
@@ -428,29 +439,16 @@ function StepText() {
         title={tpl ? "Add your words" : "Text on your reel"}
         text={tpl ? "These words go on your reel, timed to the music. Change them to your own." : "Pick a text style for your reel, or just add a title. You can also skip this."}
       />
-      {project.audioAssetId && (
-        <div className="mb-5 space-y-2 rounded-xl border border-audio/40 bg-audio/5 p-3" data-wizard-lyrics>
-          <p className="flex items-center gap-1.5 text-sm font-semibold">
-            <Mic2 size={15} className="text-audio" /> Song lyrics
-          </p>
-          <LyricsPanel big />
-        </div>
-      )}
       <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start">
         <div className="shrink-0 self-center text-center sm:self-start">
-          {st.lyrics?.on ? (
-            // The song's words: show them on the user's own photos, with the song.
-            <MyStylePreview styleId={st.presetId} width={132} height={234} fallback={null} />
-          ) : (
-            <ScenePreview
-              key={words}
-              id={`wiz-text-${preview}-${words}`}
-              build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {}, st.custom)}
-              width={132}
-              height={234}
-              autoplay
-            />
-          )}
+          <ScenePreview
+            key={words}
+            id={`wiz-text-${preview}-${words}`}
+            build={() => styleScene(preview, "wiz-text", 8, tpl ? "" : st.title, tplId, st.templateText ?? {}, st.custom)}
+            width={132}
+            height={234}
+            autoplay
+          />
           <p className="mt-1.5 text-[11px] text-muted">Preview with your words</p>
         </div>
         <div className="min-w-0 flex-1 space-y-5">
@@ -473,6 +471,40 @@ function StepText() {
               </div>
             )}
           </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The song's words on the reel: found when the user asks (or pasted), placed and animated on the preview. Skippable. */
+function StepWords() {
+  const project = useEditor((s) => s.project)!;
+  const ly = songLyrics(project);
+  const on = !!project.style.lyrics?.on && !!ly?.lines.length;
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const pw = narrow ? 118 : 180;
+  const ar = ASPECT_RATIOS[project.settings.aspectRatio] ?? ASPECT_RATIOS["9:16"];
+  const ph = Math.round((pw * ar.h) / ar.w);
+  return (
+    <>
+      <Hero
+        icon={<Mic2 size={20} />}
+        title="Song words on your reel"
+        text="Optional. The app can listen to your song and put its words on the reel, moving with the singing and the beats. Or paste the words. Skip this step if you don’t want them."
+      />
+      <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start" data-wizard-words>
+        {on && (
+          // Phones: the preview stays at the top while the choices scroll under it, so every
+          // change can be seen (and the words dragged) without scrolling back up.
+          <div className="sticky -top-5 z-10 -mx-4 shrink-0 self-stretch border-b border-line bg-panel/95 px-4 pb-2 pt-1 backdrop-blur sm:static sm:mx-0 sm:self-start sm:border-0 sm:bg-transparent sm:p-0" data-words-preview>
+            <div className="mx-auto" style={{ width: pw }}>
+              <LyricsPlacer width={pw} height={ph} />
+            </div>
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <LyricsPanel big={!narrow} />
         </div>
       </div>
     </>

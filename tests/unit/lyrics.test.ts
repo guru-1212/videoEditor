@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatKeyframes, editLyricLine, lyricClips, lyricsFromWords, LYRIC_LOOK_IDS, LYRIC_LOOKS } from "@/lib/engine/lyrics";
+import { alignPasted, beatKeyframes, editLyricLine, lyricClips, lyricsFromWords, LYRIC_LOOK_IDS, LYRIC_LOOKS } from "@/lib/engine/lyrics";
 import { BASE_TEXT } from "@/lib/engine/text-templates";
 import { generateReel } from "@/lib/engine/generator";
 import { TRACK_IDS } from "@/lib/engine/project";
@@ -120,5 +120,65 @@ describe("song lyrics timing and lines (as the speech model gives them)", () => 
     expect(lines[0].start).toBeCloseTo(2.88, 2);
     expect(lines[2].start).toBeCloseTo(7.64, 2);
     expect(lines[3].start).toBeCloseTo(10.4, 2);
+  });
+
+  it("uses the place, size, entrance and beat move the user picked", () => {
+    const lines = Array.from({ length: 3 }, (_, i) => ({ start: i * 3, end: i * 3 + 2.5, text: `line ${i}`, words: [{ s: 0, e: 0.5 }, { s: 0.6, e: 1 }] }));
+    const beats = Array.from({ length: 18 }, (_, i) => ({ t: i * 0.5, level: 0.9 }));
+    const base = { songStart: 0, songEnd: 9, duration: 9, beats, drop: null, look: "karaoke" as const, seed: "s", base: BASE_TEXT };
+    const mine = lyricClips(lines, { ...base, x: 0.1, y: -0.3, scale: 1.5, motion: "typewriter", beat: "shake" });
+    for (const c of mine) {
+      expect(c.transform.x).toBe(0.1);
+      expect(c.transform.y).toBe(-0.3);
+      expect(c.text!.animation).toBe("typewriter");
+      expect(c.text!.size).toBeCloseTo(LYRIC_LOOKS.karaoke.spec.size! * 1.5, 3);
+    }
+    // Shaking around the new place, not the middle.
+    const xs = mine[1].keyframes.x!.map((k) => k.v);
+    expect(Math.min(...xs)).toBeGreaterThan(0.05);
+    expect(Math.max(...xs)).toBeLessThan(0.15);
+    // Nothing picked: the look's own.
+    const own = lyricClips(lines, base);
+    expect(own[0].transform.y).toBe(LYRIC_LOOKS.karaoke.y);
+    expect(own[0].text!.animation).toBe(LYRIC_LOOKS.karaoke.in[0]);
+    expect(lyricClips(lines, { ...base, beat: "none" })[1].keyframes).toEqual({});
+  });
+
+  it("times pasted words with the singing the app heard", () => {
+    // Heard (badly spelt) words: one line from 2 s, another from 8 s.
+    const heard = [
+      { start: 2, end: 4, text: "tum hee ho", words: [{ s: 0, e: 0.6 }, { s: 0.7, e: 1.3 }, { s: 1.4, e: 2 }] },
+      { start: 8, end: 10, text: "ab tum hee ho", words: [{ s: 0, e: 0.4 }, { s: 0.5, e: 1 }, { s: 1.1, e: 1.5 }, { s: 1.6, e: 2 }] },
+    ];
+    const lines = alignPasted("Tum hi ho\n\nAb tum hi ho\n", heard, 0, 15);
+    expect(lines.map((l) => l.text)).toEqual(["Tum hi ho", "Ab tum hi ho"]);
+    expect(lines[0].start).toBeCloseTo(2, 0);
+    expect(lines[1].start).toBeGreaterThan(7);
+    expect(lines[1].start).toBeLessThan(9);
+    expect(lines[0].end).toBeLessThanOrEqual(lines[1].start);
+    for (const l of lines) expect(l.words).toHaveLength(l.text.split(" ").length);
+  });
+
+  it("spreads pasted words over the reel when nothing was heard", () => {
+    const lines = alignPasted("one\ntwo\nthree", [], 10, 22);
+    expect(lines.map((l) => l.start)).toEqual([10, 14, 18]);
+    expect(alignPasted("   \n ", [], 0, 10)).toEqual([]);
+  });
+
+  it("times a whole pasted song when only the reel's part was heard (Hindi heard, Hinglish pasted)", () => {
+    // Heard from 20 s to 30 s, in Hindi letters, a little wrong ("दुश्में").
+    const heard = [
+      { start: 20.7, end: 22.8, text: "तुमारे बहुत सारे दुश्में है", words: [{ s: 0, e: 0.4 }, { s: 0.5, e: 0.9 }, { s: 1, e: 1.3 }, { s: 1.4, e: 1.8 }, { s: 1.9, e: 2.1 }] },
+      { start: 24.7, end: 27.6, text: "यूपी योगी सरकार की खिलाफ", words: [{ s: 0, e: 0.4 }, { s: 0.5, e: 0.9 }, { s: 1, e: 1.6 }, { s: 1.7, e: 1.9 }, { s: 2, e: 2.9 }] },
+    ];
+    const song = ["Pehli line jo pehle aati hai", "Doosri line bhi pehle", "Tumhare bahut saare dushman hain", "UP Yogi sarkar ke khilaf", "Aakhri line baad mein"].join("\n");
+    const lines = alignPasted(song, heard, 19.7, 31, "hindi");
+    expect(lines.map((l) => l.text)).toHaveLength(5);
+    expect(lines[2].start).toBeCloseTo(20.7, 0);
+    expect(lines[3].start).toBeCloseTo(24.7, 0);
+    // Lines not heard fall before and after, outside the reel's part.
+    expect(lines[1].start).toBeLessThan(20);
+    expect(lines[4].start).toBeGreaterThan(27);
+    for (let i = 1; i < lines.length; i++) expect(lines[i].start).toBeGreaterThan(lines[i - 1].start);
   });
 });

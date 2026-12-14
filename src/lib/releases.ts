@@ -18,6 +18,59 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.27",
+    title: "Hindi song words, and a new Words step",
+    items: [
+      {
+        id: "27-words-step",
+        title: "New step: Words (you can skip it)",
+        what: "The song's words are no longer found by themselves. The guided setup has a new step after Details: “Song words on your reel”. Pick the song's language and tap “Find the words in the song”, or tap Skip. The words are found only for the part of the song your reel uses, so it's quicker.",
+        test: [
+          "Create a reel with a song: after Details comes the Words step (10 steps now).",
+          "On the Beats step, nothing starts listening for words by itself.",
+          "Tap Skip: the reel is made without words.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "27-best-model",
+        title: "Best accuracy for Hindi, Telugu and more",
+        what: "Pick the song's language (it's remembered). For Hindi, Telugu and other languages, Best uses the large speech model: a one-time download of about 560 MB (phones with a graphics chip that can run it) or 760 MB, then it works offline. It can take a few minutes on a phone; the bar shows the time left and Stop ends it. Quick (73 MB) is fine for clear English. Auto captions (Media & style › Text) can use Best too, for Hindi talking in videos.",
+        test: [
+          "Words step › Song language: Hindi › Accuracy: Best › Find the words in the song.",
+          "Wait for the download (once, use Wi-Fi) and the listening.",
+          "Check & fix: the words are in Hindi letters and mostly right.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "27-hinglish",
+        title: "Hindi words in हिंदी or Hinglish",
+        what: "For Indian languages, “Writing” switches the words between their own letters (हिंदी, తెలుగు…) and Roman letters (Hinglish: “tumhare bahut saare”). The app remembers your choice.",
+        test: ["After finding Hindi words: Writing › Hinglish (abc): the words change to Roman letters on the preview."],
+        help: "lyrics",
+      },
+      {
+        id: "27-place-animate",
+        title: "Place and animate the words on the preview",
+        what: "The preview plays your photos with your song from where the singing starts. Drag the words to where they should sit. Pick a look, font and size, how each line comes in (Pop, Word by word, Slide up, Zoom, Blur in, Typewriter, Bounce, Spread, Glitch, Wave, Fade or a mix) and how the words move on the beats (Punch, Jump, Shake, Pulse or Still).",
+        test: [
+          "Drag the dashed box on the preview to the top: the words move there.",
+          "Tap Slide up and Jump: lines slide in and jump on the beats.",
+          "Generate: the reel has the words where you put them.",
+        ],
+        help: "lyrics",
+      },
+      {
+        id: "27-paste",
+        title: "Paste the words",
+        what: "“Paste the words”: copy the song's lyrics (e.g. from Google), paste them one line per line and tap “Use these words”. They are used exactly as pasted; if the app listened first, each line is timed to the singing it heard.",
+        test: ["Words step (or Media & style › Text › Song lyrics) › Paste the words › paste a few lines › Use these words."],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.26",
     title: "Song lyrics on your reel",
     items: [

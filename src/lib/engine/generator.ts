@@ -1490,6 +1490,11 @@ function songLyricClips(ctx: Ctx): Clip[] {
     drop: ctx.reveal ?? firstDrop(ctx),
     look: st.look,
     font: st.font,
+    x: st.x,
+    y: st.y,
+    scale: st.scale,
+    motion: st.motion,
+    beat: st.beat,
     seed: ctx.seed,
     base: BASE_TEXT,
   });
