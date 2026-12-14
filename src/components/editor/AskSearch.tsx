@@ -178,6 +178,10 @@ export function runHelpAction(id: HelpAction): string | void {
       if (!st.selection.length) return "Tap a clip first.";
       cmd.deleteSelected();
       return;
+    case "trimStart":
+    case "trimEnd":
+      cmd.trimMainAtPlayhead(id === "trimStart" ? "start" : "end");
+      return;
     case "lock":
       if (!targetClips().length) return "Tap a clip first.";
       cmd.toggleLock();

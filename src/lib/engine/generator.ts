@@ -18,7 +18,7 @@ import { CROP_IDS, CROPS, cropSpec } from "./crops";
 import { feelOf, lightsOn, speedOn } from "./feel";
 import { applySpeedEdit, type SpeedEdit } from "./speed";
 import { planLights } from "./light-plan";
-import { hasHighlights, pickMoment } from "./highlights";
+import { hasHighlights, pickMoment, windowStats } from "./highlights";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
 import {
   beatPeriodAt,
@@ -251,14 +251,21 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
       songStart = r3(clamp(same.offset, 0, Math.max(0, a!.duration - 1)));
       songEnd = r3(Math.min(a!.duration, same.offset + style.cues!.duration));
     } else {
-      const w = chooseSongWindow(project);
+      // "Continue video": as much song as the videos last (all of it at most).
+      const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
+      const w = chooseSongWindow(cont ? { ...project, style: { ...project.style, reelLength: Math.max(2, cont) } } : project);
       songStart = w.start;
       songEnd = w.end;
     }
     markers = project.beats.length ? project.beats : syntheticBeats(a!.duration, a!.bpm || 120);
     if (!project.beats.length) warnings.push("No beats were detected; using an even grid.");
   } else {
-    const len = typeof project.style.reelLength === "number" ? project.style.reelLength : Math.round(clamp(pool.length * 1.8, 6, 60));
+    const len =
+      project.style.orderMode === "continue"
+        ? Math.round(clamp(continueLength(pool, style), 2, 600))
+        : typeof project.style.reelLength === "number"
+          ? project.style.reelLength
+          : Math.round(clamp(pool.length * 1.8, 6, 60));
     songEnd = len;
     markers = syntheticBeats(len, 120);
     warnings.push("No music: using a 120 BPM grid.");
@@ -698,6 +705,112 @@ export function planContinuous(ctx: Ctx, gapStart: number, gapEnd: number, rng: 
   return { cuts, media };
 }
 
+/* ------------------------------------------------------------------ */
+/* Media order "Continue video"                                        */
+/* ------------------------------------------------------------------ */
+
+/** How long a photo shows in "Continue video": about one of the style's shots. */
+const photoSecs = (style: StylePreset) => clamp(style.pace.target * 1.2, 1, 3);
+
+/** Seconds of reel the media wants when every video plays to its end. */
+export function continueLength(pool: Asset[], style: StylePreset): number {
+  return pool.reduce((s, a) => s + (a.kind === "video" ? Math.max(0.5, a.duration ?? 4) : photoSecs(style)), 0);
+}
+
+/** Where "Continue video" is: the item being placed and how much of its reel time is used. */
+export interface ContinueState {
+  item: number;
+  done: number;
+  /** Reel seconds per second of video (1 = every video plays whole; less when the song is too short). */
+  ratio: number;
+}
+
+export function continueState(ctx: Pick<Ctx, "pool" | "style">, available: number): ContinueState {
+  const photos = ctx.pool.filter((a) => a.kind !== "video").length * photoSecs(ctx.style);
+  const videos = ctx.pool.reduce((s, a) => s + (a.kind === "video" ? Math.max(0.5, a.duration ?? 4) : 0), 0);
+  const ratio = videos > 0 ? clamp((available - photos) / videos, 0.05, 1) : 1;
+  // Nearly enough song (its end sits on a beat): play straight through and lose a little at the end.
+  return { item: 0, done: 0, ratio: ratio >= 0.95 ? 1 : ratio };
+}
+
+/**
+ * The best start for a `len`-second piece of a video inside [p0, p1] (in order through the
+ * video). With no room to choose it starts at p0, so the pieces join up: the video plays on.
+ */
+function startInPart(asset: Asset, p0: number, p1: number, len: number): number {
+  const V = asset.duration ?? 0;
+  const lo = clamp(p0, 0, Math.max(0, V - len));
+  const hi = clamp(Math.min(p1, V) - len, lo, Math.max(lo, V - len));
+  if (hi - lo < 0.1 || !hasHighlights(asset.highlights)) return r3(lo);
+  let best = lo;
+  let bestV = -Infinity;
+  for (let s = lo; s <= hi + 1e-6; s += 0.1) {
+    const st = windowStats(asset.highlights, s, s + len);
+    const v = st.score - 0.25 * asset.highlights.scenes.filter((t) => t > s + 0.12 && t < s + len - 0.12).length;
+    if (v > bestV) {
+      bestV = v;
+      best = s;
+    }
+  }
+  return r3(best);
+}
+
+/**
+ * "Continue video" for one stretch of the main row: each video from start to end, cut on the
+ * beats, then the next item. The cut between two videos lands on the last beat the footage
+ * reaches. When the song is shorter than the videos, each video gets its share of the reel and
+ * every piece shows the best moment of its part of the video, still in order.
+ */
+export function planContinueGap(ctx: Ctx, a: number, b: number, rng: Rng, st: ContinueState): { cuts: number[]; media: Asset[]; timings: { sourceIn: number; speed: number }[] } {
+  const cuts = [r3(a)];
+  const media: Asset[] = [];
+  const timings: { sourceIn: number; speed: number }[] = [];
+  const beats = ctx.beats.map((x) => x.t);
+  let pos = a;
+  for (let guard = 0; b - pos > 0.15 && st.item < ctx.pool.length && guard < 2000; guard++) {
+    const asset = ctx.pool[st.item];
+    if (asset.kind !== "video") {
+      const want = pos + photoSecs(ctx.style);
+      const near = beats.filter((t) => t > pos + 0.4 && t <= b).sort((x, y) => Math.abs(x - want) - Math.abs(y - want))[0];
+      const end = near == null || b - near < 0.4 ? b : near;
+      cuts.push(r3(end));
+      media.push(asset);
+      timings.push({ sourceIn: 0, speed: 1 });
+      st.item++;
+      st.done = 0;
+      pos = end;
+      continue;
+    }
+    const V = Math.max(0.5, asset.duration ?? 4);
+    const share = V * st.ratio;
+    const target = pos + (share - st.done);
+    let end: number;
+    if (target >= b - 0.3) end = b;
+    else {
+      const before = beats.filter((t) => t > pos + 0.3 && t <= target + 0.05);
+      const after = beats.find((t) => t > pos + 0.3 && t <= b);
+      end = before.length ? before[before.length - 1] : (after ?? target);
+    }
+    const sub = planCuts(ctx, pos, end, rng);
+    for (let i = 0; i < sub.length - 1; i++) {
+      const len = sub[i + 1] - sub[i];
+      const into = st.done + (sub[i] - pos); // reel seconds into this video's share
+      const sourceIn = startInPart(asset, (into * V) / share, ((into + len) * V) / share, len);
+      cuts.push(r3(sub[i + 1]));
+      media.push(asset);
+      timings.push({ sourceIn, speed: sourceIn + len > V + 0.01 ? r3(Math.max(0.5, (V - sourceIn) / len)) : 1 });
+    }
+    st.done += end - pos;
+    // Done with this video (a few tenths left over are dropped rather than a sliver later).
+    if (end < b - 1e-3 || st.done >= share - 0.35) {
+      st.item++;
+      st.done = 0;
+    }
+    pos = end;
+  }
+  return { cuts, media, timings };
+}
+
 /** Cut points (and, for one-take styles, the media) for a stretch of the main track. */
 function planGap(ctx: Ctx, a: number, b: number, rng: Rng): { cuts: number[]; media?: Asset[] } {
   if (ctx.style.continuous) return planContinuous(ctx, a, b, rng);
@@ -1082,6 +1195,11 @@ function videoTiming(ctx: Ctx, rng: Rng, asset: Asset, dur: number, energy = 0.5
   return { sourceIn: r3(cursor), speed };
 }
 
+/** Average brightness of a stretch of a video (for colour matching), when it was measured. */
+function lumaAt(asset: Asset, from: number, len: number): number | undefined {
+  return hasHighlights(asset.highlights) ? r3(windowStats(asset.highlights, from, from + len).luma) : undefined;
+}
+
 function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, nextHalf: number, path?: CamShot) {
   if (preset === "copied" && path) {
     // The reference shot's own move, over the clip (it holds its first pose through the transition in).
@@ -1135,7 +1253,15 @@ function clipEffects(ctx: Ctx, rng: Rng, energy: number): ClipEffect[] {
   return out;
 }
 
-function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: Clip | null; next: Clip | null }, media?: Asset[]): Built[] {
+function buildMainClips(
+  ctx: Ctx,
+  slots: Slot[],
+  rng: Rng,
+  neighbours: { prev: Clip | null; next: Clip | null },
+  media?: Asset[],
+  /** Where each video slot starts in its video and how fast it plays ("Continue video"). */
+  timings?: { sourceIn: number; speed: number }[],
+): Built[] {
   const assigned = assignMedia(ctx, slots, rng.fork("media"), { before: neighbours.prev?.assetId, after: neighbours.next?.assetId });
   const assets = media && media.length === slots.length ? media : assigned;
   const tRng = rng.fork("transitions");
@@ -1162,7 +1288,9 @@ function buildMainClips(ctx: Ctx, slots: Slot[], rng: Rng, neighbours: { prev: C
     const asset = assets[i];
     const dur = r3(slot.end - slot.start);
     const fit = fitFor(ctx, mRng, asset);
-    const timing: { sourceIn: number; speed: number; luma?: number } = asset.kind === "video" ? videoTiming(ctx, mRng, asset, dur, slot.energy) : { sourceIn: 0, speed: 1 };
+    const given = timings && media && timings.length === slots.length ? timings[i] : undefined;
+    const timing: { sourceIn: number; speed: number; luma?: number } =
+      asset.kind !== "video" ? { sourceIn: 0, speed: 1 } : given ? { ...given, luma: lumaAt(asset, given.sourceIn, dur * given.speed) } : videoTiming(ctx, mRng, asset, dur, slot.energy);
     const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot);
     const chosen = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
     // Templates from a reel: copy the reference shot's camera move when it was measured clearly.
@@ -1578,20 +1706,43 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
 
     const newMain: Clip[] = [];
     let slotOffset = 0;
+    // "Continue video" runs through every gap in turn, each video from where it stopped.
+    const cont = ctx.project.style.orderMode === "continue" && !ctx.style.continuous ? continueState(ctx, gaps.reduce((s, [a, b]) => s + b - a, 0)) : null;
     gaps.forEach(([a, b], gi) => {
-      const plan = planGap(ctx, a, b, rng.fork(`cuts${gi}`));
+      const plan: { cuts: number[]; media?: Asset[]; timings?: { sourceIn: number; speed: number }[] } = cont
+        ? planContinueGap(ctx, a, b, rng.fork(`cuts${gi}`), cont)
+        : planGap(ctx, a, b, rng.fork(`cuts${gi}`));
+      if (cont && plan.cuts.length > 1 && b - plan.cuts[plan.cuts.length - 1] > 0.05) {
+        if (gi === gaps.length - 1) {
+          // The videos ran out before the song window: the reel (and its song) ends with them.
+          const endT = plan.cuts[plan.cuts.length - 1];
+          ctx.duration = r3(endT);
+          ctx.songEnd = r3(ctx.songStart + endT);
+        } else {
+          // Before a locked clip: the last piece stretches to meet it.
+          plan.cuts[plan.cuts.length - 1] = r3(b);
+        }
+      }
+      if (plan.cuts.length < 2) {
+        if (cont && gi === gaps.length - 1 && a > 0.5) {
+          ctx.duration = r3(a);
+          ctx.songEnd = r3(ctx.songStart + a);
+        }
+        return;
+      }
       const slots = slotsFromCuts(ctx, plan.cuts, slotOffset);
       slotOffset += slots.length;
       const prev = locked.filter((c) => c.start + c.duration <= a + 0.01).pop() ?? null;
       const next = locked.find((c) => c.start >= b - 0.01) ?? null;
-      newMain.push(...buildMainClips(ctx, slots, rng.fork(`gap${gi}`), { prev, next }, plan.media).map((x) => x.clip));
+      newMain.push(...buildMainClips(ctx, slots, rng.fork(`gap${gi}`), { prev, next }, plan.media, plan.timings).map((x) => x.clip));
     });
 
     // Keep the user's own clips and anything locked; replace previously generated extras.
     const keepOther = project.clips.filter((c) => c.trackId !== TRACK_IDS.main && (c.locked || !isGenerated(c)));
     const hasKept = (track: string) => keepOther.some((c) => c.trackId === track);
     const allMain = [...locked, ...newMain].sort((a, b) => a.start - b.start);
-    if (speedOn(ctx.project.style) && !ctx.cues) autoSpeed(ctx, newMain, rng.fork("speed"));
+    // Auto speed edits would jump around in the footage, which "Continue video" plays in order.
+    if (speedOn(ctx.project.style) && !ctx.cues && !cont) autoSpeed(ctx, newMain, rng.fork("speed"));
     const fx = beatFx(ctx, rng.fork("beatfx"), allMain, 0, ctx.duration, keepOther.filter((c) => c.trackId === TRACK_IDS.fx));
     const extras: Clip[] = [];
     const grade = gradeClip(ctx, rng.fork("grade"));

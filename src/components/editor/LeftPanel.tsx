@@ -51,6 +51,9 @@ import { askUsesFor, setUses, UsesBadge } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { LyricsPanel } from "./Lyrics";
 
+/** What "Continue video" does (media order). */
+const CONTINUE_HINT = "Each video plays from start to end, cut on the beats, then the next one (in the Media order). The reel is as long as your videos.";
+
 const S = () => useEditor.getState();
 
 const TABS: { value: LeftTab; label: string; icon: typeof Images }[] = [
@@ -611,8 +614,10 @@ function StyleTab() {
               { value: "smart", label: "Smart", title: "Best shots on the drops, variety elsewhere" },
               { value: "library", label: "As ordered", title: "Keep the order of the media bin" },
               { value: "shuffle", label: "Shuffle" },
+              { value: "continue", label: "Continue", title: CONTINUE_HINT },
             ]}
           />
+          {st.orderMode === "continue" && <p data-continue-hint className="mt-1.5 text-[11px] text-muted">{CONTINUE_HINT}</p>}
         </Field>
         <Field help="feel" label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
           <div className="grid grid-cols-3 gap-1.5" data-feel-picker>

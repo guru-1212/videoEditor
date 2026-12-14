@@ -37,6 +37,8 @@ export type HelpAction =
   | "split"
   | "duplicate"
   | "delete"
+  | "trimStart"
+  | "trimEnd"
   | "lock"
   | "watermark"
   | "everyBeat"
@@ -137,7 +139,10 @@ export const HELP: HelpEntry[] = [
   { id: "select-many", title: "Select several clips", where: "Timeline › long-press a clip, then tap others", say: "Long-press one clip, then tap more. Edit applies to all of them.", words: "multiple select, select many, select all, several clips, bulk, many photos at once, ek saath", go: { panel: "timeline", target: '[data-row="v1"]' } },
   { id: "split", title: "Split a clip", where: "Timeline › clip menu › Split", say: "Move the white line, then split the clip there.", words: "split, cut clip, divide, break, kaato", go: { panel: "timeline" }, act: { label: "Split at the white line", id: "split" } },
   { id: "duplicate", title: "Duplicate a clip", where: "Timeline › clip menu › Duplicate", say: "Copies the selected clip next to it.", words: "duplicate, copy clip, clone", go: { panel: "timeline" }, act: { label: "Duplicate selected", id: "duplicate" } },
-  { id: "delete", title: "Delete a clip", where: "Tap the clip › 🗑", say: "Tap the clip, then the bin icon.", words: "delete, remove, erase, hatao, trash", go: { panel: "timeline" }, act: { label: "Delete selected", id: "delete" } },
+  { id: "delete", title: "Delete a clip", where: "Tap the clip › 🗑", say: "Tap the clip, then the bin icon. On the main row the next clips move up and stay on the beats, with their text and effects. “Delete, leave a gap” is in the clip's ⋯ menu.", words: "delete, remove, erase, hatao, trash, empty space, gap, blank, hole, close gap", go: { panel: "timeline" }, act: { label: "Delete selected", id: "delete" } },
+  { id: "trim-here", title: "Trim a clip at the white line", where: "Timeline › ⇥ Trim start here / ⇤ Trim end here", say: "Move the white line inside a clip on the main row and tap “Trim start here” (cuts the part before the line) or “Trim end here” (the part after). No need to select the clip; the next clips move up on the beats.", words: "trim, cut part, shorten video, cut start, cut end, remove part of video, chhota, crop time", go: { panel: "timeline", target: '[data-trim-here="start"]' }, act: { label: "Trim the end here", id: "trimEnd" } },
+  { id: "reorder", title: "Move a clip to another place", where: "Timeline › main row › drag the clip", say: "Tap a clip, then drag it left or right and let go where it should play. The others make room and every cut stays on the beat.", words: "move clip, reorder, rearrange, drag clip, change order, put before, put after, aage, peeche", go: { panel: "timeline", target: '[data-row="v1"]' } },
+  { id: "continue-video", title: "Play each video to the end, one after another", where: "Media & style › Style › Media order › Continue", say: "Set Media order to “Continue”: each video plays from start to end, cut on the beats, then the next one, in the Media order. The reel is as long as your videos.", words: "continue video, full video, whole video, complete video, till end, one by one, one after another, video order, not only start, first few seconds, poora video", go: { left: "styles", target: H("media-order") } },
   { id: "lock", title: "Keep a clip when regenerating (lock)", where: "Tap the clip › Edit › 🔒", say: "Locked clips stay when you regenerate.", words: "lock, keep, protect, fix clip, dont change", go: { panel: "edit", clip: true }, act: { label: "Lock selected", id: "lock" } },
   { id: "rows", title: "Move timeline rows / make them small", where: "Timeline › ⋮⋮ grip and ⋯ menu on a row", say: "Drag the ⋮⋮ grip to move a row; ⋯ to make it small or big.", words: "row order, move row, rows, track order, small row, big row, rearrange tracks", go: { panel: "timeline", target: "[data-row-grip]" }, act: { label: "Reset row order", id: "resetRows" } },
   { id: "panel-size", title: "Bigger editing area / bigger preview", where: "Bar above the panel", say: "Drag the bar up for more editing room, down for a bigger preview. Tap to fold.", words: "bigger panel, small preview, resize, more space, full timeline, expand", go: { target: "[data-panel-handle]" } },

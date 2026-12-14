@@ -9,7 +9,7 @@ import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
 import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
-import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength, type StyleSettings } from "@/lib/engine/types";
 import { FEEL_IDS, FEELS } from "@/lib/engine/feel";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
@@ -23,6 +23,9 @@ import { askUsesFor } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { MyStylePreview } from "./StylePreview";
 import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
+
+/** What "Continue video" does (media order). */
+const CONTINUE_HINT = "Each video plays from start to end, cut on the beats, then the next one (in the Media order). The reel is as long as your videos.";
 
 const S = () => useEditor.getState();
 
@@ -528,16 +531,18 @@ function StepDetails() {
           </Field>
         )}
         <Field label="Media order">
-          <Segmented
-            className="w-full"
+          <Select<StyleSettings["orderMode"]>
+            aria-label="Media order"
             value={st.orderMode}
             onChange={(v) => S().update((d) => void (d.style.orderMode = v))}
             options={[
               { value: "smart", label: "Smart (best on drops)" },
               { value: "library", label: "As I ordered them" },
               { value: "shuffle", label: "Shuffle" },
+              { value: "continue", label: "Continue video (each video start to end)" },
             ]}
           />
+          {st.orderMode === "continue" && <p data-continue-hint className="mt-1.5 text-[11px] text-muted">{CONTINUE_HINT}</p>}
         </Field>
         <Field label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
           <Select<Feel> aria-label="Feel" value={st.feel ?? "auto"} options={FEEL_IDS.map((f) => ({ value: f, label: FEELS[f].label }))} onChange={(v) => S().update((d) => void (d.style.feel = v))} />

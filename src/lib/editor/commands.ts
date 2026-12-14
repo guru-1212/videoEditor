@@ -33,6 +33,7 @@ import {
   timelineEnd,
   trackClips,
 } from "@/lib/engine/timeline-ops";
+import { deleteAndRefit, moveAndRefit, refitBeats, trimAndRefit } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { useEditor } from "./store";
@@ -75,6 +76,12 @@ export function editableSelection(): Clip[] {
   return project.clips.filter((c) => selection.includes(c.id) && !c.locked && !trackLocked(project, c.trackId));
 }
 
+/** Beats and media for re-fitting the main row after an edit. */
+function refitOptions() {
+  const { project, assets } = S();
+  return { beats: project ? refitBeats(project) : [], assets };
+}
+
 export function beatPeriod(p: Project): number {
   return p.analysis?.bpm ? 60 / p.analysis.bpm : 0.5;
 }
@@ -92,12 +99,46 @@ export const cmd = {
     if (selection.length) S().select([...selection, ...created]);
   },
 
-  deleteSelected(ripple?: boolean) {
-    const ids = editableSelection().map((c) => c.id);
-    if (!ids.length) return;
-    const mode = ripple ?? S().rippleDelete ? "ripple" : "gap";
-    S().setClips((clips) => deleteClips(clips, ids, mode));
+  /**
+   * Delete the selected clips. On the main row the later clips move up and onto the beats, and
+   * their text and effects come along ("refit", the default); "gap" leaves an empty space and
+   * "ripple" (other rows) pulls later clips left.
+   */
+  deleteSelected(how?: "refit" | "gap" | "ripple") {
+    const sel = editableSelection();
+    if (!sel.length) return;
+    const ids = sel.map((c) => c.id);
+    const onMain = sel.some((c) => c.trackId === TRACK_IDS.main && c.type === "media");
+    const mode = how ?? (onMain ? "refit" : S().rippleDelete ? "ripple" : "gap");
+    if (mode === "refit") S().setClips((clips) => deleteAndRefit(clips, ids, refitOptions()));
+    else S().setClips((clips) => deleteClips(clips, ids, mode));
     S().select([]);
+  },
+
+  /** Drag-and-drop on the main row: play these clips at `index` among the others, all on the beats. */
+  reorderMain(ids: string[], index: number) {
+    const p = S().project;
+    if (!p || trackLocked(p, TRACK_IDS.main)) return;
+    S().setClips((clips) => moveAndRefit(clips, ids, index, refitOptions()));
+  },
+
+  /**
+   * Cut the main-row clip under the playhead there and drop the part before ("start") or after
+   * ("end") it. No need to select it; the clips after it move up onto the beats.
+   */
+  trimMainAtPlayhead(edge: "start" | "end") {
+    const { project, time } = S();
+    if (!project) return;
+    const c = project.clips.find((x) => x.trackId === TRACK_IDS.main && x.type === "media" && time > x.start + 0.15 && time < x.start + x.duration - 0.15);
+    if (!c) return S().notify("Move the white line inside a clip on the main row (not right on its edge)");
+    if (c.locked || trackLocked(project, c.trackId)) return S().notify("That clip is locked");
+    S().setClips((clips) => trimAndRefit(clips, c.id, edge, time, refitOptions()));
+    S().setTime(c.start + (edge === "start" ? 0 : Math.max(0, time - c.start)));
+  },
+
+  /** Dragging a main-row clip's edge: the clips after it follow onto the beats. */
+  trimMainEdge(id: string, edge: "start" | "end", t: number) {
+    S().setClips((clips) => trimAndRefit(clips, id, edge, t, refitOptions()));
   },
 
   /** Delete and let the neighbour fill the hole: later cuts stay on their beats. */

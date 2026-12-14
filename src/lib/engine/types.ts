@@ -639,7 +639,11 @@ export interface StyleSettings {
    * beginning, as is (default); "best" picks the most energetic part (e.g. the drop).
    */
   songPart: "start" | "best";
-  orderMode: "library" | "shuffle" | "smart";
+  /**
+   * "continue": each video plays from start to end, cut on the beats, then the next one (media bin
+   * order); the reel is as long as the videos (up to the whole song).
+   */
+  orderMode: "library" | "shuffle" | "smart" | "continue";
   /** User override for overall energy of the edit, 0.5..1.5. */
   intensity: number;
   beatFx: boolean;

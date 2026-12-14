@@ -19,6 +19,8 @@ import {
   RefreshCw,
   Scissors,
   Shuffle,
+  ArrowLeftToLine,
+  ArrowRightToLine,
   Trash2,
   Type,
   Unlock,
@@ -373,6 +375,16 @@ export function Timeline() {
           return;
         }
         if (Math.abs(d.dt) < 1e-4 && !d.trackId) return;
+        // Main row: the drop picks a new place in the order; the clips stay back to back on the beats.
+        const p = st.project!;
+        const isMain = (id: string) => p.clips.some((c) => c.id === id && c.trackId === TRACK_IDS.main && c.type === "media");
+        if (!d.trackId && d.ids.every(isMain)) {
+          const prim = p.clips.find((c) => c.id === d.primary)!;
+          const centre = d.starts[prim.id] + d.dt + prim.duration / 2;
+          const index = p.clips.filter((c) => isMain(c.id) && !d.ids.includes(c.id) && c.start + c.duration / 2 < centre).length;
+          cmd.reorderMain(d.ids, index);
+          return;
+        }
         st.setClips((clips) => {
           let out = clips;
           // Move in an order that doesn't let moved clips overwrite each other.
@@ -381,6 +393,11 @@ export function Timeline() {
           return out;
         });
       } else if (d.kind === "trim") {
+        if (d.orig.trackId === TRACK_IDS.main && d.orig.type === "media") {
+          // Main row: the clip keeps its place and the clips after it follow, on the beats.
+          if (Math.abs(d.edgeT - (d.edge === "start" ? d.orig.start : d.orig.start + d.orig.duration)) > 1e-3) cmd.trimMainEdge(d.id, d.edge, d.edgeT);
+          return;
+        }
         const asset = d.orig.assetId ? st.assets[d.orig.assetId] : undefined;
         st.setClips((clips) =>
           clips.map((c) => (c.id === d.id ? (d.edge === "start" ? trimStart(c, d.edgeT, asset) : trimEnd(c, d.edgeT, asset)) : c)),
@@ -1347,7 +1364,13 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
       <IconButton label="Duplicate (Ctrl+D)" onClick={cmd.duplicateSelected} disabled={!hasSel}>
         <Copy size={15} />
       </IconButton>
-      <IconButton label={rippleDelete ? "Delete & close gap (Del)" : "Delete (Del) · Shift+Del closes the gap"} onClick={() => cmd.deleteSelected()} disabled={!hasSel}>
+      <IconButton label="Trim start here: cut away the part of the clip before the white line (the next clips move up on the beats)" onClick={() => cmd.trimMainAtPlayhead("start")} data-trim-here="start">
+        <ArrowRightToLine size={15} />
+      </IconButton>
+      <IconButton label="Trim end here: cut away the part of the clip after the white line (the next clips move up on the beats)" onClick={() => cmd.trimMainAtPlayhead("end")} data-trim-here="end">
+        <ArrowLeftToLine size={15} />
+      </IconButton>
+      <IconButton label="Delete (Del): on the main row the next clips move up on the beats · Shift+Del leaves a gap" onClick={() => cmd.deleteSelected()} disabled={!hasSel}>
         <Trash2 size={15} />
       </IconButton>
       <IconButton label="Lock / unlock selection (L) — locked clips survive regeneration" onClick={cmd.toggleLock} disabled={!hasSel}>
@@ -1375,9 +1398,9 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
       </IconButton>
       <label className="ml-2 flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted">
         <input type="checkbox" checked={rippleDelete} onChange={(e) => useEditor.getState().set({ rippleDelete: e.target.checked })} className="accent-[var(--color-accent)]" />
-        Ripple delete
+        Close gaps on other rows
       </label>
-      <p className="ml-3 hidden text-[10px] text-faint xl:block">Drag to move · edges to trim · Alt-drag onto a clip to swap · drop media onto a clip to replace · double-click beat lane to add a beat</p>
+      <p className="ml-3 hidden text-[10px] text-faint xl:block">Drag a main clip to a new place · edges to trim · Alt-drag onto a clip to swap · drop media onto a clip to replace · double-click beat lane to add a beat</p>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <input
           type="range"
@@ -1420,6 +1443,7 @@ function ClipMenu({ x, y, clipId, onClose, onSelectRow }: { x: number; y: number
   }, [onClose]);
   if (!clip) return null;
   const row = (project?.clips ?? []).filter((c) => c.trackId === clip.trackId);
+  const onMain = clip.trackId === TRACK_IDS.main && clip.type === "media";
   const rowName = project?.tracks.find((t) => t.id === clip.trackId)?.name ?? "row";
   const wholeRow = row.length > 0 && row.every((c) => selection.includes(c.id));
   const items: { label: string; onClick: () => void; danger?: boolean; hint?: string }[] = [
@@ -1438,8 +1462,15 @@ function ClipMenu({ x, y, clipId, onClose, onSelectRow }: { x: number; y: number
           { label: "Edit transition…", onClick: () => useEditor.getState().set({ inspectorTab: "transition" }) },
         ]
       : []),
-    { label: "Delete", hint: "Del", danger: true, onClick: () => cmd.deleteSelected(false) },
-    { label: "Delete & close gap", hint: "Shift+Del", danger: true, onClick: () => cmd.deleteSelected(true) },
+    ...(onMain
+      ? [
+          { label: "Delete: next clips move up on the beats", hint: "Del", danger: true, onClick: () => cmd.deleteSelected("refit") },
+          { label: "Delete, leave a gap", hint: "Shift+Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
+        ]
+      : [
+          { label: "Delete", hint: "Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
+          { label: "Delete & close gap", danger: true, onClick: () => cmd.deleteSelected("ripple") },
+        ]),
     ...(clip.type === "media" ? [{ label: "Delete & extend previous (keep beats)", danger: true, onClick: cmd.deleteFill }] : []),
   ];
   return (

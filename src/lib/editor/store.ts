@@ -428,7 +428,8 @@ export const useEditor = create<Editor>()((set, get) => {
     },
 
     async upload(files, opts = {}) {
-      const done: Asset[] = [];
+      // In the order the files were picked (they finish in any order), so the media list keeps it.
+      const finished: (Asset | undefined)[] = [];
       if (opts.asMusic && files.some(isVideoFile)) {
         // A video picked as music: its sound becomes the song.
         get().notify("Taking the sound out of the video…");
@@ -445,7 +446,7 @@ export const useEditor = create<Editor>()((set, get) => {
         files = out;
       }
       await Promise.all(
-        files.map(async (file) => {
+        files.map(async (file, i) => {
           const id = uid("up");
           const h = uploadFile(file, {
             folder: opts.folder,
@@ -454,7 +455,7 @@ export const useEditor = create<Editor>()((set, get) => {
           set((s) => ({ uploads: [...s.uploads, { id, name: file.name, progress: 0, abort: h.abort }] }));
           try {
             const asset = await h.promise;
-            done.push(asset);
+            finished[i] = asset;
             set((s) => ({ assets: { ...s.assets, [asset.id]: asset }, uploads: s.uploads.filter((u) => u.id !== id) }));
           } catch (e) {
             set((s) => ({ uploads: s.uploads.map((u) => (u.id === id ? { ...u, error: (e as Error).message } : u)) }));
@@ -463,6 +464,7 @@ export const useEditor = create<Editor>()((set, get) => {
           }
         }),
       );
+      const done = finished.filter((a): a is Asset => !!a);
       if (done.length) void get().refreshAssets(done.map((a) => a.id));
       const visual = done.filter((a) => a.kind !== "audio");
       if (opts.addToProject !== false && visual.length) get().addMedia(visual.map((a) => a.id));

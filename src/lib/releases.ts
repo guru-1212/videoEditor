@@ -18,6 +18,53 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.28",
+    title: "Whole videos in order, and no more empty gaps",
+    items: [
+      {
+        id: "28-continue",
+        title: "Media order “Continue”: each video to the end",
+        what: "A 4th Media order. Each video plays from start to end, cut on the beats, then the next one, in the order of your Media list (for example all the tricep video, then all the biceps video). The reel is as long as your videos. If the song is shorter, each video gets its share and shows its best moments, still in order from start to end. Videos you add together now keep the order you picked them in.",
+        test: [
+          "Add 2 videos (e.g. 10 s and 20 s) and a song. Media & style › Style › Media order › Continue.",
+          "Tap Generate: the first video's shots all come first, starting at its beginning and reaching its end, then the second video's.",
+          "The reel lasts about as long as the two videos together, and the song fades out at the end.",
+        ],
+        help: "continue-video",
+      },
+      {
+        id: "28-delete-refit",
+        title: "Delete a clip: the rest move up on the beats",
+        what: "Deleting a clip on the main row no longer leaves an empty gap. The clips after it move up, every cut lands on a beat again, and the text, stickers and effects on those clips move with them. The song ends with the last clip, with a fade (no black at the end). “Delete, leave a gap” is still in the clip's ⋯ menu.",
+        test: [
+          "Tap a clip in the middle of the main row › bin icon.",
+          "No gap: the next clips moved up, and the cuts still sit on the yellow beat lines.",
+          "Text that was on a later clip is still on that clip.",
+          "Play the end: the music fades out with the last clip.",
+        ],
+        help: "delete",
+      },
+      {
+        id: "28-reorder",
+        title: "Drag a clip to a new place",
+        what: "On the main row, drag a clip left or right and let go where it should play. The other clips make room and everything is put back on the beats.",
+        test: ["Tap a clip, then drag it over two other clips and let go.", "It now plays there; there are no gaps or overlaps and the cuts are on the beats."],
+        help: "reorder",
+      },
+      {
+        id: "28-trim-here",
+        title: "Trim at the white line, no selecting",
+        what: "Two new buttons above the timeline: “Trim start here” cuts away the part of the clip before the white line, “Trim end here” the part after it. They work on the main-row clip under the white line, so you don't have to select it. Dragging a main clip's edge works the same way: the next clips follow on the beats.",
+        test: [
+          "Move the white line into the middle of a video clip (don't select anything).",
+          "Tap “Trim end here” (⇤): the clip ends at the beat nearest the line and the next clips move up.",
+          "Tap “Trim start here” (⇥) on another clip: its first part is gone, and it still starts where it did.",
+        ],
+        help: "trim-here",
+      },
+    ],
+  },
+  {
     version: "1.0.27",
     title: "Hindi song words, and a new Words step",
     items: [

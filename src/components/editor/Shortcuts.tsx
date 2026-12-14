@@ -89,7 +89,7 @@ export function useShortcuts() {
         case "Backspace":
           handled();
           if (cmd.deleteSelectedBeats()) return;
-          return cmd.deleteSelected(e.shiftKey ? true : undefined);
+          return cmd.deleteSelected(e.shiftKey ? "gap" : undefined);
         case "Escape":
           return st.set({ selection: [], selectedBeats: [], range: null, selectedKeyframe: null });
         case "?":
