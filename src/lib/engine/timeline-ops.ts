@@ -3,7 +3,7 @@
  * which keeps undo/redo trivial and makes everything unit-testable.
  */
 import { buildMotionKeyframes } from "./motion";
-import { kfId, scaleKeyframes, sliceKeyframes, sourceTimeAt } from "./keyframes";
+import { kfId, scaleKeyframes, sliceKeyframes, sourceTimeAt, sourceSpan, withSpeedOf } from "./keyframes";
 import { uid } from "./project";
 import { Rng } from "./random";
 import { TRANSITIONS } from "./transitions";
@@ -71,7 +71,8 @@ export function snap(t: number, points: number[], threshold: number): { t: numbe
  */
 export function refitKeyframes(clip: Clip, oldDuration: number, beatsLocal: number[] = []): KeyframeMap {
   if (clip.motion && clip.motion.preset !== "none") {
-    return buildMotionKeyframes(clip.motion, { duration: clip.duration, beats: beatsLocal, seed: clip.id });
+    const built = buildMotionKeyframes(clip.motion, { duration: clip.duration, beats: beatsLocal, seed: clip.id });
+    return withSpeedOf(built, clip.keyframes, oldDuration > 0 ? clip.duration / oldDuration : 1);
   }
   if (oldDuration > 0 && Math.abs(oldDuration - clip.duration) > 1e-4) return scaleKeyframes(clip.keyframes, clip.duration / oldDuration);
   return clip.keyframes;
@@ -152,7 +153,9 @@ export function trimStart(c: Clip, t: number, asset?: Asset): Clip {
 export function trimEnd(c: Clip, t: number, asset?: Asset): Clip {
   let dur = Math.max(MIN_CLIP, t - c.start);
   if (asset?.kind === "video" && asset.duration) {
-    const maxDur = (asset.duration - c.sourceIn) / Math.max(0.01, c.speed);
+    // A speed edit (slow motion…) uses the video at its own rate, not the clip's plain speed.
+    const rate = c.keyframes.speed?.length ? sourceSpan(c) / c.duration : c.speed;
+    const maxDur = (asset.duration - c.sourceIn) / Math.max(0.01, rate);
     dur = Math.min(dur, Math.max(MIN_CLIP, maxDur));
   }
   if (c.type === "audio" && asset?.duration) dur = Math.min(dur, (asset.duration - c.sourceIn) / Math.max(0.01, c.speed));

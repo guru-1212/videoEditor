@@ -10,11 +10,13 @@ import { useEditor } from "@/lib/editor/store";
 import { EASING_LABELS } from "@/lib/engine/easing";
 import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
-import { removeKeyframe, upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
+import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
 import type { AtmosKind, AtmosSpec, ChromaSpec, CutoutBg, CutoutSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
-import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf } from "@/lib/engine/speed";
+import { TRACK_IDS } from "@/lib/engine/project";
+import { refitContext } from "@/lib/engine/refit";
+import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf, type SpeedEdit } from "@/lib/engine/speed";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { styleOf } from "@/lib/engine/styles";
@@ -182,7 +184,7 @@ function TimingFields({ clip }: { clip: Clip }) {
             patchClip(clip.id, (c) => {
               const old = c.duration;
               c.duration = r3(v);
-              if (c.motion) c.keyframes = buildMotionKeyframes(c.motion, { duration: c.duration, seed: c.id });
+              if (c.motion) c.keyframes = withSpeedOf(buildMotionKeyframes(c.motion, { duration: c.duration, seed: c.id }), c.keyframes as Clip["keyframes"], old > 0 ? c.duration / old : 1);
               else if (old > 0) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = r3((k.t * c.duration) / old);
             })
           }
@@ -264,7 +266,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
           <p className="text-[11px] text-faint">Fine-tune any speed edit below by keyframing “Speed” in the Transform tab.</p>
         </Section>
       )}
-      {isVideo && <SpeedEdits clip={clip} />}
+      {isVideo && <SpeedEdits key={clip.id} clips={[clip]} />}
       {(isVideo || asset?.kind === "image") && <CutoutSection clip={clip} />}
       {(isVideo || asset?.kind === "image") && <ChromaSection clip={clip} />}
       <Section title="Label">
@@ -508,7 +510,7 @@ function MotionPanel({ clip }: { clip: Clip }) {
     patchClip(clip.id, (c) => {
       const path = preset === "copied" ? (c.motion?.preset === "copied" ? c.motion.path : refPath(project, c as Clip)) : undefined;
       c.motion = preset === "none" ? null : { preset, intensity: inten, easing, focusX: c.motion?.focusX, focusY: c.motion?.focusY, ...(path ? { path } : {}) };
-      c.keyframes = (preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(timelineBeats(project).map((b) => b.t), c as Clip), seed: c.id })) as typeof c.keyframes;
+      c.keyframes = withSpeedOf(preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(timelineBeats(project).map((b) => b.t), c as Clip), seed: c.id }), c.keyframes as Clip["keyframes"]) as typeof c.keyframes;
     });
   return (
     <>
@@ -557,7 +559,7 @@ function MotionPanel({ clip }: { clip: Clip }) {
               onChange={(v) =>
                 patchClip(clip.id, (c) => {
                   c.motion!.focusX = r3(v);
-                  c.keyframes = buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }) as typeof c.keyframes;
+                  c.keyframes = withSpeedOf(buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }), c.keyframes as Clip["keyframes"]) as typeof c.keyframes;
                 })
               }
             />
@@ -572,7 +574,7 @@ function MotionPanel({ clip }: { clip: Clip }) {
               onChange={(v) =>
                 patchClip(clip.id, (c) => {
                   c.motion!.focusY = r3(v);
-                  c.keyframes = buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }) as typeof c.keyframes;
+                  c.keyframes = withSpeedOf(buildMotionKeyframes(c.motion!, { duration: c.duration, seed: c.id }), c.keyframes as Clip["keyframes"]) as typeof c.keyframes;
                 })
               }
             />
@@ -957,12 +959,34 @@ function FxPanel({ clip }: { clip: Clip }) {
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** One-tap slow motion, speed ramps and freezes for a video clip (built on its beats). */
-function SpeedEdits({ clip }: { clip: Clip }) {
-  const current = speedEditOf(clip);
+/** One-tap slow motion, speed ramps and freezes for video clips (built on their beats). */
+function SpeedEdits({ clips }: { clips: Clip[] }) {
+  const project = useEditor((s) => s.project);
+  const assets = useEditor((s) => s.assets);
+  const [ask, setAsk] = useState(false);
+  const edits = clips.map(speedEditOf);
+  const current = edits.every((e) => e === edits[0]) ? edits[0] : null;
+  const main = clips.filter((c) => c.trackId === TRACK_IDS.main);
+  const drop = project ? refitContext(project, assets).drop : null;
+  const beforeDrop = drop != null && main.every((c) => c.start < drop - 0.25);
+  const smooth = clips.every(smoothOn);
+  const many = clips.length > 1;
+
+  const pick = (s: SpeedEdit) => {
+    // Slow motion on the main row can also make the clip longer: ask which.
+    if (s === "slowmo" && main.length) return setAsk(true);
+    setAsk(false);
+    cmd.applySpeedEdit(s);
+  };
+  const lengths = [
+    { id: "longer", label: "Make it longer", note: "Same video, shown slower. Later clips move along on the beats.", off: false },
+    { id: "keepDrop", label: "Longer, keep the drop", note: beforeDrop ? "The clips before the drop get shorter, so the drop stays put." : "Needs a drop in the song after this clip.", off: !beforeDrop },
+    { id: "keep", label: "Keep the length", note: "Shows half as much of the video.", off: false },
+  ] as const;
+
   return (
-    <Section help="speed-edits" title="Speed edits">
-      <p className="-mt-1 text-[11px] text-faint">Built on this clip’s beats. Tap again to try another; Normal speed removes it.</p>
+    <Section help="speed-edits" title={many ? "Speed edits (all selected videos)" : "Speed edits"}>
+      <p className="-mt-1 text-[11px] text-faint">Built on the clip’s beats. Tap again to try another; Normal speed removes it.</p>
       <div className="grid grid-cols-2 gap-1.5" data-speed-edits>
         {SPEED_EDIT_IDS.map((s) => (
           <Tip key={s} label={SPEED_EDITS[s].description}>
@@ -970,7 +994,7 @@ function SpeedEdits({ clip }: { clip: Clip }) {
               type="button"
               data-speed-edit={s}
               aria-pressed={current === s}
-              onClick={() => cmd.applySpeedEdit(s)}
+              onClick={() => pick(s)}
               className={cn("rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors", current === s ? "border-accent bg-accent-soft text-fg" : "border-line bg-panel-2 text-muted hover:text-fg")}
             >
               {SPEED_EDITS[s].label}
@@ -978,9 +1002,30 @@ function SpeedEdits({ clip }: { clip: Clip }) {
           </Tip>
         ))}
       </div>
-      {current === null && <p className="text-[10px] text-faint">This clip has your own speed keyframes.</p>}
-      <div data-smooth-slow={smoothOn(clip) ? "on" : "off"}>
-        <Toggle label="Smooth slow motion" checked={smoothOn(clip)} onChange={(v) => patchClip(clip.id, (c) => void (c.smoothSlow = v))} />
+      {ask && (
+        <div className="space-y-1.5 rounded-md border border-accent p-2" data-slow-lengths>
+          <p className="text-[11px] text-fg">Slow motion: how should the clip change?</p>
+          {lengths.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              data-slow-length={l.id}
+              disabled={l.off}
+              onClick={() => {
+                setAsk(false);
+                cmd.applySpeedEdit("slowmo", l.id);
+              }}
+              className="block w-full rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left hover:border-accent disabled:opacity-40"
+            >
+              <span className="block text-[11px] font-medium text-fg">{l.label}</span>
+              <span className="block text-[10px] text-faint">{l.note}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {current === null && !many && <p className="text-[10px] text-faint">This clip has your own speed keyframes.</p>}
+      <div data-smooth-slow={smooth ? "on" : "off"}>
+        <Toggle label="Smooth slow motion" checked={smooth} onChange={(v) => clips.forEach((c) => patchClip(c.id, (x) => void (x.smoothSlow = v)))} />
         <p className="text-[10px] text-faint">Makes the in-between frames so slow parts play smoothly instead of stuttering. You see it in the exported video.</p>
       </div>
     </Section>
@@ -1273,6 +1318,8 @@ function AudioPanel({ clip }: { clip: Clip }) {
 function MultiPanel({ clips }: { clips: Clip[] }) {
   const media = clips.filter((c) => c.type === "media");
   const ids = media.map((c) => c.id);
+  const assets = useEditor((s) => s.assets);
+  const videos = media.filter((c) => c.assetId && assets[c.assetId]?.kind === "video");
   return (
     <>
       <Section title="Selection">
@@ -1294,6 +1341,7 @@ function MultiPanel({ clips }: { clips: Clip[] }) {
           </Button>
         </div>
       </Section>
+      {videos.length > 0 && <SpeedEdits key={videos.map((c) => c.id).join()} clips={videos} />}
       {media.length > 0 && (
         <>
           <Section title="Transition (all selected)">

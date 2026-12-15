@@ -6,7 +6,7 @@
 import { BEAT_GROUPS, cutsOnBeats, fillMissingBeats, inBeatGroup, type BeatGroup, type FillKind } from "@/lib/engine/beat-fill";
 import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
-import { valueAt } from "@/lib/engine/keyframes";
+import { valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { followPoint } from "@/lib/client/follow";
 import { hearSong, hearWords, stopSpeech, StoppedError, type CaptionModel } from "@/lib/client/captions";
 import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
@@ -33,7 +33,7 @@ import {
   timelineEnd,
   trackClips,
 } from "@/lib/engine/timeline-ops";
-import { deleteAndRefit, moveAndRefit, refitContext, trimAndRefit } from "@/lib/engine/refit";
+import { deleteAndRefit, moveAndRefit, refitContext, slowAndStretch, trimAndRefit, type SlowLength } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { useEditor } from "./store";
@@ -240,7 +240,7 @@ export const cmd = {
         // A copied move keeps its measured path (only a clip that already has one can take it).
         if (preset === "copied" && c.motion?.preset !== "copied") continue;
         c.motion = preset === "none" ? null : { preset, intensity, focusX: c.motion?.focusX, focusY: c.motion?.focusY, ...(preset === "copied" ? { path: c.motion?.path } : {}) };
-        c.keyframes = preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id });
+        c.keyframes = withSpeedOf(preset === "none" ? {} : buildMotionKeyframes(c.motion!, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id }), c.keyframes as Clip["keyframes"]);
       }
     });
   },
@@ -271,10 +271,10 @@ export const cmd = {
           c.effects = src.effects.map((e) => ({ ...e, id: uid("fx") }));
           if (src.motion) {
             c.motion = { ...src.motion, focusX: c.motion?.focusX, focusY: c.motion?.focusY };
-            c.keyframes = buildMotionKeyframes(c.motion, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id });
+            c.keyframes = withSpeedOf(buildMotionKeyframes(c.motion, { duration: c.duration, beats: localBeats(beats, c as Clip), seed: c.id }), c.keyframes as Clip["keyframes"]);
           } else {
             c.motion = null;
-            c.keyframes = JSON.parse(JSON.stringify(src.keyframes));
+            c.keyframes = withSpeedOf(JSON.parse(JSON.stringify(src.keyframes)), c.keyframes as Clip["keyframes"]);
           }
           copied++;
         }
@@ -585,26 +585,39 @@ export const cmd = {
     S().select([clip.id]);
   },
 
-  /** Slow motion / speed ramp / freeze on the selected video clips, built on their beats. */
-  applySpeedEdit(edit: SpeedEdit) {
+  /**
+   * Slow motion / speed ramp / freeze on the selected video clips, built on their beats. Slow
+   * motion on the main row can also make the clip longer ("longer"), or longer while the drop
+   * stays where it is ("keepDrop"); "keep" leaves the length as it is.
+   */
+  applySpeedEdit(edit: SpeedEdit, length: "keep" | SlowLength = "keep") {
     const p = S().project;
     if (!p) return;
     const { assets } = S();
     const vids = editableSelection().filter((c) => c.type === "media" && c.assetId && assets[c.assetId]?.kind === "video");
     if (!vids.length) return S().notify("Select a video clip first.");
+    let clips = p.clips;
+    let stretched: string[] = [];
+    if (edit === "slowmo" && length !== "keep") {
+      const ids = vids.filter((c) => c.trackId === TRACK_IDS.main).map((c) => c.id);
+      const r = slowAndStretch(clips, ids, length, refitOptions());
+      if ("error" in r) return S().notify(r.error);
+      clips = r.clips;
+      stretched = r.stretched;
+    }
     const beats = timelineBeats(p).map((b) => b.t);
-    S().update((d) => {
-      for (const v of vids) {
-        const c = d.clips.find((x) => x.id === v.id);
-        if (!c) continue;
-        const local = localBeats(beats, v);
-        const done = applySpeedEdit(v, edit, assets[v.assetId!]?.duration, { beats: local, hit: local[0] });
-        c.keyframes = done.keyframes as typeof c.keyframes;
-        c.sourceIn = done.sourceIn;
-        if (done.speedEdit) c.speedEdit = done.speedEdit;
-        else delete c.speedEdit;
-      }
+    const chosen = new Set(vids.map((c) => c.id).filter((id) => !stretched.includes(id)));
+    const next = clips.map((c) => {
+      if (!chosen.has(c.id)) return c;
+      const local = localBeats(beats, c);
+      const done = applySpeedEdit(c, edit, assets[c.assetId!]?.duration, { beats: local, hit: local[0] });
+      return { ...done, speedEdit: done.speedEdit };
     });
+    S().setClips(() => next);
+    const music = next.find((c) => c.type === "audio" && c.assetId === p.audioAssetId);
+    const reelEnd = Math.max(0, ...next.filter((c) => c.trackId === TRACK_IDS.main).map((c) => c.start + c.duration));
+    if (stretched.length && music && music.start + music.duration < reelEnd - 0.05) S().notify("The song ends before the reel does");
+    else if (edit === "none" && vids.some((c) => c.stretched)) S().notify("Normal speed. The clip stays longer: use Undo to get the old length back");
   },
 
   /** A light or atmosphere over the selected photos (or the one at the playhead). */

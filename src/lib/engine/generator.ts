@@ -19,6 +19,7 @@ import { feelOf, lightsOn, speedOn } from "./feel";
 import { applySpeedEdit, type SpeedEdit } from "./speed";
 import { planLights } from "./light-plan";
 import { hasHighlights, pickMoment, windowStats } from "./highlights";
+import { withSpeedOf } from "./keyframes";
 import { buildMotionKeyframes, MOTIONS } from "./motion";
 import {
   beatPeriodAt,
@@ -1212,7 +1213,7 @@ function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, n
       path: { keys: path.keys, shake: path.shake, conf: path.conf, tags: path.tags },
     };
     clip.motion = spec;
-    clip.keyframes = buildMotionKeyframes(spec, { duration: clip.duration });
+    clip.keyframes = withSpeedOf(buildMotionKeyframes(spec, { duration: clip.duration }), clip.keyframes);
     if (path.shake >= 0.15 && !clip.effects.some((e) => e.type === "shake")) clip.effects.push({ id: uid("fx"), type: "shake", enabled: true, amount: r3(Math.min(1, path.shake)) });
     return;
   }
@@ -1240,7 +1241,7 @@ function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, n
   // Shift so the motion also runs through the transition handles.
   if (halfIn > 0) for (const list of Object.values(kfs)) for (const k of list ?? []) k.t = r3(k.t - halfIn);
   clip.motion = spec;
-  clip.keyframes = kfs;
+  clip.keyframes = withSpeedOf(kfs, clip.keyframes);
 }
 
 function clipEffects(ctx: Ctx, rng: Rng, energy: number): ClipEffect[] {
@@ -1559,7 +1560,7 @@ function gradeClip(ctx: Ctx, rng: Rng): Clip | null {
 }
 
 /** First big moment of the reel: the drop or chorus, else the biggest jump in energy. */
-function firstDrop(ctx: Pick<Ctx, "sections">): number | null {
+export function firstDrop(ctx: Pick<Ctx, "sections">): number | null {
   const named = ctx.sections.find((s) => s.start > 0.8 && s.energy >= 0.6 && (s.label === "drop" || s.label === "chorus"));
   if (named) return named.start;
   let best: number | null = null;

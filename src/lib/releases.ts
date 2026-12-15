@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.33",
+    title: "Slow motion can make the clip longer",
+    items: [
+      {
+        id: "33-slow-longer",
+        title: "Slow motion: make the clip longer, or keep the drop in place",
+        what: "A clip's length comes from the beats, so slow motion used to show only half as much of your video. Now tapping Slow motion asks what you want: “Make it longer” shows the same video slower over twice as many beats, and the later clips move along; “Longer, keep the drop” shortens the clips before the drop so it stays where it was; “Keep the length” works as before. It works on several selected clips at once.",
+        test: [
+          "Make a reel with videos and a song. Tap the first video › Edit › Clip › Speed edits › Slow motion › Make it longer: the clip is twice as long and the cuts are still on the beats.",
+          "Undo, then select the first two video clips and do the same: both get longer together.",
+          "Undo, then pick “Longer, keep the drop”: the drop happens at the same moment as before.",
+        ],
+        help: "speed-edits",
+      },
+      {
+        id: "33-slow-stays",
+        title: "Fixed: slow motion no longer disappears",
+        what: "On a clip with a zoom or pan, the slow motion (or speed ramp) was lost when the clip was resized, when clips around it were deleted or moved, or when you picked another motion. It now stays.",
+        test: ["Put Slow motion on a video clip that zooms. Drag its edge, then pick another motion: it still plays slowly."],
+        help: "speed-edits",
+      },
+    ],
+  },
+  {
     version: "1.0.32",
     title: "Template from a reel: camera moves read better",
     items: [

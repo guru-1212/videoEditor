@@ -439,6 +439,8 @@ export interface Clip {
    * nearest real frames instead of repeating one. Missing = on for one-tap speed edits.
    */
   smoothSlow?: boolean;
+  /** Made longer for slow motion (so it isn't stretched a second time). */
+  stretched?: boolean;
   /** Green screen: this colour becomes see-through (for a clip on the Overlay row). */
   chroma?: ChromaSpec | null;
   /** Text/sticker follows something in the video (its x/y keyframes came from motion tracking). */

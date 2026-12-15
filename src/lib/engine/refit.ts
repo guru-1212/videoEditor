@@ -6,10 +6,13 @@
  *
  * Pure: takes and returns clip lists, like timeline-ops.ts.
  */
+import { firstDrop } from "./generator";
 import { sourceTimeAt } from "./keyframes";
 import { TRACK_IDS } from "./project";
+import { beatPosition } from "./reference";
+import { applySpeedEdit } from "./speed";
 import { localBeats, normalizeTransitions, refitKeyframes, sortByStart, trimEnd, trimStart } from "./timeline-ops";
-import type { Asset, Clip } from "./types";
+import type { Asset, Clip, AnalysisSection } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const end = (c: Clip) => c.start + c.duration;
@@ -23,6 +26,10 @@ export interface RefitOptions {
   strong?: { t: number; strength: number; downbeat: boolean }[];
   /** Song section starts (the drop, the chorus…) on the timeline: a cut near one lands on it. */
   anchors?: number[];
+  /** The song's drop (or first chorus) on the timeline. */
+  drop?: number | null;
+  /** A fixed end for a clip starting at `start`, instead of the usual beat snapping. */
+  endOf?: (c: Clip, start: number) => number | undefined;
 }
 
 /** Everything the re-fit needs from a project: beats with their strength, and the song's sections. */
@@ -32,7 +39,7 @@ export function refitContext(
     clips: Clip[];
     audioAssetId: string | null;
     generation: { songStart: number } | null;
-    analysis: { sections: { start: number }[] } | null;
+    analysis: { sections: (Pick<AnalysisSection, "start"> & Partial<AnalysisSection>)[] } | null;
   },
   assets: Record<string, Asset>,
 ): RefitOptions {
@@ -43,7 +50,8 @@ export function refitContext(
     .filter((b) => b.t >= 0)
     .sort((a, b) => a.t - b.t);
   const anchors = (project.analysis?.sections ?? []).map((x) => r3(x.start + offset)).filter((t) => t > 0.5);
-  return { beats: strong.map((b) => b.t), assets, strong, anchors };
+  const drop = firstDrop({ sections: (project.analysis?.sections ?? []) as AnalysisSection[] });
+  return { beats: strong.map((b) => b.t), assets, strong, anchors, drop: drop == null ? null : r3(drop + offset) };
 }
 
 /** Beat times on the timeline (song beats moved by the music clip's offset), not cut off at its end. */
@@ -128,7 +136,7 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
       cursor = end(c);
       continue;
     }
-    const e = snappedEnd(c, cursor, c.duration, o);
+    const e = o.endOf?.(c, cursor) ?? snappedEnd(c, cursor, c.duration, o);
     laid.push(resized(c, cursor, e - cursor, o.beats));
     cursor = e;
   }
@@ -229,4 +237,79 @@ export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
   const cut = edge === "start" ? { ...trimStart(c, t, asset), start: c.start } : trimEnd(c, t, asset);
   return refitMain(clips, before, before.map((x) => (x.id === id ? cut : x)), c.start, o);
+}
+
+/* ------------------------------------------------------------------ */
+/* Slow motion that makes the clip longer                              */
+/* ------------------------------------------------------------------ */
+
+/** "longer": later clips move along. "keepDrop": the clips before the drop give up the time. */
+export type SlowLength = "longer" | "keepDrop";
+
+/** The time at a (fractional) beat position: the reverse of beatPosition. */
+function timeAt(beats: number[], pos: number): number {
+  const n = beats.length;
+  const i = Math.min(n - 2, Math.max(0, Math.floor(pos)));
+  return beats[i] + (pos - i) * (beats[i + 1] - beats[i]);
+}
+
+/**
+ * Half speed for these main-row clips, each made twice as long (counted in beats, so the cuts
+ * stay on the beats), which shows the same piece of video as before, slower. The other clips keep
+ * their number of beats. With "keepDrop" the clips between them and the drop get shorter (never
+ * under a beat) so everything from the drop on stays where it was.
+ */
+export function slowAndStretch(clips: Clip[], ids: string[], mode: SlowLength, o: RefitOptions): { clips: Clip[]; stretched: string[] } | { error: string } {
+  const before = mainRow(clips);
+  const targets = before.filter((c) => ids.includes(c.id) && !c.locked && !c.stretched);
+  if (!targets.length) return { error: before.some((c) => ids.includes(c.id) && c.stretched) ? "This clip is already longer" : "Select an unlocked video clip on the main row" };
+  const from = targets[0].start;
+  const first = before.indexOf(targets[0]);
+  const onBeats = o.beats.length > 1;
+  const pos = (t: number) => (onBeats ? Math.round(beatPosition(o.beats, t) * 2) / 2 : t);
+  const at = (p: number) => (onBeats ? timeAt(o.beats, p) : p);
+
+  // Each clip's length in beats (seconds when the song has none).
+  const length = new Map(before.map((c) => [c.id, pos(end(c)) - pos(c.start)]));
+  let extra = 0;
+  for (const c of targets) {
+    const n = length.get(c.id)!;
+    // A first clip that starts before the first beat gets whole beats more, so its cut stays on one.
+    const add = onBeats && pos(c.start) < 0 ? Math.max(0.5, Math.round(n)) : n;
+    length.set(c.id, n + add);
+    extra += add;
+  }
+
+  if (mode === "keepDrop") {
+    const k = o.drop == null ? -1 : before.findIndex((c) => c.start >= o.drop! - 0.25);
+    if (k < 0 || targets.some((c) => before.indexOf(c) >= k)) return { error: "There is no drop after this clip: use Make it longer" };
+    const give = before.slice(first, k).filter((c) => !targets.includes(c));
+    if (give.some((c) => c.locked)) return { error: "A locked clip is in the way: unlock it first" };
+    const least = onBeats ? 1 : 0.5;
+    while (extra > 1e-6) {
+      const longest = give.filter((c) => length.get(c.id)! > least).sort((a, b) => length.get(b.id)! - length.get(a.id)!)[0];
+      if (!longest) return { error: "The clips before the drop are too short to give that time: use Make it longer" };
+      const cut = Math.min(1, extra, length.get(longest.id)! - least);
+      length.set(longest.id, length.get(longest.id)! - cut);
+      extra -= cut;
+    }
+  } else if (before.slice(first).some((c) => c.locked)) {
+    return { error: "A locked clip is in the way: unlock it first" };
+  }
+
+  const endOf = (c: Clip, start: number) => r3(at(pos(start) + length.get(c.id)!));
+  let out = refitMain(clips, before, before, from, { ...o, endOf });
+  const stretched = targets.map((c) => c.id);
+  const oldEnd = end(before[before.length - 1]);
+  const newEnd = Math.max(...mainRow(out).map(end));
+  out = out.map((c) => {
+    if (stretched.includes(c.id)) {
+      const asset = c.assetId ? o.assets[c.assetId] : undefined;
+      return { ...applySpeedEdit(c, "slowmo", asset?.duration), stretched: true };
+    }
+    // A layer over the whole reel (a colour grade, lights) grows with it.
+    const whole = c.trackId !== TRACK_IDS.main && c.trackId !== TRACK_IDS.music && Math.abs(end(c) - oldEnd) < 0.05 && c.duration >= oldEnd * 0.8;
+    return whole && newEnd > oldEnd ? { ...c, duration: r3(newEnd - c.start) } : c;
+  });
+  return { clips: out, stretched };
 }

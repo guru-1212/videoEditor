@@ -128,6 +128,17 @@ export function scaleKeyframes(map: KeyframeMap, factor: number): KeyframeMap {
   return next;
 }
 
+/**
+ * `map` with the speed keyframes of `from` (times stretched by `factor`). Motion presets never set
+ * speed, so rebuilding a zoom or pan must carry the clip's slow motion over.
+ */
+export function withSpeedOf(map: KeyframeMap, from: KeyframeMap, factor = 1): KeyframeMap {
+  const next: KeyframeMap = { ...map };
+  delete next.speed;
+  if (from.speed?.length) next.speed = from.speed.map((k) => ({ ...k, t: Math.round(k.t * factor * 1000) / 1000 }));
+  return next;
+}
+
 /** Keep keyframes in [from, to) shifted by -from (used when splitting clips). */
 export function sliceKeyframes(map: KeyframeMap, from: number, to: number, clip: Clip): KeyframeMap {
   const next: KeyframeMap = {};
