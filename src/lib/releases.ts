@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.34",
+    title: "Steady shaky videos by themselves",
+    items: [
+      {
+        id: "34-steady",
+        title: "A new Steady step: shaky videos are steadied automatically",
+        what: "The guided setup has a new step after Media. Each video is checked for camera shake on your phone (it takes about as long as the video plays). Shaky videos are steadied in the preview and in the saved video: the picture is moved against the shake and zoomed in just enough to hide the edges. Steady videos are left alone, and slow moves such as a pan are kept. You can switch it off in that step.",
+        test: [
+          "Create a reel with a shaky handheld video: after Media comes “Steady shaky videos”, and it shows “Checking…” then the shake level and “will be steadied”.",
+          "Play the reel: the shaky video wobbles much less. Compare with Edit › Clip › Steady shaky video › Off.",
+          "Do the same with a video filmed on a tripod: it says “Steady · left as it is”.",
+        ],
+        help: "steady",
+      },
+      {
+        id: "34-steady-clip",
+        title: "Auto, On or Off for each video",
+        what: "Tap a video › Edit › Clip › Steady shaky video. Auto steadies it only if it is shaky, On steadies it anyway, Off leaves it as filmed. A video made before this update can be checked there with “Check this video for shake”.",
+        test: ["Tap a video › Edit › Clip › Steady shaky video › Check this video for shake, then try On and Off while you play it."],
+        help: "steady",
+      },
+    ],
+  },
+  {
     version: "1.0.33",
     title: "Slow motion can make the clip longer",
     items: [

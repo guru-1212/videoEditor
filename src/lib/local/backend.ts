@@ -399,6 +399,7 @@ async function route(seg: string[], method: string, body: Record<string, unknown
         if (typeof patch.name === "string" && patch.name.trim()) next.name = patch.name.trim().slice(0, 180);
         if (patch.folder === null || typeof patch.folder === "string") next.folder = (patch.folder as string) || null;
         if (typeof patch.order === "number") next.order = patch.order;
+        if (patch.stab && typeof patch.stab === "object") next.stab = patch.stab as Asset["stab"];
         return { asset: await saveAsset(next) };
       }
       if (method === "DELETE") {

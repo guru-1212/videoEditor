@@ -83,6 +83,10 @@ interface EditorState {
   lyricsJob: { phase: "download" | "listen"; progress: number; left?: number; engine?: "gpu" | "cpu"; since?: number } | null;
   /** Why the song's words couldn't be found (cleared when they are found). */
   lyricsError: string | null;
+  /** Checking videos for shake (so shaky ones can be steadied), or null. */
+  steadyJob: { done: number; total: number; name: string; progress: number } | null;
+  /** Videos the shake check did not finish (failed, or stopped), so it is not started again by itself. */
+  steadySkipped: Record<string, "failed" | "stopped">;
   wizardOpen: boolean;
   exportOpen: boolean;
   shortcutsOpen: boolean;
@@ -177,6 +181,8 @@ const initial: EditorState = {
   tracking: null,
   captioning: null,
   lyricsJob: null,
+  steadyJob: null,
+  steadySkipped: {},
   lyricsError: null,
   wizardOpen: false,
   exportOpen: false,

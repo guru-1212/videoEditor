@@ -1314,6 +1314,7 @@ function buildMainClips(
       look: "none",
       effects: clipEffects(ctx, mRng, slot.energy),
       label: asset.name,
+      ...(asset.kind === "video" && ctx.project.style.stabilize === false ? { stabilize: "off" as const } : {}),
       gen: {
         seed: ctx.seed,
         slot: slot.index,

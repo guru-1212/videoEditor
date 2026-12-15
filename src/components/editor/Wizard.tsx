@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Download, Film, FolderOpen, ImagePlus, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Crosshair, Download, Film, FolderOpen, ImagePlus, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
@@ -8,6 +8,7 @@ import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
+import { shakeLabel, steadyOn } from "@/lib/engine/stabilize";
 import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength, type StyleSettings } from "@/lib/engine/types";
 import { FEEL_IDS, FEELS } from "@/lib/engine/feel";
@@ -38,6 +39,7 @@ const STEPS = [
   { id: 1, name: "Music" },
   { id: 2, name: "Beats" },
   { id: 3, name: "Media" },
+  { id: 10, name: "Steady" },
   { id: 4, name: "Style" },
   { id: 8, name: "Text" },
   { id: 5, name: "Details" },
@@ -96,6 +98,7 @@ export function Wizard() {
             {cur === "Music" && <StepMusic onSkip={() => setStep(at("Media"))} />}
             {cur === "Beats" && <StepBeats />}
             {cur === "Media" && <StepMedia />}
+            {cur === "Steady" && <StepSteady />}
             {cur === "Style" && <StepStyle />}
             {cur === "Text" && <StepText />}
             {cur === "Details" && <StepDetails />}
@@ -257,6 +260,62 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           ))}
         </div>
       )}
+    </>
+  );
+}
+
+/** Videos are checked for camera shake by themselves; shaky ones are steadied (the edges are cropped a little). */
+function StepSteady() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const job = useEditor((s) => s.steadyJob);
+  const on = project.style.stabilize !== false;
+  const videos = project.media.map((m) => assets[m.assetId]).filter((a) => a?.kind === "video" && a.status === "ready");
+  const skipped = useEditor((s) => s.steadySkipped);
+  const waiting = videos.filter((a) => !a.stab && !skipped[a.id]);
+  useEffect(() => {
+    if (on && !job && waiting.length) void cmd.steadyVideos();
+  }, [on, job, waiting.length]);
+  return (
+    <>
+      <Hero icon={<Crosshair size={20} />} title="Steady shaky videos" text="Handheld videos are checked for camera shake. The shaky ones are steadied by themselves: the picture is moved against the shake and a little of the edges is cropped. Steady videos are left alone." />
+      <div className="max-w-lg space-y-4" data-wizard-steady>
+        <Toggle label="Steady shaky videos automatically" checked={on} onChange={(v) => cmd.setSteady(v)} />
+        {!videos.length && <p className="rounded-xl border border-line bg-panel-2 p-3 text-sm text-muted">There are no videos in this reel. Photos don’t need steadying: tap Next.</p>}
+        {on && videos.length > 0 && (
+          <ul className="space-y-2">
+            {videos.map((a) => {
+              const running = job && job.name === a.name;
+              return (
+                <li key={a.id} className="rounded-xl border border-line bg-panel-2 p-3" data-steady-row>
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                    {a.stab ? (
+                      <span className={steadyOn("auto", a.stab) ? "text-accent-2" : "text-muted"}>
+                        {shakeLabel(a.stab.shake)} · {steadyOn("auto", a.stab) ? "will be steadied" : "left as it is"}
+                      </span>
+                    ) : running ? (
+                      <span className="text-muted">Checking… {Math.round(job.progress * 100)}%</span>
+                    ) : (
+                      <span className="text-faint">{skipped[a.id] === "failed" ? "Couldn’t be checked" : skipped[a.id] === "stopped" ? "Stopped" : "Waiting"}</span>
+                    )}
+                  </div>
+                  {running && <Progress value={job.progress} className="mt-2" />}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {on && job && (
+          <div className="flex items-center gap-3 text-xs text-muted">
+            <Loader2 size={14} className="animate-spin text-accent-2" /> Video {job.done + 1} of {job.total}. It takes about as long as the videos play. You can tap Next: it carries on.
+            <Button size="sm" variant="ghost" onClick={() => cmd.stopSteady()}>
+              Stop
+            </Button>
+          </div>
+        )}
+        <p className="text-xs text-faint">Checked on your phone, nothing is uploaded. Change it for one video later in Edit › Clip › Steady shaky video.</p>
+      </div>
     </>
   );
 }

@@ -15,6 +15,7 @@ import { clipNeedsMask, cutoutActive } from "./cutout";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
 import { Rng } from "./random";
 import { placeMatrix } from "./tracking";
+import { correctionAt, steadyOn } from "./stabilize";
 import { renderTransition } from "./transitions";
 import { DEFAULT_COLOR, type Asset, type ChromaSpec, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
 
@@ -24,6 +25,8 @@ export interface FrameSource {
   height: number;
   /** Smooth slow motion: the next real frame, blended on top by w (0..1). */
   next?: { image: CanvasImageSource; w: number } | null;
+  /** The source time this frame really is (a playing preview can be a moment off the time asked for). */
+  time?: number;
 }
 
 export interface RenderEnv {
@@ -498,6 +501,13 @@ function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: Re
   }
 
   const fit = placeSource(ctx, clip, tr, W, H, sw, sh);
+  // Steady a shaky video: move the picture against the camera's jitter (a person cut-out has its own mask, so it is left as it is).
+  if (asset.kind === "video" && steadyOn(clip.stabilize, asset.stab) && !clipNeedsMask(clip)) {
+    const c = correctionAt(asset.stab, src.time ?? srcT);
+    ctx.scale(c.s, c.s);
+    ctx.rotate(rad(c.r));
+    ctx.translate(c.x * sw, c.y * sh);
+  }
   const filters = [colorF, blurPx > 0.3 ? `blur(${(blurPx / (fit * Math.max(0.05, Math.abs(tr.scaleX)))).toFixed(2)}px)` : ""].filter(Boolean).join(" ");
   if (filters) ctx.filter = filters;
   ctx.drawImage(src.image, -sw / 2, -sh / 2, sw, sh);

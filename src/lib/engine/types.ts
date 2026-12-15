@@ -6,6 +6,7 @@
  * deterministically.
  */
 import type { MoveTag, PathKey } from "./camera-motion";
+import type { StabData } from "./stabilize";
 import type { StylePreset } from "./styles";
 
 export const SCHEMA_VERSION = 1;
@@ -441,6 +442,8 @@ export interface Clip {
   smoothSlow?: boolean;
   /** Made longer for slow motion (so it isn't stretched a second time). */
   stretched?: boolean;
+  /** Steady a shaky video: "auto" (default) only when it is shaky, "on" always, "off" never. */
+  stabilize?: "auto" | "on" | "off";
   /** Green screen: this colour becomes see-through (for a clip on the Overlay row). */
   chroma?: ChromaSpec | null;
   /** Text/sticker follows something in the video (its x/y keyframes came from motion tracking). */
@@ -541,6 +544,8 @@ export interface Asset {
   filmstripFrames?: number;
   score?: AssetScore;
   highlights?: VideoHighlights;
+  /** How the camera moved (measured for steadying shaky videos); missing = not measured yet. */
+  stab?: StabData;
 }
 
 /* ------------------------------------------------------------------ */
@@ -674,6 +679,8 @@ export interface StyleSettings {
   templateText: Record<string, string>;
   /** Use the most interesting part of each video instead of a random one. */
   smartMoments: boolean;
+  /** Steady shaky videos (missing = on). */
+  stabilize?: boolean;
   /** Even out brightness, saturation and white balance between clips. */
   autoColor: boolean;
   /** How often to cut: "auto" lets the style decide, a number cuts every that many beats. */

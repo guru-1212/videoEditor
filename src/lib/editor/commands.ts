@@ -8,6 +8,8 @@ import { DEFAULT_TEXT } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { followPoint } from "@/lib/client/follow";
+import { measureShake } from "@/lib/client/stabilize";
+import { api } from "@/lib/client/api";
 import { hearSong, hearWords, stopSpeech, StoppedError, type CaptionModel } from "@/lib/client/captions";
 import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
 import { lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "./lyrics-prefs";
@@ -40,6 +42,7 @@ import { useEditor } from "./store";
 
 /** Set by Stop while the song's words are being found. */
 let lyricsStop = false;
+let steadyAbort: AbortController | null = null;
 
 export type CaptionSource = "videos" | "music" | "voice";
 
@@ -618,6 +621,65 @@ export const cmd = {
     const reelEnd = Math.max(0, ...next.filter((c) => c.trackId === TRACK_IDS.main).map((c) => c.start + c.duration));
     if (stretched.length && music && music.start + music.duration < reelEnd - 0.05) S().notify("The song ends before the reel does");
     else if (edit === "none" && vids.some((c) => c.stretched)) S().notify("Normal speed. The clip stays longer: use Undo to get the old length back");
+  },
+
+  /**
+   * Check videos (the reel's own by default) for camera shake, one at a time, so shaky ones are
+   * steadied. The result is kept with the video, so each is checked once.
+   */
+  async steadyVideos(ids?: string[]) {
+    if (steadyAbort) return;
+    const { project, assets } = S();
+    if (!project) return;
+    const list = (ids ?? project.media.map((m) => m.assetId)).map((id) => assets[id]).filter((a): a is Asset => !!a && a.kind === "video" && a.status === "ready" && !a.stab);
+    if (!list.length) return;
+    const ac = new AbortController();
+    steadyAbort = ac;
+    const skip = (id: string, why: "failed" | "stopped") => S().set({ steadySkipped: { ...S().steadySkipped, [id]: why } });
+    // Asked for by name (a button): try again even if it failed before.
+    if (ids) S().set({ steadySkipped: Object.fromEntries(Object.entries(S().steadySkipped).filter(([id]) => !ids.includes(id))) });
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        const job = (progress: number) => S().set({ steadyJob: { done: i, total: list.length, name: a.name, progress } });
+        job(0);
+        try {
+          const stab = await measureShake(a, job, ac.signal);
+          const saved = await api.updateAsset(a.id, { stab }).catch(() => null);
+          const now = S().assets[a.id] ?? saved ?? a;
+          S().set({ assets: { ...S().assets, [a.id]: { ...now, stab } } });
+        } catch (e) {
+          if (ac.signal.aborted) {
+            for (const rest of list.slice(i)) skip(rest.id, "stopped");
+            break;
+          }
+          console.warn("[steady]", e);
+          skip(a.id, "failed");
+          S().notify(`Couldn't check “${a.name}” for shake`, "error");
+        }
+      }
+    } finally {
+      steadyAbort = null;
+      S().set({ steadyJob: null });
+    }
+  },
+
+  stopSteady() {
+    steadyAbort?.abort();
+  },
+
+  /** Steady shaky videos in this reel: on (Auto, only where shaky) or off for every video clip. */
+  setSteady(on: boolean) {
+    if (!S().project) return;
+    const { assets } = S();
+    S().update((d) => {
+      d.style.stabilize = on;
+      for (const c of d.clips) {
+        if (c.type !== "media" || !c.assetId || assets[c.assetId]?.kind !== "video") continue;
+        if (on) delete c.stabilize;
+        else c.stabilize = "off";
+      }
+    });
   },
 
   /** A light or atmosphere over the selected photos (or the one at the playhead). */

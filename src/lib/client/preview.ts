@@ -28,6 +28,8 @@ interface VideoSlot {
   ready: boolean;
   lastUsed: number;
   seeking: boolean;
+  /** The media time of the frame the element is showing now (from its own frame callback; currentTime can be a frame or two off). */
+  shown?: number;
 }
 
 interface AudioSlot {
@@ -155,6 +157,13 @@ export class PreviewMedia {
         slot.seeking = false;
         this.onChange();
       });
+      if ("requestVideoFrameCallback" in el) {
+        const watch = (_now: number, meta: VideoFrameCallbackMetadata) => {
+          slot.shown = meta.mediaTime;
+          if (this.videos.get(clip.id) === slot) el.requestVideoFrameCallback(watch);
+        };
+        el.requestVideoFrameCallback(watch);
+      }
       this.videos.set(clip.id, slot);
       v = slot;
     }
@@ -170,7 +179,7 @@ export class PreviewMedia {
     if (asset.kind === "video") {
       const v = this.video(clip, asset);
       if (!v.ready || v.el.readyState < 2) return null;
-      if (!v.el.paused || v.seeking) return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight };
+      if (!v.el.paused || v.seeking) return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight, time: v.shown ?? v.el.currentTime };
       // Paused: make sure the displayed frame matches the requested time.
       const dur = v.el.duration || asset.duration || 0;
       const want = Math.max(0, Math.min(sourceTime, Math.max(0, dur - 0.04)));
@@ -178,7 +187,7 @@ export class PreviewMedia {
         v.seeking = true;
         v.el.currentTime = want;
       }
-      return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight };
+      return { image: v.el, width: v.el.videoWidth, height: v.el.videoHeight, time: v.shown ?? v.el.currentTime };
     }
     return null;
   }

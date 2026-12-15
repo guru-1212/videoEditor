@@ -16,6 +16,7 @@ import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS,
 import type { AtmosKind, AtmosSpec, ChromaSpec, CutoutBg, CutoutSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { refitContext } from "@/lib/engine/refit";
+import { shakeLabel, steadyOn } from "@/lib/engine/stabilize";
 import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf, type SpeedEdit } from "@/lib/engine/speed";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
@@ -25,7 +26,7 @@ import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type Project, type TextAnimation, type TextOutAnimation } from "@/lib/engine/types";
 import { moveText, SURE } from "@/lib/engine/camera-motion";
 import { WatermarkFields } from "./WatermarkFields";
-import { Badge, Button, cn, Field, IconButton, NumberInput, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
+import { Badge, Button, cn, Field, IconButton, NumberInput, Progress, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { CROP_IDS, CROPS, cropSpec } from "@/lib/engine/crops";
 
@@ -267,6 +268,7 @@ function ClipPanel({ clip }: { clip: Clip }) {
         </Section>
       )}
       {isVideo && <SpeedEdits key={clip.id} clips={[clip]} />}
+      {isVideo && <SteadySection key={`s-${clip.id}`} clip={clip} />}
       {(isVideo || asset?.kind === "image") && <CutoutSection clip={clip} />}
       {(isVideo || asset?.kind === "image") && <ChromaSection clip={clip} />}
       <Section title="Label">
@@ -958,6 +960,50 @@ function FxPanel({ clip }: { clip: Clip }) {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Steady a shaky video: Auto (only when it is shaky), On, or Off; the video is checked for shake once. */
+function SteadySection({ clip }: { clip: Clip }) {
+  const asset = useEditor((s) => (clip.assetId ? s.assets[clip.assetId] : undefined));
+  const job = useEditor((s) => s.steadyJob);
+  if (!asset) return null;
+  const mode = clip.stabilize ?? "auto";
+  const st = asset.stab;
+  const checking = !!job && job.name === asset.name;
+  return (
+    <Section help="steady" title="Steady shaky video">
+      <Segmented
+        value={mode}
+        className="w-full"
+        onChange={(v) => {
+          patchClip(clip.id, (c) => void (c.stabilize = v));
+          if (v !== "off" && !st) void cmd.steadyVideos([asset.id]);
+        }}
+        options={[
+          { value: "auto", label: "Auto" },
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ]}
+      />
+      <div data-steady-state={st ? (steadyOn(mode, st) ? "on" : "off") : "unchecked"}>
+        {st ? (
+          <p className="text-[11px] text-faint">
+            {shakeLabel(st.shake)}. {steadyOn(mode, st) ? "It is steadied: a little of the edges is cropped." : mode === "off" ? "Steadying is off." : "Left as it is: Auto steadies only shaky videos. Pick On to steady it anyway."}
+            {asset.duration && st.upTo < asset.duration - 0.5 ? ` Only the first ${Math.round(st.upTo)} s were checked.` : ""}
+          </p>
+        ) : checking ? (
+          <div className="space-y-1">
+            <Progress value={job.progress} />
+            <p className="text-[11px] text-faint">Checking the video for shake… {Math.round(job.progress * 100)}%</p>
+          </div>
+        ) : (
+          <Button size="sm" onClick={() => void cmd.steadyVideos([asset.id])} data-steady-check>
+            Check this video for shake
+          </Button>
+        )}
+      </div>
+    </Section>
+  );
+}
 
 /** One-tap slow motion, speed ramps and freezes for video clips (built on their beats). */
 function SpeedEdits({ clips }: { clips: Clip[] }) {
