@@ -18,7 +18,7 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: "1.0.39",
+    version: "1.0.40",
     title: "Saving your reel to the gallery",
     items: [
       {
