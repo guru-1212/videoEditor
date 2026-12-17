@@ -18,9 +18,19 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: "1.0.40",
-    title: "Saving your reel to the gallery",
+    version: "1.0.41",
+    title: "Saving to the gallery, and removing photos",
     items: [
+      {
+        id: "41-remove-media",
+        title: "Remove a photo or video you added",
+        what: "In the guided setup’s photos step, and in the “How many times?” box, every picture now has a ✕. It takes it out of this reel; the file stays in your library, and Undo brings it back.",
+        test: [
+          "Add a few photos in a new reel.",
+          "Tap ✕ on one: it leaves the reel.",
+        ],
+        help: "add-media",
+      },
       {
         id: "39-save",
         title: "Save to gallery is more reliable and says what happened",

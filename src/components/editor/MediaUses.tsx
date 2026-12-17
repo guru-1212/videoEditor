@@ -1,5 +1,5 @@
 "use client";
-import { Star } from "lucide-react";
+import { Star, X } from "lucide-react";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { usePrefs } from "@/lib/client/prefs";
@@ -29,6 +29,32 @@ export function setUses(ids: string[], v: UseCount) {
       m.uses = v === "star" ? 3 : v === 1 ? undefined : v;
     }
   });
+}
+
+/** Take a photo or video out of this reel (undo brings it back). The file stays in the library. */
+export function removeFromReel(id: string) {
+  const onTimeline = S().project?.clips.some((c) => c.assetId === id);
+  S().update((d) => void (d.media = d.media.filter((x) => x.assetId !== id)));
+  if (onTimeline) S().notify("Removed. It stays on the timeline until you make the reel again.");
+}
+
+/** The ✕ in the corner of a picked photo or video (put it inside a `relative` box). */
+export function RemoveMediaButton({ id, name }: { id: string; name: string }) {
+  return (
+    <button
+      type="button"
+      data-remove-media
+      aria-label={`Remove ${name}`}
+      title="Remove from this reel"
+      onClick={(e) => {
+        e.stopPropagation();
+        removeFromReel(id);
+      }}
+      className="absolute right-1 top-1 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/75 text-white hover:bg-bad"
+    >
+      <X size={14} />
+    </button>
+  );
 }
 
 /** Counts that fill the reel's shots, for every photo/video in the project. */
@@ -178,6 +204,7 @@ export function UsesSheet() {
                 ) : (
                   <div className="grid h-full place-items-center text-[10px] text-faint">{x.asset!.status === "processing" ? "Loading…" : x.asset!.name}</div>
                 )}
+                <RemoveMediaButton id={x.id} name={x.asset!.name} />
               </div>
               <UseChoices size="sm" value={values[i]} onPick={(v) => setUses([x.id], v)} />
             </div>

@@ -111,6 +111,8 @@ jobs:
 
       # Easiest download on the phone: Releases page -> tap the .apk
       - name: Publish release
+        id: publish
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v1.0.${{ github.run_number }}
@@ -122,3 +124,18 @@ jobs:
             Everything runs on the phone: no server, no account, no internet needed.
             ${{ env.KEYSTORE_BASE64 == '' && 'Debug build (no signing key set): uninstall the previous version before installing this one. Use Settings › Back up everything first.' || 'Installs over the previous version (Android says "Update"): your reels, library and templates stay. Coming from a version that said "Debug build"? Uninstall that one once, after Settings › Back up everything.' }}
           files: apk/*.apk
+
+      # The release is sometimes made without its .apk: attach it again, and say why if that fails.
+      - name: Attach the APK if publishing failed
+        if: steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-v1.0.${{ github.run_number }}"
+          for wait in 15 30 60 90 120; do
+            sleep $wait
+            if gh release upload "$tag" apk/*.apk --clobber --repo "$GITHUB_REPOSITORY" > upload.log 2>&1; then exit 0; fi
+            cat upload.log
+          done
+          echo "::error title=APK upload::$(tail -3 upload.log | tr '\n' ' ')"
+          exit 1

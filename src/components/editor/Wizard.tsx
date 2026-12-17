@@ -20,7 +20,7 @@ import { LENGTHS, SONG_PARTS, StylePicker } from "./LeftPanel";
 import { getTextTemplate, templateValues } from "@/lib/engine/text-templates";
 import { TextTemplateFields, TextTemplateGrid } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
-import { askUsesFor } from "./MediaUses";
+import { askUsesFor, RemoveMediaButton } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { MyStylePreview } from "./StylePreview";
 import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
@@ -426,10 +426,13 @@ function StepMedia() {
       )}
       {items.length > 0 && (
         <>
-          <p className="mb-2 mt-5 text-xs font-medium text-muted">In this reel · {items.length}</p>
+          <p className="mb-2 mt-5 text-xs font-medium text-muted">In this reel · {items.length} · tap ✕ to remove one</p>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2">
             {items.map((a) => (
-              <AssetTile key={a!.id} asset={a!} />
+              <div key={a!.id} className="relative" data-reel-media>
+                <AssetTile asset={a!} />
+                <RemoveMediaButton id={a!.id} name={a!.name} />
+              </div>
             ))}
           </div>
         </>

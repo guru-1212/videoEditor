@@ -47,7 +47,7 @@ import { Badge, Button, cn, Empty, Field, IconButton, Modal, Progress, Section, 
 import { AppliedTick, CopyFromNeighbors, countBy, LookGrid } from "./Inspector";
 import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
-import { askUsesFor, setUses, UsesBadge } from "./MediaUses";
+import { askUsesFor, setUses, UsesBadge, removeFromReel } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { LyricsPanel } from "./Lyrics";
 
@@ -238,7 +238,7 @@ function MediaTab() {
                       title="Remove from project (stays in library)"
                       onClick={(e) => {
                         e.stopPropagation();
-                        S().update((d) => void (d.media = d.media.filter((x) => x.assetId !== m.assetId)));
+                        removeFromReel(m.assetId);
                       }}
                       className="rounded bg-black/70 p-0.5 text-white hover:bg-bad pointer-coarse:p-1.5"
                     >
