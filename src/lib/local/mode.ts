@@ -12,6 +12,8 @@ export function editorHref(id: string): string {
 interface AndroidBridge {
   saveStart(name: string, mime: string): string;
   saveChunk(id: string, base64: string): void;
+  /** Why the last save failed ("" when it didn't). Missing in older app builds. */
+  saveError?(): string;
   saveFinish(id: string): string;
   saveAbort(id: string): void;
   keepScreenOn?(on: boolean): void;

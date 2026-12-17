@@ -10,9 +10,14 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -24,9 +29,15 @@ import java.util.concurrent.ConcurrentHashMap
  * and videos shared from the gallery (SharedMedia).
  */
 class Bridge(private val activity: MainActivity) {
-    private class Save(val out: OutputStream, val uri: Uri?, val file: File?, val place: String)
+    private class Save(val out: OutputStream, val uri: Uri?, val file: File?, val place: String, val name: String, val type: String)
 
     private val saves = ConcurrentHashMap<String, Save>()
+
+    /** Why the last save failed, for the page to show. */
+    @Volatile private var lastError = ""
+
+    @JavascriptInterface
+    fun saveError(): String = lastError
 
     @JavascriptInterface
     fun saveStart(name: String, mime: String): String {
@@ -39,60 +50,135 @@ class Bridge(private val activity: MainActivity) {
             audio -> Environment.DIRECTORY_MUSIC
             else -> Environment.DIRECTORY_DOWNLOADS
         }
-        val place = if (video) "Saved to your gallery (Movies/$FOLDER)" else "Saved to $folder/$FOLDER"
-        return try {
-            val id = UUID.randomUUID().toString()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
-                    put(MediaStore.MediaColumns.MIME_TYPE, type)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$FOLDER")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val collection = when {
-                    video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    audio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                    else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                }
-                val uri = activity.contentResolver.insert(collection, values) ?: return ""
-                val out = activity.contentResolver.openOutputStream(uri) ?: return ""
-                saves[id] = Save(out, uri, null, place)
-            } else {
-                if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                    activity.runOnUiThread {
-                        activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
-                        Toast.makeText(activity, "Allow storage, then tap Save again", Toast.LENGTH_LONG).show()
-                    }
-                    return ""
-                }
-                @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(folder), FOLDER).apply { mkdirs() }
-                var file = File(dir, safe)
-                var n = 1
-                while (file.exists()) file = File(dir, safe.substringBeforeLast('.') + " ($n)." + safe.substringAfterLast('.', "mp4")).also { n++ }
-                saves[id] = Save(FileOutputStream(file), null, file, place)
+        // Android gives up after about 32 files of one name, so each video's name carries the time.
+        val timed = stamped(safe)
+        lastError = ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = when {
+                video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                audio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
             }
+            val places = mutableListOf(collection to folder)
+            // A phone that won't take the video in the gallery folder may still take it in Downloads.
+            if (video) places += MediaStore.Downloads.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_DOWNLOADS
+            val names = if (video) listOf(timed) else listOf(safe, timed)
+            for ((where, dir) in places) {
+                for (n in names) {
+                    try {
+                        return create(where, dir, n, type)
+                    } catch (e: Exception) {
+                        lastError = reason(e)
+                    }
+                }
+            }
+            return ""
+        }
+        return try {
+            if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                activity.runOnUiThread {
+                    activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+                    Toast.makeText(activity, "Allow storage, then tap Save again", Toast.LENGTH_LONG).show()
+                }
+                lastError = "Allow storage, then tap Save again"
+                return ""
+            }
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(folder), FOLDER).apply { mkdirs() }
+            val file = File(dir, if (video) timed else safe)
+            val id = UUID.randomUUID().toString()
+            saves[id] = Save(FileOutputStream(file), null, file, placeOf(folder, file.name), file.name, type)
             id
-        } catch (ignored: Exception) {
+        } catch (e: Exception) {
+            lastError = reason(e)
             ""
         }
     }
 
+    /** A new hidden entry in the phone's media library (Android 10+), shown once the save finishes. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun create(where: Uri, folder: String, name: String, type: String): String {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, type)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$FOLDER")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = activity.contentResolver.insert(where, values) ?: throw IOException("The phone would not create the file")
+        val out = try {
+            activity.contentResolver.openOutputStream(uri) ?: throw IOException("The phone would not open the file")
+        } catch (e: Exception) {
+            runCatching { activity.contentResolver.delete(uri, null, null) }
+            throw e
+        }
+        val id = UUID.randomUUID().toString()
+        saves[id] = Save(out, uri, null, placeOf(folder, name), name, type)
+        return id
+    }
+
+    private fun stamped(name: String) =
+        name.substringBeforeLast('.') + "-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "." + name.substringAfterLast('.', "mp4")
+
+    /** Make the finished file visible. If the phone won't, put a copy in Download/Reel Studio. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun publish(uri: Uri, s: Save): String {
+        return try {
+            show(uri)
+            s.place
+        } catch (first: Exception) {
+            try {
+                val copy = saves.remove(create(MediaStore.Downloads.EXTERNAL_CONTENT_URI, Environment.DIRECTORY_DOWNLOADS, stamped(s.name), s.type))!!
+                val to = copy.uri!!
+                try {
+                    copy.out.use { out -> activity.contentResolver.openInputStream(uri)!!.use { it.copyTo(out) } }
+                    show(to)
+                } catch (e: Exception) {
+                    runCatching { activity.contentResolver.delete(to, null, null) }
+                    throw e
+                }
+                runCatching { activity.contentResolver.delete(uri, null, null) }
+                copy.place + " (the gallery folder refused it: " + reason(first) + ")"
+            } catch (second: Exception) {
+                throw IOException(reason(first) + " / " + reason(second))
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun show(uri: Uri) {
+        activity.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+    }
+
+    private fun placeOf(folder: String, name: String) =
+        if (folder == Environment.DIRECTORY_MOVIES) "Saved to your gallery: Movies/$FOLDER/$name" else "Saved to $folder/$FOLDER/$name"
+
+    private fun reason(e: Exception) = (e.message ?: e.javaClass.simpleName).take(160)
+
     @JavascriptInterface
     fun saveChunk(id: String, base64: String) {
         val s = saves[id] ?: throw IllegalStateException("No save in progress")
-        s.out.write(Base64.decode(base64, Base64.DEFAULT))
+        try {
+            s.out.write(Base64.decode(base64, Base64.DEFAULT))
+        } catch (e: Exception) {
+            lastError = reason(e)
+            throw e
+        }
     }
 
+    /** Where the file went, or "" with [saveError] saying why it didn't. */
     @JavascriptInterface
     fun saveFinish(id: String): String {
         val s = saves.remove(id) ?: return ""
-        s.out.close()
-        if (s.uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            activity.contentResolver.update(s.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        return try {
+            s.out.close()
+            s.file?.let { android.media.MediaScannerConnection.scanFile(activity, arrayOf(it.absolutePath), null, null) }
+            if (s.uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) publish(s.uri, s) else s.place
+        } catch (e: Exception) {
+            lastError = reason(e)
+            s.uri?.let { runCatching { activity.contentResolver.delete(it, null, null) } }
+            s.file?.delete()
+            ""
         }
-        s.file?.let { android.media.MediaScannerConnection.scanFile(activity, arrayOf(it.absolutePath), null, null) }
-        return s.place
     }
 
     @JavascriptInterface

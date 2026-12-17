@@ -18,6 +18,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.39",
+    title: "Saving your reel to the gallery",
+    items: [
+      {
+        id: "39-save",
+        title: "Save to gallery is more reliable and says what happened",
+        what: "Each saved video now has the date and time in its name, so saving many reels of one project no longer runs into the phone’s limit. If the gallery folder refuses the video, it goes to Download/Reel Studio. The result is shown clearly, with the phone’s reason when it fails.",
+        test: [
+          "Export a reel and tap “Save to gallery”.",
+          "Read the message under the button, then open Gallery › Albums › Reel Studio.",
+          "Save the same reel again: a second copy appears.",
+        ],
+        help: "export",
+      },
+    ],
+  },
+  {
     version: "1.0.38",
     title: "Song lyrics that work: search by name, or tap along",
     items: [

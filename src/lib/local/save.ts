@@ -48,17 +48,21 @@ export async function saveBlob(blob: Blob, name: string, mime: string, onProgres
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
     return "Download started";
   }
+  // The phone's own reason, when the app around the page can tell it.
+  const why = () => bridge.saveError?.() ?? "";
   const id = bridge.saveStart(name, mime);
-  if (!id) throw new Error("The phone refused to save the file");
+  if (!id) throw new Error(why() || "The phone refused to save the file");
   try {
     for (let o = 0; o < blob.size; o += CHUNK) {
       const bytes = new Uint8Array(await blob.slice(o, o + CHUNK).arrayBuffer());
       bridge.saveChunk(id, base64(bytes));
       onProgress?.(Math.min(1, (o + CHUNK) / blob.size));
     }
-    return bridge.saveFinish(id) || (mime.startsWith("video/") ? "Saved to your gallery" : "Saved to Downloads");
+    const place = bridge.saveFinish(id);
+    if (!place && why()) throw new Error(why());
+    return place || (mime.startsWith("video/") ? "Saved to your gallery" : "Saved to Downloads");
   } catch (e) {
     bridge.saveAbort(id);
-    throw e;
+    throw why() ? new Error(why()) : e;
   }
 }

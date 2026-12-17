@@ -195,7 +195,12 @@ export function ExportDialog() {
                   {LOCAL_MODE && androidBridge() ? "Save to gallery" : "Download"}
                 </Button>
               </a>
-              {saved && <p className="text-[11px] text-muted">{saved}</p>}
+              {saved && (
+                <p data-save-status className={cn("break-words rounded-lg p-2.5 text-xs", saved.startsWith("Could not save") ? "bg-bad/10 text-bad" : "bg-panel-2 text-fg")}>
+                  {saved}
+                  {saved.startsWith("Saved to your gallery") && <span className="mt-1 block text-muted">Open your Gallery or Photos app, then the “Reel Studio” album.</span>}
+                </p>
+              )}
               {LOCAL_MODE && androidBridge() && (
                 <Button size="sm" className="mt-1 w-full" data-post-reel icon={<Send size={14} />} onClick={() => void postReel(String(latest.result!.file))}>
                   Post to social media
