@@ -31,7 +31,7 @@ export function linkSongName(title: string): string {
 }
 
 /** A playable URL for a stored file. In the phone build the file has to be opened first. */
-function useFileUrl(key: string | undefined): string {
+export function useFileUrl(key: string | undefined): string {
   const [ready, setReady] = useState<string | null>(null);
   useEffect(() => {
     if (!key || !LOCAL_MODE) return;

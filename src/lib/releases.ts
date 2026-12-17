@@ -18,6 +18,24 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.38",
+    title: "Song lyrics that work: search by name, or tap along",
+    items: [
+      {
+        id: "38-lyrics",
+        title: "Get the words without the big download",
+        what: "Type the song’s name and pick it: the words arrive already timed, from the free library lrclib.net. If your song is a cut piece, tap the one line you hear and all lines move into place. For a song that isn’t in the list, paste the words and tap once as each line starts. Listening on the phone is still there.",
+        test: [
+          "Add a song, then Text › Song lyrics: type the song’s name and tap Search.",
+          "Tap a “Timed” result, play the song and tap the line you hear.",
+          "Press play on the reel: the words follow the singing. Use Earlier / Later if needed.",
+          "Also try “Paste the words and tap along”.",
+        ],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.37",
     title: "Closer copies of a reel, and a shot editor to fix them",
     items: [

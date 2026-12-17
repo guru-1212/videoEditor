@@ -553,7 +553,7 @@ function StepWords() {
       <Hero
         icon={<Mic2 size={20} />}
         title="Song words on your reel"
-        text="Optional. The app can listen to your song and put its words on the reel, moving with the singing and the beats. Or paste the words. Skip this step if you don’t want them."
+        text="Optional. Search the song by name, or paste its words and tap along. They show on your reel as they are sung. Skip this step if you don’t want them."
       />
       <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start" data-wizard-words>
         {on && (

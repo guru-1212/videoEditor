@@ -764,6 +764,10 @@ export interface SongLyrics {
   pasted?: boolean;
   /** With pasted words: the lines the app heard, kept for timing the next paste. */
   heard?: LyricLine[] | null;
+  /** "Title · artist" when the words came from the online lyrics library. */
+  library?: string | null;
+  /** True while library words are not yet matched to the user's copy of the song. */
+  unsynced?: boolean;
 }
 
 export type Feel = "auto" | "subtle" | "balanced" | "dynamic" | "cinematic" | "high";

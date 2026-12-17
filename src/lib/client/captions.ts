@@ -309,6 +309,14 @@ export class StoppedError extends Error {
   }
 }
 
+/** Why the model didn't load, in words the user can act on. */
+function loadProblem(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/memory|alloc|bad_alloc|RangeError|Aborted|stopped/i.test(m)) return "This phone doesn't have enough memory for this speech model. Pick a smaller one, or get the song's words by searching its name.";
+  if (/fetch|network|load failed|import/i.test(m) || !navigator.onLine) return "Couldn't download the speech model. Connect to the internet once and try again.";
+  return `The speech model didn't start on this phone (${m.slice(0, 120)}).`;
+}
+
 /**
  * Words heard in these clips (videos with sound, music or voice clips), in timeline seconds.
  * Throws a user-readable Error.
@@ -320,7 +328,7 @@ export async function hearWords(clips: Clip[], assets: Record<string, Asset>, op
     asr = (await loadModel(opts.model, (f) => onProgress({ phase: "download", progress: f }))).asr;
   } catch (e) {
     if (e instanceof StoppedError) throw e;
-    throw new Error("Couldn't download the speech model. Connect to the internet once and try again.");
+    throw new Error(loadProblem(e));
   }
   const out: HeardWord[] = [];
   for (let i = 0; i < clips.length; i++) {
@@ -388,7 +396,7 @@ export async function hearSong(
     engine = m.engine;
   } catch (e) {
     if (e instanceof StoppedError) throw e;
-    throw new Error("Couldn't download the speech model. Connect to the internet once and try again.");
+    throw new Error(loadProblem(e));
   }
   if (stopped()) throw new StoppedError();
   const since = Date.now();

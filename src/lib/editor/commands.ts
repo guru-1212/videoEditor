@@ -12,6 +12,7 @@ import { measureShake } from "@/lib/client/stabilize";
 import { api } from "@/lib/client/api";
 import { hearSong, hearWords, stopSpeech, StoppedError, type CaptionModel } from "@/lib/client/captions";
 import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
+import { languageOf, linesFromLrc, linesFromTaps, shiftLines } from "@/lib/engine/lyric-sync";
 import { lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "./lyrics-prefs";
 import { toRoman } from "@/lib/engine/translit";
 import { CAPTION_STYLES, groupCaptions, type CaptionStyleId } from "@/lib/engine/captions";
@@ -468,6 +469,75 @@ export const cmd = {
     });
     S().set({ lyricsError: null });
     S().notify(heard.length ? `Using your words: ${lines.length} lines, timed to the singing.` : `Using your words: ${lines.length} lines, spread over the reel. Tap "Find the words" too to time them to the singing.`, "ok");
+    cmd.refreshLyrics();
+  },
+
+  /**
+   * Use timed words from the online library. A song of the same length is taken as the same copy;
+   * otherwise (a cut piece, a reel's audio) the user taps one line to match them.
+   */
+  useLibraryLyrics(hit: { title: string; artist: string; duration: number; synced: string }) {
+    const p = S().project;
+    if (!p?.audioAssetId) return;
+    const assetId = p.audioAssetId;
+    const native = linesFromLrc(hit.synced);
+    if (!native.length) return S().notify("Those words have no times. Use “Tap along” for them.", "error");
+    const language = languageOf(native.map((l) => l.text).join(" "));
+    const roman = lyricsPrefs().script === "roman" && native.some((l) => toRoman(l.text, language) !== l.text);
+    const length = p.analysis?.duration ?? S().assets[assetId]?.duration ?? 0;
+    const unsynced = !length || !hit.duration || Math.abs(length - hit.duration) > 4;
+    S().update((d) => {
+      d.lyrics = {
+        assetId,
+        language,
+        lines: roman ? native.map((l) => ({ ...l, text: toRoman(l.text, language) })) : native,
+        script: roman ? "roman" : null,
+        native: roman ? native : null,
+        library: [hit.title, hit.artist].filter(Boolean).join(" · "),
+        unsynced,
+      };
+      d.style.lyrics = { look: "karaoke", ...(d.style.lyrics ?? {}), on: true };
+    });
+    S().set({ lyricsError: null });
+    S().notify(unsynced ? "Got the words. Now play your song and tap the line you hear." : `Got the words: ${native.length} lines.`, "ok");
+    cmd.refreshLyrics();
+  },
+
+  /** All lines `by` seconds later (negative: earlier). */
+  shiftLyrics(by: number) {
+    if (!S().project?.lyrics || !by) return;
+    S().update((d) => {
+      if (!d.lyrics) return;
+      d.lyrics.lines = shiftLines(d.lyrics.lines, by);
+      if (d.lyrics.native) d.lyrics.native = shiftLines(d.lyrics.native, by);
+      d.lyrics.unsynced = false;
+    });
+    cmd.refreshLyrics();
+  },
+
+  /** Line `index` is heard at `time` (seconds of the user's song): move every line to fit. */
+  syncLyricLine(index: number, time: number) {
+    const l = S().project?.lyrics?.lines[index];
+    if (!l) return;
+    // A tap comes a moment after the ear hears the line.
+    const by = Math.max(0, time - 0.2) - l.start;
+    if (Math.abs(by) < 0.01) return S().update((d) => void (d.lyrics && (d.lyrics.unsynced = false)));
+    cmd.shiftLyrics(by);
+  },
+
+  /** Words the user timed by tapping along with the song. */
+  setTappedLyrics(rows: string[], taps: number[]) {
+    const p = S().project;
+    if (!p?.audioAssetId) return;
+    const lines = linesFromTaps(rows, taps);
+    if (!lines.length) return;
+    const assetId = p.audioAssetId;
+    S().update((d) => {
+      d.lyrics = { assetId, language: languageOf(rows.join(" ")), lines, pasted: true };
+      d.style.lyrics = { look: "karaoke", ...(d.style.lyrics ?? {}), on: true };
+    });
+    S().set({ lyricsError: null });
+    S().notify(`Your words are on the reel: ${lines.length} lines.`, "ok");
     cmd.refreshLyrics();
   },
 

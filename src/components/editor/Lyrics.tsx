@@ -4,7 +4,7 @@
  * reel in an animated look that follows the singing and the beats. The pieces are used by the
  * guided setup's "Song words" step and by Media & style › Text › Song lyrics.
  */
-import { ClipboardPaste, Loader2, Mic2, Move, RefreshCw, Square, X } from "lucide-react";
+import { ClipboardPaste, Loader2, Mic2, Move, RefreshCw, Square, Timer, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { bestModelSize, CAPTION_MODELS, gpuReady, type CaptionModel } from "@/lib/client/captions";
 import { cmd } from "@/lib/editor/commands";
@@ -17,6 +17,7 @@ import { LYRIC_BEAT_MOVES, LYRIC_DRIFTS, LYRIC_LOOK_IDS, LYRIC_LOOKS, LYRIC_MOTI
 import { hasIndianLetters, ROMAN_LANGUAGES } from "@/lib/engine/translit";
 import type { Project } from "@/lib/engine/types";
 import { Button, cn, Progress, Segmented, Slider, Toggle } from "@/components/ui";
+import { SearchWords, SyncWords, TapAlong } from "./LyricsSources";
 import { MyStylePreview } from "./StylePreview";
 
 /** The words that belong to the current song, or null. */
@@ -72,7 +73,7 @@ export function LyricsStatus() {
   );
 }
 
-/** Language, accuracy and the "Find the words" button, plus pasting the words instead. */
+/** The ways to get the words: search by name, paste and tap along, or let the phone listen. */
 export function LyricsFind({ big = false }: { big?: boolean }) {
   const project = useEditor((s) => s.project)!;
   const job = useEditor((s) => s.lyricsJob);
@@ -83,6 +84,8 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
   const [hasGpu, setHasGpu] = useState(false);
   const [gpu, setGpu] = useState(() => lyricsPrefs().gpu !== false);
   const [paste, setPaste] = useState(false);
+  const [tapping, setTapping] = useState(false);
+  const [listen, setListen] = useState(false);
   const [text, setText] = useState(() => (ly?.pasted ? ly.lines.map((l) => l.text).join("\n") : ""));
   useEffect(() => void bestModelSize(gpu).then(setBestSize), [gpu]);
   useEffect(() => void gpuReady().then(setHasGpu), []);
@@ -97,67 +100,20 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
   const models: CaptionModel[] = ["better", "best"];
 
   return (
-    <div className="space-y-2.5" data-lyrics-find-box>
-      <div className={cn("grid gap-2", big ? "sm:grid-cols-2" : "")}>
-        <label className="space-y-1 text-xs text-muted">
-          <span>Song language</span>
-          <select value={language} onChange={(e) => pickLanguage(e.target.value)} className="h-9 w-full rounded-md border border-line bg-panel-2 px-2 text-sm text-fg" aria-label="Song language" data-lyrics-language>
-            {CAPTION_LANGUAGES.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.id === "auto" ? "Detect (less accurate)" : l.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="space-y-1 text-xs text-muted">
-          <span>Accuracy</span>
-          <Segmented
-            className="w-full"
-            value={model}
-            onChange={(m) => {
-              setModel(m);
-              saveLyricsPrefs({ model: m });
-            }}
-            options={models.map((m) => ({
-              value: m,
-              label: m === "best" ? "Best" : "Quick",
-              title: `One-time download: ${m === "best" ? bestSize : CAPTION_MODELS[m].size}`,
-            }))}
-          />
-        </div>
-      </div>
-      {model === "best" && hasGpu && (
-        <div data-lyrics-gpu>
-          <Toggle
-            label={<span className="text-xs text-fg">Use the graphics chip (faster)</span>}
-            checked={gpu}
-            onChange={(on) => {
-              setGpu(on);
-              saveLyricsPrefs({ gpu: on });
-            }}
-          />
-          <p className="mt-0.5 text-[10px] text-faint">If your phone hangs or the screen stutters while listening, turn this off: slower, but the phone stays smooth.</p>
-        </div>
-      )}
-      <p className="text-[11px] text-faint" data-lyrics-model-note>
-        {model === "best"
-          ? `Best: the large model, good at Hindi, Telugu and other languages. One-time download (${bestSize}), then it works offline. Can take a few minutes on a phone.`
-          : `Quick: a small model (${CAPTION_MODELS.better.size}), fine for clear English singing. For other languages pick Best.`}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" size={big ? "md" : "sm"} icon={<Mic2 size={14} />} disabled={!!job} onClick={() => void cmd.findLyrics({ language, model })} data-lyrics-find>
-          {ly && !ly.pasted ? "Find the words again" : "Find the words in the song"}
-        </Button>
-        <Button size={big ? "md" : "sm"} variant="ghost" icon={<ClipboardPaste size={14} />} onClick={() => setPaste(!paste)} data-lyrics-paste-toggle>
-          Paste the words
-        </Button>
-      </div>
-      {paste && (
+    <div className="space-y-3" data-lyrics-find-box>
+      <SearchWords
+        onPlainWords={(words) => {
+          setText(words);
+          setPaste(true);
+          setTapping(false);
+        }}
+      />
+      <Button size={big ? "md" : "sm"} className="w-full" icon={<ClipboardPaste size={14} />} onClick={() => setPaste(!paste)} data-lyrics-paste-toggle>
+        Paste the words and tap along
+      </Button>
+      {paste && !tapping && (
         <div className="space-y-1.5" data-lyrics-paste>
-          <p className="text-[11px] text-faint">
-            Copy the song&rsquo;s lyrics (e.g. from Google) and paste them here, one line of the song per line. They are used exactly as you paste them
-            {ly && !ly.pasted ? ", timed to the singing the app heard" : ""}.
-          </p>
+          <p className="text-[11px] text-faint">Copy the song&rsquo;s lyrics (e.g. from Google) and paste them here, one line of the song per line. They are used exactly as you paste them.</p>
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -168,8 +124,78 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
             aria-label="The song's words"
             data-lyrics-paste-text
           />
-          <Button size="sm" variant="primary" disabled={!text.trim()} onClick={() => cmd.pasteLyrics(text)} data-lyrics-paste-use>
-            Use these words
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="primary" icon={<Timer size={13} />} disabled={!text.trim()} onClick={() => setTapping(true)} data-lyrics-tap-start>
+              Tap along to time them
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!text.trim()} onClick={() => cmd.pasteLyrics(text)} data-lyrics-paste-use>
+              Just spread them out
+            </Button>
+          </div>
+        </div>
+      )}
+      {paste && tapping && (
+        <TapAlong
+          text={text}
+          onDone={() => {
+            setTapping(false);
+            setPaste(false);
+          }}
+        />
+      )}
+      <button type="button" onClick={() => setListen(!listen)} className="text-xs font-medium text-muted hover:text-fg" data-lyrics-listen-toggle>
+        {listen ? "▾" : "▸"} Or let the phone listen to the song (slow, big download)
+      </button>
+      {listen && (
+        <div className="space-y-2.5 rounded-lg border border-line p-2.5">
+        <div className={cn("grid gap-2", big ? "sm:grid-cols-2" : "")}>
+          <label className="space-y-1 text-xs text-muted">
+            <span>Song language</span>
+            <select value={language} onChange={(e) => pickLanguage(e.target.value)} className="h-9 w-full rounded-md border border-line bg-panel-2 px-2 text-sm text-fg" aria-label="Song language" data-lyrics-language>
+              {CAPTION_LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.id === "auto" ? "Detect (less accurate)" : l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="space-y-1 text-xs text-muted">
+            <span>Accuracy</span>
+            <Segmented
+              className="w-full"
+              value={model}
+              onChange={(m) => {
+                setModel(m);
+                saveLyricsPrefs({ model: m });
+              }}
+              options={models.map((m) => ({
+                value: m,
+                label: m === "best" ? "Best" : "Quick",
+                title: `One-time download: ${m === "best" ? bestSize : CAPTION_MODELS[m].size}`,
+              }))}
+            />
+          </div>
+        </div>
+        {model === "best" && hasGpu && (
+          <div data-lyrics-gpu>
+            <Toggle
+              label={<span className="text-xs text-fg">Use the graphics chip (faster)</span>}
+              checked={gpu}
+              onChange={(on) => {
+                setGpu(on);
+                saveLyricsPrefs({ gpu: on });
+              }}
+            />
+            <p className="mt-0.5 text-[10px] text-faint">If your phone hangs or the screen stutters while listening, turn this off: slower, but the phone stays smooth.</p>
+          </div>
+        )}
+        <p className="text-[11px] text-faint" data-lyrics-model-note>
+          {model === "best"
+            ? `Best: the large model, good at Hindi, Telugu and other languages. One-time download (${bestSize}), then it works offline. Can take a few minutes on a phone.`
+            : `Quick: a small model (${CAPTION_MODELS.better.size}), fine for clear English singing. For other languages pick Best.`}
+        </p>
+          <Button size={big ? "md" : "sm"} icon={<Mic2 size={14} />} disabled={!!job} onClick={() => void cmd.findLyrics({ language, model })} data-lyrics-find>
+            {ly && !ly.pasted && !ly.library ? "Find the words again" : "Find the words in the song"}
           </Button>
         </div>
       )}
@@ -510,7 +536,7 @@ export function LyricsPanel({ big = false }: { big?: boolean }) {
       <LyricsStatus />
       {!has && !job && (
         <>
-          <p className="text-xs text-muted">{error ?? (ly ? "No singing was found. Check the language, or paste the words." : "The app listens to the song and writes down its words, with when each one is sung. Or paste them.")}</p>
+          <p className="text-xs text-muted">{error ?? (ly ? "No singing was found. Check the language, or paste the words." : "Put the song’s words on the reel, each line as it is sung.")}</p>
           <LyricsFind big={big} />
         </>
       )}
@@ -518,12 +544,13 @@ export function LyricsPanel({ big = false }: { big?: boolean }) {
         <>
           <Toggle label={<span className={cn("font-medium text-fg", big ? "text-sm" : "text-xs")}>Show the song&rsquo;s words on the reel</span>} checked={st.on} onChange={(on) => cmd.setLyricsStyle({ on })} />
           <LyricsMissPart />
+          {(ly.library || ly.pasted) && <SyncWords />}
           {st.on && <LyricsDesign big={big} />}
           <LyricsWords />
           {!job && (
             <div>
               <button type="button" onClick={() => setAgain(!again)} className="flex items-center gap-1 text-xs font-medium text-muted hover:text-fg" data-lyrics-again>
-                <RefreshCw size={12} /> Find again or paste the words
+                <RefreshCw size={12} /> Get the words another way
               </button>
               {again && (
                 <div className="mt-2">
@@ -534,7 +561,7 @@ export function LyricsPanel({ big = false }: { big?: boolean }) {
           )}
         </>
       )}
-      <p className="text-[10px] text-faint">Free speech model on your phone; your song never leaves it. Singing is harder to hear than talking: check the words before sharing.</p>
+      <p className="text-[10px] text-faint">Your song never leaves your phone. Check the words before sharing.</p>
     </div>
   );
 }
