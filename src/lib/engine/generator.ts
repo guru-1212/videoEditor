@@ -32,7 +32,8 @@ import {
 } from "./project";
 import { Rng } from "./random";
 import { matchReferenceSound } from "./reference";
-import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type StylePreset } from "./styles";
+import { averageTone, toneMatch, toneOfScore } from "./tone";
+import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { lyricClips } from "./lyrics";
 import { TRANSITIONS } from "./transitions";
@@ -254,7 +255,11 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     } else {
       // "Continue video": as much song as the videos last (all of it at most).
       const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
-      const w = chooseSongWindow(cont ? { ...project, style: { ...project.style, reelLength: Math.max(2, cont) } } : project);
+      // An exact copy left at the reel's own length gets as long as all its shots take on this song.
+      const all = !cont && style.exact && style.cues && style.recipe?.pattern && project.style.reelLength === Math.round(style.cues.duration) ? [...style.recipe.pattern.intro, ...style.recipe.pattern.main] : null;
+      const fit = all ? (all.reduce((x, y) => x + y, 0) * 60) / bpm + (project.beats[0]?.time ?? 0) : 0;
+      const len = cont ? Math.max(2, cont) : fit >= 2 ? Math.round(fit * 100) / 100 : null;
+      const w = chooseSongWindow(len ? { ...project, style: { ...project.style, reelLength: len } } : project);
       songStart = w.start;
       songEnd = w.end;
     }
@@ -310,7 +315,8 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     intensity: clamp((project.style.intensity ?? 1) * feelOf(project.style).intensity, 0.4, 1.6),
     sigTransitions: takeWeighted(style.transitions, sig.int(2, 4)),
     sigMotions: takeWeighted(style.motions, sig.int(3, 5)),
-    look: (sig.weighted(style.looks) as LookId | null) ?? "none",
+    // A copied reel grade is put on each clip (copiedTone): a look on top would colour it twice.
+    look: style.tone && project.style.autoColor !== false ? "none" : ((sig.weighted(style.looks) as LookId | null) ?? "none"),
     energyLo: percentile(values, 0.1),
     energyHi: Math.max(percentile(values, 0.95), percentile(values, 0.1) + 0.05),
     colorRef: colorReference(project, pool),
@@ -322,6 +328,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     if (ctx.cues) warnings.push("Same song as the template's reel: its cuts are copied at the same moments.");
   }
   if (ctx.cues) ctx.reveal = ctx.cues.reveal;
+  else if (style.exact && style.recipe?.pattern) ctx.reveal = patternReveal(ctx);
   else if (style.recipe) ctx.reveal = revealTime(ctx);
   return { ctx, warnings };
 }
@@ -392,6 +399,26 @@ export function revealTime(ctx: Pick<Ctx, "duration" | "beats" | "sections">): n
   const cands = (downs.length ? downs : inRange).map((b) => b.t);
   if (!cands.length) return r3(target);
   return cands.reduce((best, t) => (Math.abs(t - target) < Math.abs(best - target) ? t : best), cands[0]);
+}
+
+/**
+ * Where an exact copy changes gear on another song: simply after the intro shots, so the copy
+ * starts with the reel's first shot and every shot keeps its own move and transition. Only a
+ * "hold the first shot until the drop" reel moves it to the song's drop. Null when the reel
+ * doesn't change gear.
+ */
+function patternReveal(ctx: Pick<Ctx, "duration" | "beats" | "sections" | "style">): number | null {
+  if (ctx.style.recipe?.holdIntro) return revealTime(ctx);
+  const intro = ctx.style.recipe?.pattern?.intro ?? [];
+  if (!intro.length || ctx.beats.length < 2) return null;
+  // Counted on the song's half beats, like the cuts themselves (patternTimeline).
+  const half = Math.round(intro.reduce((a, b) => a + b, 0) * 2);
+  const i = Math.floor(half / 2);
+  const beat = ctx.beats[i];
+  const next = ctx.beats[i + 1];
+  if (!beat || (half % 2 && !next)) return null;
+  const after = half % 2 ? (beat.t + next.t) / 2 : beat.t;
+  return after < ctx.duration - 0.5 ? r3(after) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1016,6 +1043,8 @@ function chooseTransition(
   rng: Rng,
   prev: { slot: Slot; motion?: MotionPreset; transition?: TransitionType | null; halfIn: number } | null,
   slot: Slot,
+  /** The reference shot this one is an exact copy of. */
+  copied?: RefShot,
 ): TransitionSpec | null {
   const { style } = ctx;
   if (!prev) {
@@ -1028,6 +1057,8 @@ function chooseTransition(
   const prevDur = prev.slot.end - prev.slot.start;
   const dur = slot.end - slot.start;
   const minDur = Math.min(prevDur, dur);
+  // An exact copy of a reel: each shot comes in the way it did there.
+  if (copied) return refTransition(ctx, copied, prevDur - prev.halfIn, dur, slot);
   // Same song as the reference: the shot changes the way it did there.
   const cue = ctx.cues?.cuts.find((c) => Math.abs(c.t - slot.start) < 0.02);
   if (cue) return cueTransition(ctx, rng, cue.kind, prevDur - prev.halfIn, dur, slot);
@@ -1059,6 +1090,19 @@ function chooseTransition(
   d = half * 2;
   if (d < 0.12) return null;
   return { type, duration: r3(d), easing: info.easing, intensity: r3(clamp(0.7 + e * 0.5, 0.6, 1.2)) };
+}
+
+/** A copied shot's own way in, at its own length (scaled to this song's beat). */
+function refTransition(ctx: Ctx, shot: RefShot, prevRoom: number, dur: number, slot: Slot): TransitionSpec | null {
+  if (shot.transition === "cut") return null;
+  const info = TRANSITIONS[shot.transition];
+  if (!info) return null;
+  const refBpm = ctx.style.recipe?.refBpm;
+  const beat = beatPeriod(ctx, slot.start);
+  const len = shot.transitionLen ? shot.transitionLen * (ctx.cues || !refBpm ? 1 : (beat * refBpm) / 60) : info.beats * beat * ctx.style.transitionLength;
+  const half = Math.min(len / 2, dur * 0.45, prevRoom - 0.04);
+  if (half * 2 < 0.1) return null;
+  return { type: shot.transition, duration: r3(half * 2), easing: info.easing, intensity: r3(clamp(0.7 + slot.energy * 0.5, 0.6, 1.2)) };
 }
 
 /** The transition for a reference cut: a plain cut stays a cut; the rest keep their kind. */
@@ -1117,32 +1161,31 @@ function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode
 }
 
 /**
- * Templates from a reference reel: the reference shot a slot copies, by position. On the
+ * Templates from a reference reel: which reference shot a slot copies, by position. On the
  * reference's own song, the shot playing at that moment; otherwise counted from the reveal (the
  * main shots repeat after it, the intro shots end on it), or from the start without a reveal.
  * `starts` are the starts of every shot on the main row, sorted.
  */
-function refShotFor(ctx: Ctx, slot: Slot, starts: number[]): { shot: CamShot; index: number } | null {
-  const cam = ctx.style.camera;
-  if (!cam?.shots.length || ctx.project.style.copyMoves === false) return null;
-  const n = cam.shots.length;
+function refIndexFor(ctx: Ctx, slot: Slot, starts: number[]): number | null {
+  const n = ctx.style.shots?.length || ctx.style.camera?.shots.length || 0;
+  if (!n) return null;
+  const at = (k: number) => ((k % n) + n) % n;
   const mid = (slot.start + slot.end) / 2;
-  const at = (k: number) => ({ shot: cam.shots[((k % n) + n) % n], index: ((k % n) + n) % n });
   if (ctx.cues && ctx.style.cues && mid < ctx.cues.end) {
     const refT = mid - ctx.cues.shift;
     return at(ctx.style.cues.cuts.filter((c) => c.t <= refT).length);
   }
   const before = (t: number) => starts.filter((s) => s < t - 0.02).length;
   const r = ctx.reveal;
-  if (r != null && cam.reveal != null) {
+  const from = ctx.style.shotReveal ?? ctx.style.camera?.reveal ?? null;
+  if (r != null && from != null) {
     if (slot.start >= r - 0.02) {
-      const main = n - cam.reveal;
+      const main = n - from;
       const j = before(slot.start) - before(r);
-      return main > 0 ? at(cam.reveal + (j % main)) : at(j);
+      return at(main > 0 ? from + (j % main) : j);
     }
-    const intro = cam.reveal;
     const j = before(r) - before(slot.start) - 1; // 0: the shot just before the reveal
-    return intro > 0 ? at(intro - 1 - (j % intro)) : at(-1 - j);
+    return at(from > 0 ? from - 1 - (j % from) : -1 - j);
   }
   return at(before(slot.start));
 }
@@ -1194,6 +1237,24 @@ function videoTiming(ctx: Ctx, rng: Rng, asset: Asset, dur: number, energy = 0.5
   if (cursor == null || cursor + need > V) cursor = rng.range(0, Math.max(0, Math.min(V * 0.3, V - need)));
   videoCursor.set(key, cursor + need);
   return { sourceIn: r3(cursor), speed };
+}
+
+/**
+ * The colour grade of the reel a template was made from: one adjustment for the whole reel (what
+ * turns the user's average picture into the reel's), on top of evening the shots out. The same for
+ * every clip, so no photo gets a colour cast of its own.
+ */
+function copiedGrade(ctx: Pick<Ctx, "style" | "pool" | "project">): ColorAdjust | null {
+  if (!ctx.style.tone || ctx.project.style.autoColor === false) return null;
+  const from = averageTone(ctx.pool.filter((a) => a.score).map((a) => toneOfScore(a.score!)));
+  return from ? toneMatch(from, ctx.style.tone) : null;
+}
+
+function graded(own: ColorAdjust, grade: ColorAdjust | null): ColorAdjust {
+  if (!grade) return own;
+  // Evening the shots out at half strength: at full strength it undoes part of the copied colour.
+  const add = (k: "brightness" | "contrast" | "saturation" | "temperature") => r3(clamp(own[k] * 0.5 + grade[k], -0.75, 0.75));
+  return { ...own, brightness: add("brightness"), contrast: add("contrast"), saturation: add("saturation"), temperature: add("temperature"), fade: grade.fade };
 }
 
 /** Average brightness of a stretch of a video (for colour matching), when it was measured. */
@@ -1292,13 +1353,23 @@ function buildMainClips(
     const given = timings && media && timings.length === slots.length ? timings[i] : undefined;
     const timing: { sourceIn: number; speed: number; luma?: number } =
       asset.kind !== "video" ? { sourceIn: 0, speed: 1 } : given ? { ...given, luma: lumaAt(asset, given.sourceIn, dur * given.speed) } : videoTiming(ctx, mRng, asset, dur, slot.energy);
-    const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot);
+    const index = refIndexFor(ctx, slot, starts);
+    const copied = index != null && ctx.style.exact ? ctx.style.shots?.[index] : undefined;
+    const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot, copied);
     const chosen = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
     // Templates from a reel: copy the reference shot's camera move when it was measured clearly.
-    const ref = refShotFor(ctx, slot, starts);
-    // A still camera isn't copied: a photo needs some move (a video already has its own).
-    const copy = ref && ref.shot.conf >= SURE && !(ref.shot.tags.length === 1 && ref.shot.tags[0] === "still") ? ref.shot : undefined;
-    const motion: MotionPreset = copy ? "copied" : chosen;
+    const cam = index != null && ctx.project.style.copyMoves !== false ? ctx.style.camera?.shots[index] : undefined;
+    // A still camera isn't copied (a photo needs some move, a video already has its own), unless
+    // the user set it by hand.
+    const still = !!cam && cam.tags.length === 1 && cam.tags[0] === "still";
+    const copy = cam && !still && cam.conf >= SURE ? cam : undefined;
+    const motion: MotionPreset = copy ? "copied" : still && cam.set ? "none" : chosen;
+    // The reel's slow (or fast) shots, for videos.
+    if (copied?.speed && asset.kind === "video") {
+      timing.speed = copied.speed;
+      const V = asset.duration ?? 0;
+      if (V > 0) timing.sourceIn = r3(Math.max(0, Math.min(timing.sourceIn, V - 0.05 - dur * copied.speed)));
+    }
     const clip = makeClip({
       trackId: TRACK_IDS.main,
       type: "media",
@@ -1310,7 +1381,8 @@ function buildMainClips(
       volume: 0,
       fit,
       transitionIn,
-      color: matchColor(ctx.colorRef, asset, timing.luma),
+      ...(copied?.speed && copied.speed < 1 && asset.kind === "video" ? { smoothSlow: true } : {}),
+      color: graded(matchColor(ctx.colorRef, asset, timing.luma), copiedGrade(ctx)),
       look: "none",
       effects: clipEffects(ctx, mRng, slot.energy),
       label: asset.name,
@@ -1321,7 +1393,7 @@ function buildMainClips(
         section: slot.section?.label,
         energy: r3(slot.energy),
         reason: slot.sectionStart ? "section change" : undefined,
-        ...(ref ? { refShot: ref.index, refSure: ref.shot.conf } : {}),
+        ...(index != null ? { refShot: index, ...(cam ? { refSure: cam.conf } : {}) } : {}),
       },
     });
     built.push({ clip, motion, path: copy });
@@ -1630,6 +1702,30 @@ function templateClips(ctx: Ctx, main: Clip[]): Clip[] {
   );
 }
 
+/** Words put on a copied reel's shots (typed in the template's shot editor). */
+function refTextClips(ctx: Ctx, main: Clip[]): Clip[] {
+  const shots = ctx.style.shots;
+  if (!shots?.some((s) => s.text)) return [];
+  const t = ctx.style.title;
+  const y = { top: -0.36, middle: 0, bottom: 0.32 };
+  return [...main]
+    .sort((a, b) => a.start - b.start)
+    .flatMap((c) => {
+      const text = c.gen?.refShot != null ? shots[c.gen.refShot]?.text : undefined;
+      if (!text) return [];
+      return makeClip({
+        trackId: TRACK_IDS.text,
+        type: "text",
+        start: c.start,
+        duration: c.duration,
+        text: { ...BASE_TEXT, content: text.content, font: t.font, size: ctx.frameAR < 1 ? 0.055 : 0.08, weight: t.weight, animation: t.animation, uppercase: t.uppercase, letterSpacing: t.letterSpacing },
+        transform: { ...DEFAULT_TRANSFORM, y: y[text.place] },
+        label: "Reel words",
+        gen: { seed: ctx.seed, slot: -1, reason: "reel-text" },
+      });
+    });
+}
+
 /** The song's words on the reel (when turned on and found for this song). */
 function songLyricClips(ctx: Ctx): Clip[] {
   const st = ctx.project.style.lyrics;
@@ -1787,6 +1883,9 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     for (const t of templateClips(ctx, allMain)) {
       if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) extras.push(t);
     }
+    for (const t of refTextClips(ctx, allMain)) {
+      if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) extras.push(t);
+    }
     extras.push(...songLyricClips(ctx));
     const music = musicClip(ctx);
     if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
@@ -1818,6 +1917,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     for (const t of templateClips(ctx, main)) {
       if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) text.push(t);
     }
+    text.push(...refTextClips(ctx, main).filter((t) => !lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)));
     text.push(...songLyricClips(ctx));
     clips = [...keep, ...text];
   } else if (opts.mode === "section") {
@@ -1883,7 +1983,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
         fit,
         sourceIn: timing.sourceIn,
         speed: timing.speed,
-        color: reroll.media ? matchColor(ctx.colorRef, asset, timing.luma) : c.color,
+        color: reroll.media ? graded(matchColor(ctx.colorRef, asset, timing.luma), copiedGrade(ctx)) : c.color,
         transitionIn,
         effects: reroll.motion ? clipEffects(ctx, crng, slot.energy) : c.effects,
         gen: { ...(c.gen ?? { slot: idx }), seed: ctx.seed, energy: r3(slot.energy) },

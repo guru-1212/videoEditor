@@ -1,6 +1,7 @@
 import type { CameraTrack } from "./camera-motion";
 import { Rng } from "./random";
 import type { SpeedEdit } from "./speed";
+import type { Tone } from "./tone";
 import type { BuiltinStyleId, ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType, UserStyleId } from "./types";
 
 export interface StylePreset {
@@ -48,6 +49,28 @@ export interface StylePreset {
   exact?: boolean;
   /** Templates made from a reference reel: the camera move inside each of its shots, to copy. */
   camera?: CameraTrack;
+  /** Templates made from a reference reel: each of its shots, in order (copied with `exact` on). */
+  shots?: RefShot[];
+  /** Index of the first shot from the reveal (null or missing: no reveal). */
+  shotReveal?: number | null;
+  /** Templates made from a reference reel: its overall colour, matched on the user's media. */
+  tone?: Tone;
+}
+
+/** One shot of a reference reel: how it comes in, how fast it plays and any words on it. */
+export interface RefShot {
+  /** How the shot comes in ("cut": no transition). */
+  transition: TransitionType;
+  /** The transition's length, s (missing: the usual length for its kind). */
+  transitionLen?: number;
+  /** Video speed (missing: normal). */
+  speed?: number;
+  text?: ShotText;
+}
+
+export interface ShotText {
+  content: string;
+  place: "top" | "middle" | "bottom";
 }
 
 /** What a reference reel's edit looked like, moment by moment (see engine/reference.ts). */
@@ -55,7 +78,7 @@ export interface ReferenceCues {
   /** Length of the reference, s. */
   duration: number;
   /** Shot changes, s from the start, with how the shot changed and whether it was on the beat. */
-  cuts: { t: number; kind: "cut" | "whip" | "flashCut" | "dissolve" | "fadeBlack" | "fadeWhite"; onBeat: boolean }[];
+  cuts: { t: number; kind: "cut" | "whip" | "flashCut" | "dissolve" | "fadeBlack" | "fadeWhite"; onBeat: boolean; type?: TransitionType }[];
   /** Effects inside shots (flashes, zoom punches), s from the start. */
   fx: { t: number; kind: FxKind }[];
   /** Where the edit changes gear, s (null: it doesn't). */
@@ -800,7 +823,7 @@ export function fitToTempo(style: StylePreset, songBpm: number): StylePreset {
  * picked a different one by hand (anything other than "none" or another template's suggestion).
  */
 export function applyStyleChoice(
-  style: { presetId: StyleId | "auto"; textTemplate: string; custom?: StylePreset | null; autoSpeed?: boolean },
+  style: { presetId: StyleId | "auto"; textTemplate: string; custom?: StylePreset | null; autoSpeed?: boolean; reelLength?: number | "full" },
   id: StyleId | "auto",
 ): void {
   const prev = style.presetId !== "auto" ? findStyle(style.presetId, style.custom)?.textTemplate : undefined;
@@ -813,6 +836,9 @@ export function applyStyleChoice(
   style.custom = isUserStyleId(id) && next ? structuredClone(next) : null;
   if (ownChoice) return;
   style.textTemplate = next?.textTemplate || "none";
+  // A template copied from a reel starts at that reel's length (all its shots, no more).
+  const reel = id !== "auto" ? findStyle(id, style.custom)?.cues?.duration : undefined;
+  if (reel && style.reelLength != null) style.reelLength = Math.round(reel);
 }
 
 const ALL_TRANSITIONS: TransitionType[] = [

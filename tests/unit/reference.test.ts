@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildReferenceTemplate, detectEvents, HIST_BINS, matchReferenceSound, type RefFrame, type RefMusic } from "@/lib/engine/reference";
+import { buildReferenceTemplate, shotKey, detectEvents, HIST_BINS, matchReferenceSound, type RefFrame, type RefMusic } from "@/lib/engine/reference";
 import { fitToTempo, findStyle, setUserStyles, styleOf, STYLES } from "@/lib/engine/styles";
 import { generateReel, patternTimeline } from "@/lib/engine/generator";
 import { markersFromAnalysis, TRACK_IDS } from "@/lib/engine/project";
 import { Rng } from "@/lib/engine/random";
 import type { AnalysisBeat, BeatAnalysis } from "@/lib/engine/types";
-import { fakeAnalysis, fakeProject } from "../fixtures";
+import { fakeAnalysis, fakeAssets, fakeProject } from "../fixtures";
+import { toneMatch } from "@/lib/engine/tone";
+import { GRID_H, GRID_W, readTransition } from "@/lib/engine/transition-kind";
 
 /** A made-up reel: shots of different colours, cut at `cuts`, with optional white flashes. */
 function fakeScan(o: { duration: number; cuts: number[]; fps?: number; flashes?: number[]; fadeBlack?: number[]; motion?: number; seed?: string }) {
@@ -331,5 +333,103 @@ describe("the same song as the reference", () => {
     const res = generateReel(project, assets, { seed: "s", styleId: "my-o", mode: "full" });
     expect(res.warnings.join(" ")).not.toMatch(/Same song/);
     expect(res.clips.filter((c) => c.trackId === TRACK_IDS.main).length).toBeGreaterThan(5);
+  });
+});
+
+describe("copying a reel shot by shot", () => {
+  const bpm = 120;
+  const cuts = cutsFor([2, 2, 4, 2, 2, 4, 2], bpm, 1, 15);
+  const scan = () => fakeScan({ duration: 16, cuts, seed: "shots" });
+  const meta = { id: "my-shots", name: "Shots" };
+  const copyOn = (preset: ReturnType<typeof buildReferenceTemplate>["preset"]) => {
+    const { project, assets } = fakeProject({ assets: fakeAssets(0, 8), duration: 60, reelLength: Math.round(preset.cues!.duration) });
+    project.style = { ...project.style, presetId: preset.id, custom: preset };
+    const res = generateReel(project, assets, { seed: "c", styleId: preset.id, mode: "full" });
+    return { res, main: res.clips.filter((c) => c.trackId === TRACK_IDS.main).sort((a, b) => a.start - b.start) };
+  };
+
+  it("lists every shot, and keeps what the user set by hand", () => {
+    const first = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta);
+    expect(first.shots).toHaveLength(cuts.length + 1);
+    const third = first.shots[2];
+    const edited = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta, {
+      shots: { [shotKey(third.start)]: { speed: 0.5, move: "zoomIn", text: { content: "HELLO", place: "top" } } },
+    });
+    expect(edited.preset.shots![2]).toMatchObject({ speed: 0.5, text: { content: "HELLO", place: "top" } });
+    expect(edited.preset.camera!.shots[2]).toMatchObject({ tags: ["zoomIn"], set: true });
+  });
+
+  it("builds again from corrected cuts", () => {
+    const first = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta);
+    const changes = first.shots.slice(1).map((s) => ({ t: s.start, type: "cut" as const }));
+    const joined = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta, { cuts: changes.slice(1) });
+    expect(joined.shots).toHaveLength(first.shots.length - 1);
+    const spun = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta, { cuts: [{ ...changes[0], type: "spin" }, ...changes.slice(1)] });
+    expect(spun.preset.shots![1].transition).toBe("spin");
+  });
+
+  it("puts each shot's transition, speed and words on the same shot of a new reel", () => {
+    const first = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta);
+    const changes = first.shots.slice(1).map((s, i) => ({ t: s.start, type: i === 1 ? ("swipeLeft" as const) : ("cut" as const), len: 0.3 }));
+    const { preset } = buildReferenceTemplate(scan(), fakeMusic(bpm, 16), meta, {
+      cuts: changes,
+      shots: { [shotKey(first.shots[3].start)]: { speed: 0.5, text: { content: "DAY ONE", place: "bottom" } } },
+    });
+    const { res, main } = copyOn(preset);
+    expect(main[0].gen?.refShot).toBe(0);
+    expect(main[2].transitionIn?.type).toBe("swipeLeft");
+    expect(main[1].transitionIn).toBeNull();
+    expect(main[3].speed).toBe(0.5);
+    expect(main[2].speed).toBe(1);
+    const words = res.clips.find((c) => c.trackId === TRACK_IDS.text && c.text?.content === "DAY ONE")!;
+    expect(words.start).toBeCloseTo(main[3].start, 2);
+    expect(words.transform.y).toBeGreaterThan(0.2);
+  });
+});
+
+describe("copying a reel's colour", () => {
+  const plain = { y: 0.5, sd: 0.2, sat: 0.5, r: 0.5, g: 0.5, b: 0.5 };
+  it("leaves a picture alone that already matches", () => {
+    const c = toneMatch(plain, plain);
+    expect([c.brightness, c.contrast, c.saturation, c.temperature, c.fade]).toEqual([0, 0, 0, 0, 0]);
+  });
+  it("warms and mutes towards a warm, muted reel", () => {
+    const c = toneMatch(plain, { ...plain, sat: 0.3, r: 0.58, b: 0.4 });
+    expect(c.temperature).toBeGreaterThan(0.2);
+    expect(c.saturation).toBeLessThan(-0.2);
+  });
+});
+
+describe("telling transitions apart", () => {
+  // Two different pictures, and what each transition shows between them.
+  const picture = (seed: number) => Array.from({ length: GRID_W * GRID_H * 3 }, (_, i) => ((i * seed * 37 + (i % 11) * seed * 53) % 251));
+  const A = picture(3);
+  const B = picture(7);
+  const at = (g: number[], x: number, y: number, c: number) => g[(y * GRID_W + x) * 3 + c];
+  const frames = (between: (p: number, x: number, y: number, c: number) => number) =>
+    Array.from({ length: 30 }, (_, i) => {
+      const p = Math.max(0, Math.min(1, (i - 10) / 9));
+      const grid = Array.from({ length: GRID_W * GRID_H * 3 }, (_, k) => {
+        const [x, y, c] = [Math.floor(k / 3) % GRID_W, Math.floor(k / 3 / GRID_W), k % 3];
+        return p <= 0 ? at(A, x, y, c) : p >= 1 ? at(B, x, y, c) : between(p, x, y, c);
+      });
+      return { t: i / 30, grid };
+    });
+  const read = (f: ReturnType<typeof frames>) => readTransition(f, 0.48, 0, 1)?.type;
+
+  it("reads a fade, a wipe and a push, with their direction", () => {
+    expect(read(frames((p, x, y, c) => at(A, x, y, c) * (1 - p) + at(B, x, y, c) * p))).toBe("crossfade");
+    expect(read(frames((p, x, y, c) => (x < GRID_W * p ? at(B, x, y, c) : at(A, x, y, c))))).toBe("swipeRight");
+    expect(
+      read(
+        frames((p, x, y, c) => {
+          const s = Math.round(p * GRID_H);
+          return y + s < GRID_H ? at(A, x, y + s, c) : at(B, x, y + s - GRID_H, c);
+        }),
+      ),
+    ).toBe("pushUp");
+  });
+  it("leaves a hard cut as a cut", () => {
+    expect(read(frames((p, x, y, c) => at(p < 0.5 ? A : B, x, y, c)))).toBeUndefined();
   });
 });

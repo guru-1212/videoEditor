@@ -18,6 +18,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.37",
+    title: "Closer copies of a reel, and a shot editor to fix them",
+    items: [
+      {
+        id: "37-closer-copy",
+        title: "A reel is copied more closely",
+        what: "The scan now tells transitions apart (fade, wipe, push, slide, zoom, spin and their direction), sees slow motion in shots where the camera holds still, and copies the reel’s colour. With your own song each shot keeps its own camera move and transition, in the reel’s order, and the reel is made long enough for all of them. Make the template again from the reel to get this: templates saved earlier stay as they were.",
+        test: [
+          "Templates › Make a template from a reel › pick a reel with a few different transitions.",
+          "Use it with your own song and photos: the transitions and moves come in the same order as the reel.",
+          "Turn “Copy the reel’s colour” off and on: the colour of your copy changes.",
+        ],
+        help: "shot-editor",
+      },
+      {
+        id: "37-shot-editor",
+        title: "Play both side by side and fix any shot",
+        what: "After the scan the original reel and your copy play together. Under them is every shot: tap one to change how it comes in, its camera move, slow or fast video, the words on it and where the cut falls, or add or remove a cut.",
+        test: [
+          "After the scan tap “Play both” and compare.",
+          "Tap a shot, type words and pick Top: they appear on your copy.",
+          "Change “Comes in with”, then “Add a cut here” and “Remove this cut”.",
+          "Tap “Save template” and use it: your changes are in the reel.",
+        ],
+        help: "shot-editor",
+      },
+    ],
+  },
+  {
     version: "1.0.36",
     title: "Post to Facebook, YouTube, WhatsApp Status and Instagram",
     items: [

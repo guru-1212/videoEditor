@@ -1,3 +1,4 @@
+import { toneOfRgb } from "../engine/tone";
 import type { AssetScore } from "../engine/types";
 
 /**
@@ -86,6 +87,7 @@ export function scoreRgb(rgb: Buffer | Uint8Array, w: number, h: number): AssetS
   return {
     sharpness: round(sharpness),
     brightness: round(brightness),
+    tone: toneOfRgb(rgb),
     colorfulness: round(colorNorm),
     focusX: round(focusX),
     focusY: round(focusY),

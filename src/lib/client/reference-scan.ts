@@ -5,6 +5,7 @@
  * the beat analyzer on its sound. engine/reference.ts turns that into a template.
  */
 import { estimateStep, lumaOf, motionSize, NO_STEP } from "@/lib/engine/camera-motion";
+import { GRID_H, GRID_W } from "@/lib/engine/transition-kind";
 import { detectEvents, HIST_BINS, histDistance, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
 import { analyzeInBackground } from "@/lib/local/analyze-runner";
 import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/local/media";
@@ -250,6 +251,7 @@ class FrameMeter {
   readonly frames: RefFrame[] = [];
   private readonly ctx: CanvasRenderingContext2D;
   private prev: Float32Array | null = null;
+  private readonly diffs: Float32Array;
   /** Larger grey frames for the camera moves (zoom, pan, turn, shake). */
   private readonly mctx: CanvasRenderingContext2D;
   private mPrev: { t: number; lum: Float32Array } | null = null;
@@ -263,6 +265,7 @@ class FrameMeter {
     c.width = w;
     c.height = h;
     this.ctx = c.getContext("2d", { willReadFrequently: true })!;
+    this.diffs = new Float32Array(w * h);
     const mc = document.createElement("canvas");
     mc.width = m.w;
     mc.height = m.h;
@@ -336,9 +339,17 @@ class FrameMeter {
       hist[(Math.min(3, (r * 4) | 0) << 4) | (Math.min(3, (g * 4) | 0) << 2) | Math.min(3, (b * 4) | 0)]++;
     }
     let diff = 0;
+    let peak = 0;
     if (this.prev) {
-      for (let i = 0; i < n; i++) diff += Math.abs(lum[i] - this.prev[i]);
+      for (let i = 0; i < n; i++) {
+        const v = Math.abs(lum[i] - this.prev[i]);
+        this.diffs[i] = v;
+        diff += v;
+      }
       diff /= n;
+      // The part of the picture that changed most: a repeated frame has none.
+      this.diffs.sort();
+      peak = this.diffs[Math.floor(n * 0.96)];
     }
     this.prev = lum;
     // Cinema bars: the top and bottom eighths black while the middle isn't.
@@ -352,6 +363,26 @@ class FrameMeter {
     const bottom = rowsMean(h - band, h);
     const middle = rowsMean(band, h - band);
     const meanY = sy / n;
+    // Fine detail (lost in motion blur), the darkest level (lifted blacks) and a small colour grid
+    // (to tell transitions apart).
+    let edge = 0;
+    for (let yy = 0; yy < h; yy++) for (let x = 1; x < w; x++) edge += Math.abs(lum[yy * w + x] - lum[yy * w + x - 1]);
+    edge /= h * (w - 1);
+    const low = lum.slice().sort()[Math.floor(n * 0.03)];
+    const grid = new Array<number>(GRID_W * GRID_H * 3).fill(0);
+    for (let gy = 0; gy < GRID_H; gy++) {
+      const y0 = Math.floor((gy * h) / GRID_H);
+      const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * h) / GRID_H));
+      for (let gx = 0; gx < GRID_W; gx++) {
+        const x0 = Math.floor((gx * w) / GRID_W);
+        const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * w) / GRID_W));
+        for (let c = 0; c < 3; c++) {
+          let sum = 0;
+          for (let yy = y0; yy < y1; yy++) for (let x = x0; x < x1; x++) sum += d[(yy * w + x) * 4 + c];
+          grid[(gy * GRID_W + gx) * 3 + c] = Math.round(sum / ((y1 - y0) * (x1 - x0)));
+        }
+      }
+    }
     const cam = this.motion(v, t);
     this.frames.push({
       ...(cam ? { cam } : {}),
@@ -363,6 +394,10 @@ class FrameMeter {
       b: sb / n,
       sat: ss / n,
       diff,
+      peak,
+      edge,
+      low,
+      grid,
       bars: top < 0.05 && bottom < 0.05 && middle > 0.12 ? 1 : 0,
       hist: hist.map((c) => c / n),
     });

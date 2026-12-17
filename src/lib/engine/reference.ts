@@ -10,8 +10,10 @@
  * on the reveal, beat effects), so it re-fits any song: see CutRecipe and fitToTempo in styles.ts.
  */
 import type { BeatAnalysis, FxKind, LookId, MotionPreset, TransitionType } from "./types";
-import type { CutRecipe, ReferenceCues, StylePreset } from "./styles";
-import { moveCounts, SURE, toCamShot, trackShot, type CamStep, type CameraTrack, type MoveTag } from "./camera-motion";
+import type { Tone } from "./tone";
+import { gridDistance, readTransition } from "./transition-kind";
+import type { CutRecipe, ReferenceCues, RefShot, ShotText, StylePreset } from "./styles";
+import { moveCounts, moveShot, SURE, toCamShot, trackShot, type CamStep, type CameraTrack, type MoveTag } from "./camera-motion";
 
 /** Colour histogram size: 4 levels each of R, G and B. */
 export const HIST_BINS = 64;
@@ -35,6 +37,14 @@ export interface RefFrame {
   bars: number;
   /** Colour histogram, HIST_BINS bins summing to 1. */
   hist: number[];
+  /** Change of the part that changed most since the previous frame (missing: an older scan). */
+  peak?: number;
+  /** Fine detail: mean brightness step between neighbouring pixels. */
+  edge?: number;
+  /** The darkest level (3% of the picture is darker). */
+  low?: number;
+  /** GRID_W×GRID_H colour cells, to tell transitions apart. */
+  grid?: number[];
   /** Camera move since the last frame measured for motion (absent: not measured). */
   cam?: CamStep;
 }
@@ -65,6 +75,44 @@ export interface RefEvent {
   t: number;
   kind: RefEventKind;
   strength: number;
+  /** Which transition it is (missing: a plain cut, or one that couldn't be told). */
+  type?: TransitionType;
+  /** The transition's length, s. */
+  len?: number;
+}
+
+/** A shot change as the user can correct it. */
+export interface RefChange {
+  t: number;
+  type: TransitionType;
+  len?: number;
+}
+
+/** What the user set by hand for the shot starting at a time (ms, see shotKey). */
+export interface ShotEdit {
+  speed?: number;
+  move?: MoveTag;
+  text?: ShotText;
+}
+
+export interface TemplateEdits {
+  /** The shot changes, replacing the detected ones. */
+  cuts?: RefChange[];
+  shots?: Record<number, ShotEdit>;
+}
+
+export const shotKey = (start: number) => Math.round(start * 1000);
+
+/** One shot of the reference, as the review screen lists it. */
+export interface ShotInfo {
+  start: number;
+  end: number;
+  transition: TransitionType;
+  speed: number;
+  moves: MoveTag[];
+  /** The move was measured clearly (or set by hand). */
+  sure: boolean;
+  text: ShotText | null;
 }
 
 export const SHOT_CHANGES: RefEventKind[] = ["cut", "whip", "flashCut", "dissolve", "fadeBlack", "fadeWhite"];
@@ -105,6 +153,7 @@ export interface ReferenceTemplate {
   preset: StylePreset;
   report: ReferenceReport;
   events: RefEvent[];
+  shots: ShotInfo[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -591,11 +640,92 @@ function gearChange(lengths: number[]): number | null {
   return Math.abs(Math.log(ratio)) >= Math.log(1.7) ? best : null;
 }
 
-export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, meta: { id: string; name: string; source?: string }): ReferenceTemplate {
+const TRANSITION_KIND: Partial<Record<TransitionType, RefEventKind>> = { crossfade: "dissolve", flash: "flashCut", fadeBlack: "fadeBlack", fadeWhite: "fadeWhite", whipLeft: "whip", whipRight: "whip" };
+const KIND_TRANSITION: Partial<Record<RefEventKind, TransitionType>> = { dissolve: "crossfade", flashCut: "flash", fadeBlack: "fadeBlack", fadeWhite: "fadeWhite", whip: "whipLeft" };
+
+/** Name each shot change's transition, and find the gradual ones the colour jumps missed. */
+export function readChanges(frames: RefFrame[], events: RefEvent[], duration: number): RefEvent[] {
+  if (!frames.some((f) => f.grid)) return events;
+  const found = events.filter((e) => SHOT_CHANGES.includes(e.kind)).sort((a, b) => a.t - b.t);
+  // Gradual changes without any jump: a clearly different picture half a second later.
+  const at = (t: number) => frames[idxAt(frames, t)];
+  for (let t = 0.4; t < duration - 0.4; t += 0.1) {
+    if (found.some((e) => Math.abs(e.t - t) < 0.55)) continue;
+    const a = at(t - 0.3);
+    const b = at(t + 0.3);
+    if (!a.grid || !b.grid || gridDistance(a.grid, b.grid) < 22 || histDistance(a.hist, b.hist) < 0.3) continue;
+    const read = readTransition(frames, t, t - 0.4, t + 0.4);
+    if (read && Math.abs(read.t - t) < 0.15) found.push({ t: read.t, kind: TRANSITION_KIND[read.type] ?? "cut", strength: 1, type: read.type, len: read.len });
+  }
+  found.sort((a, b) => a.t - b.t);
+  const changes: RefEvent[] = [];
+  found.forEach((e, k) => {
+    // Look between the neighbouring changes only, at a few window positions: the colour jump that
+    // was found isn't always the middle of the transition.
+    const prev = changes[changes.length - 1];
+    const from = prev ? prev.t + Math.max(0.06, (prev.len ?? 0) / 2) : 0;
+    const to = k + 1 < found.length ? found[k + 1].t - Math.min(0.22, (found[k + 1].t - e.t) / 2) : duration;
+    let read = e.type ? null : readTransition(frames, e.t, from, to);
+    if (!e.type) {
+      for (const [shift, reach] of [[-0.16, 0.34], [0.16, 0.34], [0, 0.45]]) {
+        const other = readTransition(frames, e.t + shift, from, to, reach);
+        if (other && (!read || other.left < read.left - 0.04)) read = other;
+      }
+    }
+    let next = e;
+    if (read && Math.abs(read.t - e.t) < 0.32) {
+      // A short burst of white is a flash; a slow one is a fade through white.
+      const white = e.kind === "flashCut" || read.type === "fadeWhite";
+      const type: TransitionType = white ? (read.len <= 0.27 ? "flash" : "fadeWhite") : read.type;
+      next = { t: read.t, kind: TRANSITION_KIND[type] ?? "cut", strength: e.strength, type, len: read.len };
+    }
+    // Two jumps inside one transition are one change.
+    if (prev && next.t - prev.t < Math.max(0.18, ((prev.len ?? 0) + (next.len ?? 0)) / 2 - 0.1)) {
+      if (!prev.type && next.type) changes[changes.length - 1] = next;
+    } else changes.push(next);
+  });
+  // Jolts inside a transition are part of it, not effects of their own.
+  const rest = events.filter((e) => !SHOT_CHANGES.includes(e.kind) && !changes.some((c) => Math.abs(c.t - e.t) < (c.len ?? 0) / 2 + 0.12));
+  return [...changes, ...rest].sort((a, b) => a.t - b.t);
+}
+
+/**
+ * Was the shot's video slowed down? Slow motion without made-up in-between frames repeats each
+ * frame, so every second one barely differs. Only visible while the camera holds still.
+ */
+export function shotSpeed(frames: RefFrame[], from: number, to: number): number {
+  const v = frames.filter((f) => f.t > from && f.t < to && f.peak != null).map((f) => f.peak!);
+  if (v.length < 10) return 1;
+  if (quantile(v, 0.8) < 0.0015) return 1; // nothing moves enough to tell
+  // A repeat stands out against the frames right around it, not against the whole shot (a zoom
+  // that slows down is not slow motion).
+  let repeats = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] < Math.max(...v.slice(Math.max(0, i - 2), i + 3)) * 0.3) repeats++;
+  const share = repeats / v.length;
+  return share >= 0.3 && share <= 0.75 ? 0.5 : 1;
+}
+
+/** The reel's overall colour, from the frames that aren't a flash or a fade. */
+function measureTone(frames: RefFrame[]): Tone {
+  const normal = frames.filter((f) => f.y > BLACK + 0.03 && f.y < WHITE - 0.03);
+  const fs = normal.length ? normal : frames;
+  const m = (get: (f: RefFrame) => number) => Math.round(mean(fs.map(get)) * 1000) / 1000;
+  return { y: m((f) => f.y), sd: m((f) => f.ySd), sat: m((f) => f.sat), r: m((f) => f.r), g: m((f) => f.g), b: m((f) => f.b), ...(fs.every((f) => f.low != null) ? { low: m((f) => f.low!) } : {}) };
+}
+
+const measuredEvents = new WeakMap<ReferenceScan, RefEvent[]>();
+
+export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, meta: { id: string; name: string; source?: string }, edits: TemplateEdits = {}): ReferenceTemplate {
   const warnings: string[] = [];
   const frames = scan.frames.filter((f) => f.t >= 0 && f.t <= scan.duration + 0.1).sort((a, b) => a.t - b.t);
   if (frames.length < 10) throw new Error("Couldn't read enough of the video to measure it. Try another file.");
-  const events = detectEvents(frames);
+  // Reading the reel is the slow part and corrections don't change it: kept for the next rebuild.
+  let events = measuredEvents.get(scan);
+  if (!events) measuredEvents.set(scan, (events = readChanges(frames, detectEvents(frames), scan.duration)));
+  if (edits.cuts) {
+    const byHand: RefEvent[] = edits.cuts.map((c) => ({ t: c.t, kind: TRANSITION_KIND[c.type] ?? "cut", strength: 1, ...(c.type !== "cut" ? { type: c.type, len: c.len } : {}) }));
+    events = [...byHand, ...events.filter((e) => !SHOT_CHANGES.includes(e.kind))].sort((a, b) => a.t - b.t);
+  }
   const changes = events.filter((e) => SHOT_CHANGES.includes(e.kind) && e.t > 0.15 && e.t < scan.duration - 0.15);
   const flashes = events.filter((e) => e.kind === "flash");
   const punches = events.filter((e) => e.kind === "punch");
@@ -604,7 +734,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
   const shots: Shot[] = [];
   for (let k = 0; k + 1 < bounds.length; k++) if (bounds[k + 1] - bounds[k] > 0.05) shots.push({ start: bounds[k], end: bounds[k + 1] });
   if (shots.length < 2) warnings.push("Only one shot was found: the template keeps long shots.");
-  // The last shot is usually cut short by the end of the video: leave it out of the timing.
+  // The last shot is often cut short by the end of the video: leave it out of the timing.
   const timed = shots.length > 2 ? shots.slice(0, -1) : shots;
   const secs = timed.map((s) => s.end - s.start);
 
@@ -679,9 +809,13 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     const intro: [number, number] = holdIntro ? [Math.max(4, toStep(lens[0] * 0.5)), Math.max(8, toStep(lens[0]))] : introLens.length ? range(introLens) : main;
     // Shot for shot: before the reveal (ending on it) and from it (repeated to the end).
     const cap = (v: number[]) => v.slice(0, 96);
+    // When the video ends on a beat, the last shot is whole: the copy includes it.
+    const last = shots.length > 2 ? shots[shots.length - 1] : null;
+    const lastBeats = last ? beatPosition(beats, lagged(last.end)) - qPos(last.start) : 0;
+    const all = last && lastBeats >= 0.9 && Math.abs(lastBeats - Math.round(lastBeats)) < 0.12 ? [...lens, Math.round(lastBeats)] : lens;
     const pattern =
-      revealIdx != null ? { intro: cap(holdIntro ? [lens[0]] : lens.slice(0, revealIdx)), main: cap(lens.slice(revealIdx)) } : { intro: [], main: cap(lens) };
-    if (!pattern.main.length) pattern.main = cap(lens);
+      revealIdx != null ? { intro: cap(holdIntro ? [all[0]] : all.slice(0, revealIdx)), main: cap(all.slice(revealIdx)) } : { intro: [], main: cap(all) };
+    if (!pattern.main.length) pattern.main = cap(all);
     recipe = {
       intro,
       main,
@@ -697,7 +831,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
   const ms = (t: number) => Math.round(lagged(t) * 1000) / 1000;
   const cues: ReferenceCues = {
     duration: r2(scan.duration),
-    cuts: changes.map((e) => ({ t: ms(e.t), kind: e.kind as ReferenceCues["cuts"][number]["kind"], onBeat: isOnBeat(e.t, true) })),
+    cuts: changes.map((e) => ({ t: ms(e.t), kind: e.kind as ReferenceCues["cuts"][number]["kind"], onBeat: isOnBeat(e.t, true), ...(e.type ? { type: e.type } : {}) })),
     fx: [...flashes.map((e) => ({ t: ms(e.t), kind: "flash" as FxKind })), ...punches.map((e) => ({ t: ms(e.t), kind: "zoomPunch" as FxKind }))].sort((a, b) => a.t - b.t),
     reveal: reveal == null ? null : ms(reveal),
     hop: music?.energy.hop ?? 0.1,
@@ -742,9 +876,24 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
 
   // Camera moves inside each shot (zoom, pan, turn, shake), to copy onto the user's photos.
   const measured = frames.some((f) => f.cam);
-  const camShots = measured ? shots.map((s) => toCamShot(trackShot(frames, s.start, s.end, scan.aspect ?? 9 / 16))) : [];
+  // Each shot is measured between its transitions.
+  const change = (t: number) => changes.find((e) => Math.abs(e.t - t) < 0.001);
+  const inner = (s: Shot): [number, number] => [s.start + (change(s.start)?.len ?? 0) / 2, s.end - (change(s.end)?.len ?? 0) / 2];
+  const camShots = measured ? shots.map((s) => toCamShot(trackShot(frames, ...inner(s), scan.aspect ?? 9 / 16))) : [];
+  // What the user set by hand wins over what was measured.
+  const set = shots.map((s) => edits.shots?.[shotKey(s.start)] ?? {});
+  set.forEach((e, k) => {
+    if (e.move) camShots[k] = moveShot(e.move, shots[k].end - shots[k].start);
+  });
+  for (let k = 0; k < shots.length; k++) camShots[k] ??= moveShot("still", shots[k].end - shots[k].start, false);
+  const speeds = shots.map((s, k) => set[k].speed ?? shotSpeed(frames, inner(s)[0] + 0.05, inner(s)[1] - 0.05));
+  const refShots: RefShot[] = shots.map((s, k) => {
+    const e = change(s.start);
+    const type: TransitionType = e ? (e.type ?? KIND_TRANSITION[e.kind] ?? "cut") : "cut";
+    return { transition: type, ...(e?.len && type !== "cut" ? { transitionLen: e.len } : {}), ...(speeds[k] !== 1 ? { speed: speeds[k] } : {}), ...(set[k].text?.content.trim() ? { text: set[k].text } : {}) };
+  });
   const camera: CameraTrack | undefined =
-    camShots.some((c) => c.conf >= SURE && !(c.tags.length === 1 && c.tags[0] === "still")) ? { shots: camShots, reveal: revealIdx } : undefined;
+    camShots.some((c) => c.set || (c.conf >= SURE && !(c.tags.length === 1 && c.tags[0] === "still"))) ? { shots: camShots, reveal: revealIdx } : undefined;
   if (measured && camShots.length && !camera) warnings.push("No clear camera moves inside the shots: your photos get moves that match its pace.");
 
   const pic = measurePicture(frames);
@@ -801,6 +950,9 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     cues,
     exact: true,
     ...(camera ? { camera } : {}),
+    shots: refShots,
+    shotReveal: revealIdx,
+    tone: measureTone(frames),
   };
 
   const transitionsCount: Partial<Record<RefEventKind, number>> = {};
@@ -827,7 +979,16 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     moves: measured ? moveCounts(camShots) : null,
     warnings,
   };
-  return { preset, report, events };
+  const list: ShotInfo[] = shots.map((s, k) => ({
+    start: s.start,
+    end: s.end,
+    transition: refShots[k].transition,
+    speed: speeds[k],
+    moves: camShots[k].tags,
+    sure: !!camShots[k].set || camShots[k].conf >= SURE,
+    text: set[k].text ?? null,
+  }));
+  return { preset, report, events, shots: list };
 }
 
 /** "every beat", "every half beat", "every 2 beats", "every ½–1 beats". */

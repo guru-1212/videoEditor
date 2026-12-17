@@ -9,6 +9,8 @@ import type { MoveTag, PathKey } from "./camera-motion";
 import type { StabData } from "./stabilize";
 import type { StylePreset } from "./styles";
 
+import type { Tone } from "./tone";
+
 export const SCHEMA_VERSION = 1;
 
 /* ------------------------------------------------------------------ */
@@ -491,6 +493,8 @@ export interface AssetScore {
   focusY: number;
   overall: number; // 0..1
   dominant: string; // hex colour
+  /** Overall colour, for copying a reference reel's grade. Missing on media added before. */
+  tone?: Tone;
 }
 
 /**

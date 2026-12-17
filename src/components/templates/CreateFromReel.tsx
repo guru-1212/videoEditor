@@ -4,14 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { downloadLink, findLink, linkDownloadAvailable, useLinkDownloads } from "@/lib/client/link-download";
 import { scanReference } from "@/lib/client/reference-scan";
 import { newUserStyleId, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
-import { MOVE_LABELS, moveText, SURE, type CamShot, type MoveTag } from "@/lib/engine/camera-motion";
+import { MOVE_LABELS, type MoveTag } from "@/lib/engine/camera-motion";
 import { LOOKS } from "@/lib/engine/looks";
-import { buildReferenceTemplate, everyBeats, patternText, type ReferenceReport } from "@/lib/engine/reference";
+import { buildReferenceTemplate, everyBeats, patternText, type ReferenceReport, type ReferenceScan, type RefMusic, type ShotInfo, type TemplateEdits } from "@/lib/engine/reference";
 import { styleScene } from "@/lib/client/demo";
 import type { CutRecipe, StylePreset } from "@/lib/engine/styles";
 import type { UserStyleId } from "@/lib/engine/types";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
-import { Button, cn, Field, Modal, Progress, Segmented, TextInput } from "@/components/ui";
+import { ShotEditor } from "@/components/templates/ShotEditor";
+import { Button, Field, Modal, Progress, Segmented, TextInput, Toggle } from "@/components/ui";
 
 /** How a template cuts, in words. */
 export function recipeLabel(r: CutRecipe): string {
@@ -45,6 +46,15 @@ interface Draft {
   thumb: string | null;
   source: UserTemplate["source"];
   warnings: string[];
+  /** What was measured, to build the template again after a correction. */
+  scan: ReferenceScan;
+  music: RefMusic;
+  shots: ShotInfo[];
+  edits: TemplateEdits;
+  /** The reference reel, to play next to the copy. */
+  video: string;
+  /** Copy the reel's colour onto the user's media. */
+  colour: boolean;
 }
 
 const shortLink = (url: string) => {
@@ -78,8 +88,15 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
   const add = useUserTemplates((s) => s.add);
   const count = useUserTemplates((s) => s.templates.length);
   const canLink = useLinkDownloads();
+  /** Frees the reference reel once the review is over. */
+  const release = useRef<(() => void) | null>(null);
+  const free = () => {
+    release.current?.();
+    release.current = null;
+  };
 
   const reset = () => {
+    free();
     abort.current?.abort();
     abort.current = null;
     setPhase("pick");
@@ -89,6 +106,7 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
   };
 
   const run = async (src: { kind: "link"; url: string } | { kind: "video"; file: File }) => {
+    free();
     abort.current?.abort();
     const ac = new AbortController();
     abort.current = ac;
@@ -116,7 +134,14 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
       const scan = await scanReference(video, audio, (f, msg) => setProgress({ f: base + f * (1 - base), msg }), ac.signal, mount.current);
       const id = newUserStyleId();
       const built = buildReferenceTemplate(scan.scan, scan.music, { id, name: niceName(title, `My template ${count + 1}`), source: label });
-      setDraft({ preset: { ...built.preset, id }, report: built.report, thumb: scan.thumb, source: { kind: src.kind, label }, warnings: [...scan.warnings, ...built.report.warnings] });
+      const url = URL.createObjectURL(video);
+      const done = cleanup;
+      cleanup = () => {};
+      release.current = () => {
+        URL.revokeObjectURL(url);
+        done();
+      };
+      setDraft({ preset: { ...built.preset, id }, report: built.report, thumb: scan.thumb, source: { kind: src.kind, label }, warnings: [...scan.warnings, ...built.report.warnings], scan: scan.scan, music: scan.music, shots: built.shots, edits: {}, video: url, colour: true });
       setName(built.preset.name);
       setPhase("review");
     } catch (e) {
@@ -155,10 +180,19 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
   const save = () => {
     if (!draft) return;
     const preset = { ...draft.preset, name: name.trim() || draft.preset.name };
+    if (!draft.colour) delete preset.tone;
     add({ preset, createdAt: new Date().toISOString(), source: draft.source, thumb: draft.thumb, report: draft.report });
     onSaved?.(preset.id);
     reset();
     onOpenChange(false);
+  };
+
+  /** Build the template again with what the user corrected. */
+  const correct = (edits: TemplateEdits) => {
+    if (!draft) return;
+    const { id, exact } = draft.preset;
+    const built = buildReferenceTemplate(draft.scan, draft.music, { id, name: draft.preset.name, source: draft.source.label }, edits);
+    setDraft({ ...draft, edits, preset: { ...built.preset, id, exact }, report: built.report, shots: built.shots });
   };
 
   const close = (o: boolean) => {
@@ -273,7 +307,7 @@ export function CreateFromReel({ open, onOpenChange, initialLink, onSaved }: { o
           </div>
         )}
 
-        {phase === "review" && draft && <Review draft={draft} name={name} onName={setName} onExact={(exact) => setDraft({ ...draft, preset: { ...draft.preset, exact } })} />}
+        {phase === "review" && draft && <Review draft={draft} name={name} onName={setName} onExact={(exact) => setDraft({ ...draft, preset: { ...draft.preset, exact } })} onEdits={correct} onColour={(colour) => setDraft({ ...draft, colour })} />}
       </div>
     </Modal>
   );
@@ -290,25 +324,7 @@ function movesSummary(m: ReferenceReport["moves"] | undefined): string {
   return `${m.sure} of ${m.total} shots read clearly${parts.length ? `: ${parts.join(", ")}` : " (camera still)"} · copied onto your photos`;
 }
 
-/** Each shot's move, to check what was found. Grey: not sure (that shot gets a similar move instead). */
-function ShotMoves({ shots }: { shots: CamShot[] }) {
-  return (
-    <details className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs" data-testid="shot-moves">
-      <summary className="cursor-pointer text-muted">Camera move in each shot</summary>
-      <ol className="mt-2 space-y-1">
-        {shots.map((s, i) => (
-          <li key={i} data-shot-move={i} data-sure={s.conf >= SURE ? "1" : "0"} className={cn("flex gap-2", s.conf < SURE && "text-faint")}>
-            <span className="w-5 shrink-0 text-right text-faint">{i + 1}</span>
-            <span className="min-w-0 flex-1">{moveText(s.tags)}</span>
-            <span className="shrink-0 text-right tabular-nums">{s.conf >= SURE ? `${Math.round(s.conf * 100)}%` : s.why === "short" ? "not sure: short shot" : s.why === "unclear" ? "not sure: busy picture" : "not sure"}</span>
-          </li>
-        ))}
-      </ol>
-    </details>
-  );
-}
-
-function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; onName: (v: string) => void; onExact: (v: boolean) => void }) {
+function Review({ draft, name, onName, onExact, onEdits, onColour }: { draft: Draft; name: string; onName: (v: string) => void; onExact: (v: boolean) => void; onEdits: (e: TemplateEdits) => void; onColour: (v: boolean) => void }) {
   const { report: r, preset } = draft;
   const fx: string[] = [];
   const n = (k: keyof ReferenceReport["transitions"]) => r.transitions[k] ?? 0;
@@ -348,7 +364,7 @@ function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; 
               <span className="min-w-0 truncate">From {draft.source.label}</span>
             </div>
           )}
-          <p className="text-[11px] leading-relaxed text-muted">The preview shows sample photos. With the reel’s own song, the cuts land at the same moments. With another song, they follow its beats and the change lands on its drop.</p>
+          <p className="text-[11px] leading-relaxed text-muted">The preview shows sample photos. With the reel’s own song, the cuts land at the same moments. With another song, the same shots follow its beats, in the reel’s order.</p>
         </div>
       </div>
       <div className="space-y-2 rounded-lg border border-line bg-panel-2 p-3">
@@ -368,7 +384,8 @@ function Review({ draft, name, onName, onExact }: { draft: Draft; name: string; 
             : "Shots of about the same length, chosen to fit your song’s loud and quiet parts."}
         </p>
       </div>
-      {preset.camera && <ShotMoves shots={preset.camera.shots} />}
+      <Toggle label="Copy the reel’s colour onto your photos and videos" checked={draft.colour} onChange={onColour} />
+      {preset.exact !== false && <ShotEditor video={draft.video} preset={draft.colour ? preset : { ...preset, tone: undefined }} music={draft.music} duration={r.duration} shots={draft.shots} edits={draft.edits} onEdits={onEdits} />}
       {draft.warnings.length > 0 && (
         <ul className="space-y-1 text-[11px] text-amber-300">
           {draft.warnings.map((w) => (

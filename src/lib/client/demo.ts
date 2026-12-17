@@ -7,10 +7,12 @@ import { SurfacePool } from "@/lib/engine/canvas";
 import { renderFrame, type RenderEnv } from "@/lib/engine/compositor";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
 import { generateReel } from "@/lib/engine/generator";
-import { createProject, defaultTracks, makeClip, TRACK_IDS } from "@/lib/engine/project";
+import { createProject, defaultTracks, makeClip, markersFromAnalysis, TRACK_IDS } from "@/lib/engine/project";
+import type { RefMusic } from "@/lib/engine/reference";
+import { toneOfRgb } from "@/lib/engine/tone";
 import { Rng } from "@/lib/engine/random";
 import { findStyle, isUserStyleId, type StylePreset } from "@/lib/engine/styles";
-import type { Asset, Clip, ClipEffectType, FxSpec, LightSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
+import type { Asset, BeatAnalysis, Clip, ClipEffectType, FxSpec, LightSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
 import { browserFactory } from "./preview";
 
 const PALETTES: [string, string, string, string][] = [
@@ -194,6 +196,43 @@ export function styleScene(
     return { scene: scene(res.clips), length: Math.max(1, Math.max(...res.clips.map((c) => c.start + c.duration))) };
   } catch {
     return { scene: scene([media(0, 0, length)]), length };
+  }
+}
+
+/**
+ * The template's copy of its own reel, on the reel's own music with sample photos: what the reel
+ * editor shows next to the original, moment for moment.
+ */
+export function copyScene(custom: StylePreset, music: RefMusic, duration: number): { scene: Scene; length: number } {
+  const { canvases, assets: samples } = demoMedia();
+  // With their colour measured, so a copied grade shows on the sample photos too.
+  const assets: Record<string, Asset> = Object.fromEntries(
+    Object.entries(samples).map(([id, a]) => {
+      const small = document.createElement("canvas");
+      small.width = 32;
+      small.height = 32;
+      const g = small.getContext("2d", { willReadFrequently: true })!;
+      g.drawImage(canvases[Number(id.slice(4))], 0, 0, 32, 32);
+      const tone = toneOfRgb(g.getImageData(0, 0, 32, 32).data.filter((_, i) => i % 4 !== 3));
+      return [id, { ...a, score: { sharpness: 0.5, brightness: tone.y, colorfulness: tone.sat, focusX: 0.5, focusY: 0.5, overall: 0.5, dominant: "#808080", tone } }];
+    }),
+  );
+  const p = createProject("demo", "Demo");
+  p.media = Object.keys(assets).map((assetId) => ({ assetId, selected: true }));
+  p.style = { ...p.style, presetId: custom.id, seed: "copy", reelLength: Math.max(2, Math.round(duration)), textTemplate: "none", custom, orderMode: "library" };
+  if (music) {
+    const analysis: BeatAnalysis = { version: 1, duration, sampleRate: 22050, bpm: music.bpm, bpmConfidence: 1, meter: 4, beats: music.beats, downbeats: music.downbeats, onsets: music.onsets ?? [], energy: music.energy, tempoCurve: [], tempoChanges: [], sections: music.sections, params: { sensitivity: 0.5, manualBpm: null }, analyzedAt: "" };
+    p.audioAssetId = "music";
+    p.analysis = analysis;
+    p.analysisStatus = "done";
+    p.beats = markersFromAnalysis(analysis);
+    assets.music = { ...assets.demo0, id: "music", kind: "audio", duration };
+  }
+  try {
+    const res = generateReel(p, assets, { seed: "copy", styleId: custom.id, mode: "full" });
+    return { scene: scene(res.clips.filter((c) => c.type !== "audio")), length: duration };
+  } catch {
+    return { scene: scene([media(0, 0, duration)]), length: duration };
   }
 }
 

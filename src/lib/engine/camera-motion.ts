@@ -706,6 +706,8 @@ export interface CamShot {
   conf: number;
   tags: MoveTag[];
   why?: WhyUnsure;
+  /** Set by hand: copied as it is, even when still. */
+  set?: boolean;
 }
 
 /** The camera moves of a reference reel, shot by shot (same order as its shots). */
@@ -717,6 +719,26 @@ export interface CameraTrack {
 
 export function toCamShot(m: ShotMove): CamShot {
   return { len: r4(m.end - m.start), keys: m.keys, shake: m.shake, conf: m.conf, tags: m.tags, ...(m.why ? { why: m.why } : {}) };
+}
+
+/** A plain version of a move, for a shot the user corrects by hand. */
+export function moveShot(move: MoveTag, len: number, byHand = true): CamShot {
+  const to: Partial<Record<MoveTag, Partial<PathKey>>> = {
+    zoomIn: { s: 1.18 },
+    zoomOut: { s: 1 / 1.18 },
+    punchIn: { s: 1.16 },
+    pullOut: { s: 1 / 1.16 },
+    panLeft: { x: 0.1 },
+    panRight: { x: -0.1 },
+    panUp: { y: 0.07 },
+    panDown: { y: -0.07 },
+    rotateCW: { r: 8 },
+    rotateCCW: { r: -8 },
+  };
+  const end = to[move] ?? {};
+  const quick = move === "punchIn" || move === "pullOut";
+  const keys = [key(0, 1, 0, 0, 0, quick ? "sharp" : "easeOut"), ...(quick ? [key(0.25, end.s, end.x, end.y, end.r)] : []), key(1, end.s, end.x, end.y, end.r)];
+  return { len: r4(len), keys, shake: move === "shake" ? 0.7 : 0, conf: byHand ? 1 : 0, tags: [move], ...(byHand ? { set: true } : {}) };
 }
 
 /** How many shots have each kind of move (sure ones only), for the report. */
