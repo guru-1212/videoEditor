@@ -3,6 +3,7 @@
  * are, which moves it prefers, and whether it adds light effects and speed edits).
  * "auto" changes nothing: the style decides, as before.
  */
+import { findStyle } from "./styles";
 import type { Feel, MotionPreset, StyleSettings } from "./types";
 
 export interface FeelInfo {
@@ -42,6 +43,8 @@ export function lightsOn(style: Pick<StyleSettings, "feel" | "autoLights">): boo
 }
 
 /** Whether auto-edit adds speed edits (slow motion, ramps, freezes) to video clips. */
-export function speedOn(style: Pick<StyleSettings, "feel" | "autoSpeed">): boolean {
-  return style.autoSpeed ?? feelOf(style).speed;
+export function speedOn(style: Pick<StyleSettings, "feel" | "autoSpeed"> & Partial<Pick<StyleSettings, "presetId" | "custom">>): boolean {
+  // A slow-motion template has its speed edits built in.
+  const templated = !!style.presetId && style.presetId !== "auto" && !!findStyle(style.presetId, style.custom)?.recipe?.speed;
+  return style.autoSpeed ?? (templated || feelOf(style).speed);
 }

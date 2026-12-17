@@ -1,5 +1,6 @@
 import type { CameraTrack } from "./camera-motion";
 import { Rng } from "./random";
+import type { SpeedEdit } from "./speed";
 import type { BuiltinStyleId, ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType, UserStyleId } from "./types";
 
 export interface StylePreset {
@@ -87,6 +88,11 @@ export interface CutRecipe {
    * song cuts in half or double time, so the shots keep the reference's speed (see fitToTempo).
    */
   refBpm?: number;
+  /**
+   * Slow-motion templates: the speed edit for every video shot, taken in turn (`intro` before
+   * the reveal, when given; `main` otherwise). "none" leaves that shot at normal speed.
+   */
+  speed?: { intro?: SpeedEdit[]; main: SpeedEdit[] };
   /**
    * Templates made from a reference reel: its shots in beats (halves allowed), in order, before
    * the reveal and from it. With `exact` on, a new song is cut to this pattern shot for shot: the
@@ -598,6 +604,136 @@ export const STYLES: Record<BuiltinStyleId, StylePreset> = {
     recipe: { intro: [1, 2], main: [1, 1], revealFx: "shake", introFx: true },
     textTemplate: "rateThis",
   }),
+  slowMo: P({
+    id: "slowMo",
+    name: "All slow motion",
+    description: "Every video plays at half speed with smooth in-between frames, in long shots that change on the beat.",
+    accent: "#60a5fa",
+    pace: { min: 1.6, target: 2.4, max: 4 },
+    energyResponse: 0.2,
+    beatSync: 1,
+    transitionRate: 0.6,
+    transitions: { crossfade: 4, blur: 2, fadeBlack: 1 },
+    transitionLength: 1.3,
+    motionIntensity: 0.6,
+    zoomIntensity: 0.7,
+    rotationIntensity: 0,
+    motions: { kenBurns: 3, zoomIn: 2, zoomOut: 2, driftH: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: {},
+    looks: { tealOrange: 2, film: 2, warm: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 1,
+    videoSpeed: [1, 1],
+    title: { font: "Playfair Display", animation: "tracking", weight: 500, uppercase: true, letterSpacing: 0.2 },
+    recipe: { intro: [4, 4], main: [4, 4], speed: { main: ["slowmo"] } },
+    textTemplate: "none",
+  }),
+  velocity: P({
+    id: "velocity",
+    name: "Velocity: fast, slow, fast",
+    description: "Each video rushes in, drops into slow motion on a beat, then speeds up again.",
+    accent: "#f43f5e",
+    pace: { min: 1.2, target: 2, max: 3 },
+    energyResponse: 0.3,
+    beatSync: 1,
+    transitionRate: 0.4,
+    transitions: { zoomBlur: 3, whipLeft: 2, whipRight: 2, flash: 1.5 },
+    transitionLength: 0.9,
+    motionIntensity: 0.8,
+    zoomIntensity: 1,
+    rotationIntensity: 0,
+    motions: { zoomIn: 3, centerZoom: 2, kenBurns: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: { zoomPunch: 0.12 },
+    looks: { punch: 2, vivid: 2, tealOrange: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    recipe: { intro: [4, 4], main: [4, 4], revealFx: "zoomPunch", speed: { main: ["ramp"] } },
+    textTemplate: "none",
+  }),
+  beatSwap: P({
+    id: "beatSwap",
+    name: "Fast, slow beats",
+    description: "Inside each video the speed flips with the music: one beat fast, the next in slow motion.",
+    accent: "#a78bfa",
+    pace: { min: 2, target: 3.5, max: 5 },
+    energyResponse: 0.2,
+    beatSync: 1,
+    transitionRate: 0.35,
+    transitions: { flash: 2, zoomBlur: 2, crossfade: 1 },
+    transitionLength: 0.9,
+    motionIntensity: 0.5,
+    zoomIntensity: 0.7,
+    rotationIntensity: 0,
+    motions: { zoomIn: 2, centerZoom: 1, kenBurns: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: {},
+    looks: { vivid: 2, punch: 1, film: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "slideUp", weight: 900, uppercase: true, letterSpacing: 0.05 },
+    recipe: { intro: [8, 8], main: [8, 8], speed: { main: ["beatSwap"] } },
+    textTemplate: "none",
+  }),
+  slowDrop: P({
+    id: "slowDrop",
+    name: "Slow on the drop",
+    description: "Quick normal-speed shots build up, then everything from the drop plays in slow motion.",
+    accent: "#38bdf8",
+    pace: { min: 0.6, target: 1.6, max: 3 },
+    energyResponse: 0.4,
+    beatSync: 1,
+    transitionRate: 0.45,
+    transitions: { crossfade: 2, flash: 2, zoomIn: 2 },
+    transitionLength: 1,
+    motionIntensity: 0.9,
+    zoomIntensity: 1,
+    rotationIntensity: 0,
+    motions: { zoomIn: 3, kenBurns: 2, centerZoom: 1.5 },
+    motionEasing: ["easeInOut"],
+    beatFx: { flash: 0.06 },
+    looks: { tealOrange: 2, matte: 1, vivid: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
+    recipe: { intro: [1, 2], main: [4, 4], revealFx: "flash", speed: { intro: ["none"], main: ["slowmo"] } },
+    textTemplate: "none",
+  }),
+  slowMix: P({
+    id: "slowMix",
+    name: "Slow-motion mix",
+    description: "A different move on each video, in turn: slow motion on the hit, all slow, fast-slow-fast and a freeze.",
+    accent: "#34d399",
+    pace: { min: 1.2, target: 2, max: 3.5 },
+    energyResponse: 0.3,
+    beatSync: 1,
+    transitionRate: 0.45,
+    transitions: { whipLeft: 2, whipRight: 2, crossfade: 2, zoomBlur: 1.5, flash: 1 },
+    transitionLength: 1,
+    motionIntensity: 0.8,
+    zoomIntensity: 0.9,
+    rotationIntensity: 0,
+    motions: { zoomIn: 2, kenBurns: 2, panLeft: 1, panRight: 1 },
+    motionEasing: ["easeInOut"],
+    beatFx: { zoomPunch: 0.08 },
+    looks: { warm: 2, vivid: 1, tealOrange: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "slideUp", weight: 800, uppercase: true, letterSpacing: 0.05 },
+    recipe: { intro: [4, 4], main: [4, 4], speed: { main: ["dropSlow", "slowmo", "ramp", "freeze"] } },
+    textTemplate: "none",
+  }),
 };
 
 export const STYLE_IDS = Object.keys(STYLES) as BuiltinStyleId[];
@@ -605,6 +741,8 @@ export const STYLE_IDS = Object.keys(STYLES) as BuiltinStyleId[];
 export const PLAIN_STYLE_IDS = STYLE_IDS.filter((id) => !STYLES[id].recipe);
 /** Reel templates (a style plus a cut recipe and matching text). */
 export const TEMPLATE_IDS = STYLE_IDS.filter((id) => !!STYLES[id].recipe);
+/** Templates built around slow motion: every video gets a speed edit on the beat. */
+export const SLOW_TEMPLATE_IDS = TEMPLATE_IDS.filter((id) => !!STYLES[id].recipe!.speed);
 
 /* ------------------------------------------------------------------ */
 /* The user's own templates                                            */
@@ -661,11 +799,16 @@ export function fitToTempo(style: StylePreset, songBpm: number): StylePreset {
  * Choose a style or template. A template brings its own text template, unless the user already
  * picked a different one by hand (anything other than "none" or another template's suggestion).
  */
-export function applyStyleChoice(style: { presetId: StyleId | "auto"; textTemplate: string; custom?: StylePreset | null }, id: StyleId | "auto"): void {
+export function applyStyleChoice(
+  style: { presetId: StyleId | "auto"; textTemplate: string; custom?: StylePreset | null; autoSpeed?: boolean },
+  id: StyleId | "auto",
+): void {
   const prev = style.presetId !== "auto" ? findStyle(style.presetId, style.custom)?.textTemplate : undefined;
   const ownChoice = style.textTemplate && style.textTemplate !== "none" && style.textTemplate !== prev;
   const next = id !== "auto" ? findStyle(id, style.custom) : null;
   style.presetId = id;
+  // A slow-motion template is chosen for its speed: an earlier "speed edits off" doesn't carry over.
+  if (next?.recipe?.speed) delete style.autoSpeed;
   // Keep a copy of the user's own template inside the project.
   style.custom = isUserStyleId(id) && next ? structuredClone(next) : null;
   if (ownChoice) return;

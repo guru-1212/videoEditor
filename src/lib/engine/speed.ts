@@ -6,7 +6,7 @@
 import { kfId, sourceSpan } from "./keyframes";
 import type { Clip, EasingName, Keyframe } from "./types";
 
-export type SpeedEdit = "none" | "slowmo" | "ramp" | "rampUp" | "dropSlow" | "freeze" | "pulse";
+export type SpeedEdit = "none" | "slowmo" | "ramp" | "rampUp" | "dropSlow" | "freeze" | "pulse" | "beatSwap";
 
 export const SPEED_EDITS: Record<SpeedEdit, { label: string; description: string }> = {
   none: { label: "Normal speed", description: "No speed changes" },
@@ -16,6 +16,7 @@ export const SPEED_EDITS: Record<SpeedEdit, { label: string; description: string
   dropSlow: { label: "Slow-mo on the hit", description: "Normal, then slow motion from the beat on" },
   freeze: { label: "Freeze on the hit", description: "Stops for a moment on the beat, then plays on" },
   pulse: { label: "Speed pulse", description: "A burst of speed on every beat" },
+  beatSwap: { label: "Fast, slow on beats", description: "Fast for one beat, slow motion for the next, and so on" },
 };
 
 export const SPEED_EDIT_IDS = Object.keys(SPEED_EDITS) as SpeedEdit[];
@@ -47,6 +48,21 @@ export function speedKeyframes(edit: SpeedEdit, duration: number, opts: { hit?: 
     case "freeze": {
       const hold = Math.min(0.7, Math.max(0.25, (d - hit) * 0.5));
       return [k(0, 1, "linear"), k(Math.max(0.05, hit - 0.01), 1, "hold"), k(hit, 0.05, "hold"), k(Math.min(d - 0.02, hit + hold), 1, "linear"), k(d, 1)];
+    }
+    case "beatSwap": {
+      // Fast from one beat to the next, slow to the one after, and so on. Beats too close to
+      // tell apart are counted together; without beats it changes every half second.
+      const marks = beats.length ? beats : Array.from({ length: Math.floor(d / 0.5) }, (_, i) => (i + 1) * 0.5);
+      const edges = [0];
+      for (const b of marks) if (b - edges[edges.length - 1] >= 0.3 && d - b >= 0.2) edges.push(b);
+      edges.push(d);
+      const out: Keyframe[] = [];
+      for (let i = 0; i + 1 < edges.length; i++) {
+        const v = i % 2 ? 0.4 : 2;
+        out.push(k(i ? edges[i] + 0.03 : 0, v, "linear"));
+        out.push(k(i + 2 < edges.length ? edges[i + 1] - 0.03 : d, v, "sharp"));
+      }
+      return out;
     }
     case "pulse": {
       const pts = beats.length ? beats : Array.from({ length: Math.max(1, Math.floor(d / 0.5)) }, (_, i) => (i + 0.5) * 0.5).filter((t) => t < d - 0.05);

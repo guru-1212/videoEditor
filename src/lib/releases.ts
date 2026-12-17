@@ -18,6 +18,24 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.35",
+    title: "Slow-motion templates",
+    items: [
+      {
+        id: "35-slow-templates",
+        title: "Five templates that add slow motion by themselves",
+        what: "Under Style there is a new “Slow motion” group. All slow motion: every video at half speed. Velocity: fast, slow on a beat, fast again. Fast, slow beats: the speed flips beat by beat. Slow on the drop: quick shots first, slow from the drop. Slow-motion mix: a different move on each video. The speed changes are placed on the song's beats. They work on videos; photos move gently as usual.",
+        test: [
+          "Add a song and a few videos, choose Style › Slow motion › All slow motion and generate: every video plays in slow motion.",
+          "Try “Fast, slow beats”: inside one video the speed changes on each beat.",
+          "Try “Slow on the drop”: normal before the drop, slow after it.",
+          "To go back to normal speed, turn off “Speed edits on videos” and regenerate.",
+        ],
+        help: "slow-templates",
+      },
+    ],
+  },
+  {
     version: "1.0.34",
     title: "Steady shaky videos by themselves",
     items: [

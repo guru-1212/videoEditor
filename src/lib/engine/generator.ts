@@ -32,7 +32,7 @@ import {
 } from "./project";
 import { Rng } from "./random";
 import { matchReferenceSound } from "./reference";
-import { autoStyle, fitToTempo, resolveStyle, type ReferenceCues, type StylePreset } from "./styles";
+import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { lyricClips } from "./lyrics";
 import { TRANSITIONS } from "./transitions";
@@ -1424,6 +1424,29 @@ function autoSpeed(ctx: Ctx, main: Clip[], rng: Rng) {
   }
 }
 
+/**
+ * A slow-motion template's speed edits: every video shot gets one, in the template's order,
+ * with its hit on a beat a little before the middle of the shot.
+ */
+function templateSpeed(ctx: Ctx, main: Clip[], speed: NonNullable<CutRecipe["speed"]>) {
+  let before = 0;
+  let after = 0;
+  for (const clip of main) {
+    const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+    if (clip.locked || asset?.kind !== "video" || clip.duration < 0.4 || clip.keyframes.speed?.length) continue;
+    const intro = !!speed.intro && ctx.reveal != null && clip.start < ctx.reveal - 0.05;
+    const edit = intro ? speed.intro![before++ % speed.intro!.length] : speed.main[after++ % speed.main.length];
+    if (edit === "none") continue;
+    const end = clip.start + clip.duration;
+    const beats = ctx.beats.filter((b) => b.t > clip.start + 0.05 && b.t < end - 0.05).map((b) => r3(b.t - clip.start));
+    const hit = beats.length ? beats.reduce((a, b) => (Math.abs(b - clip.duration * 0.4) < Math.abs(a - clip.duration * 0.4) ? b : a)) : undefined;
+    const done = applySpeedEdit(clip, edit, asset.duration, { hit, beats });
+    clip.keyframes = done.keyframes;
+    clip.sourceIn = done.sourceIn;
+    clip.speedEdit = edit;
+  }
+}
+
 const IMPACT: FxKind[] = ["zoomPunch", "shake", "blurPulse"];
 
 function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
@@ -1749,7 +1772,10 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     const hasKept = (track: string) => keepOther.some((c) => c.trackId === track);
     const allMain = [...locked, ...newMain].sort((a, b) => a.start - b.start);
     // Auto speed edits would jump around in the footage, which "Continue video" plays in order.
-    if (speedOn(ctx.project.style) && !ctx.cues && !cont) autoSpeed(ctx, newMain, rng.fork("speed"));
+    // A slow-motion template is chosen for its speed, so it keeps it.
+    const templated = ctx.style.recipe?.speed;
+    if (speedOn(ctx.project.style) && !ctx.cues && templated) templateSpeed(ctx, newMain, templated);
+    else if (speedOn(ctx.project.style) && !ctx.cues && !cont) autoSpeed(ctx, newMain, rng.fork("speed"));
     const fx = beatFx(ctx, rng.fork("beatfx"), allMain, 0, ctx.duration, keepOther.filter((c) => c.trackId === TRACK_IDS.fx));
     const extras: Clip[] = [];
     const grade = gradeClip(ctx, rng.fork("grade"));

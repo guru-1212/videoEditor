@@ -27,7 +27,7 @@ import { FX_KINDS } from "@/lib/engine/labels";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { SURE } from "@/lib/engine/camera-motion";
 import { newSeed } from "@/lib/engine/random";
-import { applyStyleChoice, PLAIN_STYLE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
+import { applyStyleChoice, PLAIN_STYLE_IDS, SLOW_TEMPLATE_IDS, styleOf, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { useMyTemplates } from "@/lib/client/user-templates";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { BuildUpMode, ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
@@ -500,8 +500,12 @@ export function StylePicker({ value, onChange, compact }: { value: StyleId | "au
         </div>
       )}
       <div>
+        <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Slow motion</p>
+        <StyleGrid ids={SLOW_TEMPLATE_IDS} value={value} onChange={onChange} compact={compact} />
+      </div>
+      <div>
         <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Templates</p>
-        <StyleGrid ids={TEMPLATE_IDS} value={value} onChange={onChange} compact={compact} />
+        <StyleGrid ids={TEMPLATE_IDS.filter((id) => !SLOW_TEMPLATE_IDS.includes(id))} value={value} onChange={onChange} compact={compact} />
       </div>
       <div>
         <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Styles</p>

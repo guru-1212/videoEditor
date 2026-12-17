@@ -640,7 +640,13 @@ export type BuiltinStyleId =
   | "memories"
   | "dayInLife"
   | "lyricBeat"
-  | "hypeEdit";
+  | "hypeEdit"
+  // Slow-motion templates: every video gets a speed edit on the beat.
+  | "slowMo"
+  | "velocity"
+  | "beatSwap"
+  | "slowDrop"
+  | "slowMix";
 
 /** A template the user made from a reference reel (saved on their device, see user-templates.ts). */
 export type UserStyleId = `my-${string}`;

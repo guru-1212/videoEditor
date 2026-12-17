@@ -251,7 +251,7 @@ describe("reel templates", () => {
         for (let i = 1; i < m.length; i++) expect(m[i].start, id).toBeCloseTo(m[i - 1].start + m[i - 1].duration, 3);
         const beats = project.beats.map((b) => b.time - res.generation.songStart);
         for (const c of m.slice(1)) expect(Math.min(...beats.map((b) => Math.abs(b - c.start))), `${id} cut at ${c.start}`).toBeLessThan(0.002);
-        expect(res.clips.some((c) => c.gen?.reason === `template:${STYLES[id].textTemplate}`), `${id} text`).toBe(true);
+        if (STYLES[id].textTemplate !== "none") expect(res.clips.some((c) => c.gen?.reason === `template:${STYLES[id].textTemplate}`), `${id} text`).toBe(true);
       }
     }
   });
