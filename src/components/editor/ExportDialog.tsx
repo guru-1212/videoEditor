@@ -1,6 +1,7 @@
 "use client";
 import { WatermarkFields } from "./WatermarkFields";
-import { AlertTriangle, CheckCircle2, Download, Film, Loader2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Film, Loader2, Send, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "@/lib/client/api";
 import { useEditor } from "@/lib/editor/store";
@@ -34,6 +35,7 @@ function eta(sec?: number | null) {
 }
 
 export function ExportDialog() {
+  const router = useRouter();
   const open = useEditor((s) => s.exportOpen);
   const project = useEditor((s) => s.project)!;
   const jobs = useEditor((s) => s.jobs);
@@ -51,6 +53,12 @@ export function ExportDialog() {
     import("@/lib/local/save")
       .then(({ saveToDevice }) => saveToDevice(key, (f) => setSaved(`Saving… ${Math.round(f * 100)}%`)))
       .then(setSaved, (err: Error) => setSaved(`Could not save: ${err.message}`));
+  };
+  /** Saves the reel, then opens the Post screen with this export chosen. */
+  const postReel = async (key: string) => {
+    await useEditor.getState().saveNow();
+    useEditor.getState().set({ exportOpen: false });
+    router.push(`/post?render=${encodeURIComponent(key)}`);
   };
   const set = (patch: Partial<ExportSettings>) => useEditor.getState().update((d) => void Object.assign(d.exportSettings, patch), { history: false });
 
@@ -188,6 +196,11 @@ export function ExportDialog() {
                 </Button>
               </a>
               {saved && <p className="text-[11px] text-muted">{saved}</p>}
+              {LOCAL_MODE && androidBridge() && (
+                <Button size="sm" className="mt-1 w-full" data-post-reel icon={<Send size={14} />} onClick={() => void postReel(String(latest.result!.file))}>
+                  Post to social media
+                </Button>
+              )}
             </div>
           ) : latest?.status === "error" ? (
             <p className="rounded-lg bg-bad/10 p-2.5 text-[11px] text-bad">Export failed: {latest.error}</p>

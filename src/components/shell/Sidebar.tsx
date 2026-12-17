@@ -1,15 +1,18 @@
 "use client";
-import { Clapperboard, Film, FolderOpen, Gift, LayoutDashboard, LayoutTemplate, Plus, Settings, Sparkles, Wand2 } from "lucide-react";
+import { Clapperboard, Film, FolderOpen, Gift, LayoutDashboard, LayoutTemplate, Plus, Send, Settings, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { Button, cn, Spinner } from "@/components/ui";
 import { WorkerStatus } from "./WorkerStatus";
 
 export const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/projects", label: "My Projects", icon: Film },
+  // Posting to social apps needs the Android app.
+  ...(LOCAL_MODE ? [{ href: "/post", label: "Post", icon: Send }] : []),
   { href: "/library", label: "Media Library", icon: FolderOpen },
   { href: "/templates", label: "Templates", icon: LayoutTemplate },
   { href: "/transitions", label: "Transitions", icon: Wand2 },

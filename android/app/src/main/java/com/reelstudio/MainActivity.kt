@@ -24,10 +24,11 @@ import androidx.webkit.WebViewAssetLoader
 
 /**
  * The whole app is the Reel Studio web editor (built with `npm run build:mobile`, packed into
- * assets/web), shown full screen. Everything runs on the phone: there is no server. The only
- * internet use is downloading a reference reel from a link the user gives, to make a template
- * from it. Kotlin adds what a web page can't do alone: picking files, saving exports to the
- * gallery, keeping the screen on during an export, and downloading those links (LinkDownloads).
+ * assets/web), shown full screen. Everything runs on the phone: there is no server. The internet
+ * is used only for downloading a reference reel from a link the user gives, to make a template
+ * from it, or posting a reel the user scheduled. Kotlin adds what a web page can't do alone:
+ * picking files, saving exports to the gallery, keeping the screen on during an export,
+ * downloading those links (LinkDownloads) and posting at a set time (Posting, PostBridge).
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
             settings.allowContentAccess = true
             settings.setSupportZoom(false)
             addJavascriptInterface(Bridge(this@MainActivity), "ReelStudioAndroid")
+            addJavascriptInterface(PostBridge(this@MainActivity), "ReelStudioPosts")
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     loader.shouldInterceptRequest(request.url)
@@ -142,6 +144,8 @@ class MainActivity : ComponentActivity() {
      * to Templates, to make a template from that reel.
      */
     private fun sharePage(intent: Intent?): String? {
+        // Tapping a post's notification.
+        if (intent?.getBooleanExtra(OPEN_POSTS, false) == true) return "https://${AppAssets.HOST}/post?tab=list"
         shared.receive(intent)?.let { return "https://${AppAssets.HOST}/?shared=$it" }
         return sharedLink(intent)?.let { templatePage(it) }
     }
@@ -171,6 +175,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val OPEN_POSTS = "open_posts"
+
         /** File-input accept list (such as ".mp3,.mp4,video/any") to MIME types for the system picker. */
         fun mimeTypes(accept: Array<String>?): Array<String> {
             val out = linkedSetOf<String>()

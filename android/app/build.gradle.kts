@@ -78,5 +78,8 @@ dependencies {
     // yt-dlp on the phone, to download a reference reel from a YouTube / Instagram link.
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 
+    // Uploads scheduled posts with the app closed, waiting for internet and retrying.
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+
     testImplementation("junit:junit:4.13.2")
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the videos of posts, so they can be handed to WhatsApp, Instagram and others. -->
+<paths>
+    <files-path name="posts" path="posts/media/" />
+</paths>

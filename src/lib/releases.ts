@@ -18,6 +18,34 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.36",
+    title: "Post to Facebook, YouTube, WhatsApp Status and Instagram",
+    items: [
+      {
+        id: "36-post",
+        title: "A new Post screen: tick the apps and pick a time",
+        what: "The new “Post” tab sends one reel to the apps you tick. Choose a reel you exported (or a video from the phone), write the caption, tick Facebook, YouTube, WhatsApp Status or Instagram, and pick now or a time. “My posts” shows what is scheduled, posted or failed. Until you connect an account you get a notification at the time and press send yourself.",
+        test: [
+          "Export a reel, then tap “Post to social media” (or open the Post tab and pick the reel).",
+          "Tick WhatsApp Status, choose a time 2 minutes away and tap Schedule. Close the app.",
+          "At the time a notification comes: tap it, tap Share, and WhatsApp opens with your video.",
+          "Delete the test post from “My posts”.",
+        ],
+        help: "post",
+      },
+      {
+        id: "36-post-auto",
+        title: "Posting by itself: connect your accounts once",
+        what: "Post › Accounts connects YouTube, and your Facebook Page with its Instagram account, using free keys you make yourself (the steps are there). After that YouTube and Facebook publish at your time even with the phone off, and Instagram posts from the phone at the time (phone on, with internet). WhatsApp Status always needs your tap.",
+        test: [
+          "Connect one account in Post › Accounts.",
+          "Schedule a short test reel to it 15 minutes ahead and check that it appears at that time.",
+        ],
+        help: "post",
+      },
+    ],
+  },
+  {
     version: "1.0.35",
     title: "Slow-motion templates",
     items: [
