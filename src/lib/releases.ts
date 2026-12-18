@@ -18,6 +18,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.42",
+    title: "Your pasted words, timed to the singing",
+    items: [
+      {
+        id: "42-match-words",
+        title: "Paste the words, and the app places each line",
+        what: "Paste the song’s words (one line per line) and tap “Match them to the song”. The app listens to the singing and puts each of your lines where it hears it, even in Hindi (pick the language and the Best model). Your words stay exactly as you pasted them. It tells you how many lines it could match. “Tap along instead” is still there.",
+        test: [
+          "Add a song, then Text › Song lyrics › Paste the words.",
+          "Paste the lyrics, pick the song’s language (Hindi, Telugu… need Best) and tap “Match them to the song”.",
+          "Play the reel: each line should come when it is sung. Use “Words early or late?” to nudge all of them.",
+        ],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.41",
     title: "Saving to the gallery, and removing photos",
     items: [

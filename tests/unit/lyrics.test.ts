@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignPasted, beatKeyframes, editLyricLine, lyricClips, lyricsFromWords, LYRIC_LOOK_IDS, LYRIC_LOOKS } from "@/lib/engine/lyrics";
+import { alignPasted, alignPastedDetailed, beatKeyframes, editLyricLine, lyricClips, lyricsFromWords, LYRIC_LOOK_IDS, LYRIC_LOOKS } from "@/lib/engine/lyrics";
 import { BASE_TEXT } from "@/lib/engine/text-templates";
 import { generateReel } from "@/lib/engine/generator";
 import { TRACK_IDS } from "@/lib/engine/project";
@@ -214,5 +214,20 @@ describe("song lyrics timing and lines (as the speech model gives them)", () => 
     expect(lines[1].start).toBeLessThan(20);
     expect(lines[4].start).toBeGreaterThan(27);
     for (let i = 1; i < lines.length; i++) expect(lines[i].start).toBeGreaterThan(lines[i - 1].start);
+  });
+
+  it("says how many pasted lines were found in the singing", () => {
+    const heard = [
+      { start: 2, end: 4, text: "tum hee ho", words: [{ s: 0, e: 0.6 }, { s: 0.7, e: 1.3 }, { s: 1.4, e: 2 }] },
+      { start: 8, end: 10, text: "ab tum hee ho", words: [{ s: 0, e: 0.4 }, { s: 0.5, e: 1 }, { s: 1.1, e: 1.5 }, { s: 1.6, e: 2 }] },
+    ];
+    const r = alignPastedDetailed("Tum hi ho\nSomething nobody sang here\nAb tum hi ho", heard, 0, 15);
+    expect(r.total).toBe(3);
+    expect(r.matched).toBe(2);
+    // The line in between sits between its neighbours.
+    expect(r.lines[1].start).toBeGreaterThan(r.lines[0].start);
+    expect(r.lines[1].start).toBeLessThan(r.lines[2].start);
+    // Nothing heard: nothing matched, lines spread out.
+    expect(alignPastedDetailed("a\nb", [], 0, 10).matched).toBe(0);
   });
 });

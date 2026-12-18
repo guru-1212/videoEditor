@@ -56,7 +56,7 @@ export function SearchWords({ onPlainWords }: { onPlainWords: (text: string) => 
         </Button>
       </form>
       {error && <p className="rounded-md bg-bad/10 p-2 text-[11px] text-bad">{error}</p>}
-      {hits && !hits.length && <p className="text-[11px] text-warn">Not found. Try only the song&rsquo;s name in English letters, or paste the words and tap along.</p>}
+      {hits && !hits.length && <p className="text-[11px] text-warn">Not found. Try only the song&rsquo;s name in English letters, or paste the words and let the app match them.</p>}
       {!!hits?.length && (
         <div className="max-h-60 space-y-1 overflow-y-auto" data-lyrics-hits>
           {hits.map((h) => (

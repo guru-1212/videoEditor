@@ -11,7 +11,7 @@ import { followPoint } from "@/lib/client/follow";
 import { measureShake } from "@/lib/client/stabilize";
 import { api } from "@/lib/client/api";
 import { hearSong, hearWords, stopSpeech, StoppedError, type CaptionModel } from "@/lib/client/captions";
-import { alignPasted, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
+import { alignPasted, alignPastedDetailed, editLyricLine, lyricsFromWords } from "@/lib/engine/lyrics";
 import { languageOf, linesFromLrc, linesFromTaps, shiftLines } from "@/lib/engine/lyric-sync";
 import { lyricsPrefs, lyricsWindow, saveLyricsPrefs } from "./lyrics-prefs";
 import { toRoman } from "@/lib/engine/translit";
@@ -422,6 +422,60 @@ export const cmd = {
     } catch (e) {
       if (e instanceof StoppedError) return S().notify("Stopped finding the words.");
       const m = e instanceof Error ? e.message : "Couldn't find the song's words.";
+      S().set({ lyricsError: m });
+      S().notify(m, "error");
+    } finally {
+      S().set({ lyricsJob: null });
+    }
+  },
+
+  /**
+   * The user's own words, timed by listening to the song: the speech model hears the singing (its
+   * spelling may be poor, its times are good), and each pasted line is matched to it by how the
+   * words sound. The words stay exactly as pasted. Says how many lines were matched.
+   */
+  async matchPastedLyrics(text: string, o: { language?: string; model?: CaptionModel } = {}) {
+    const st = S();
+    const p = st.project;
+    if (!p?.audioAssetId || st.lyricsJob || st.captioning) return;
+    if (!text.trim()) return S().notify("Paste the song's words first: one line of the song per line.");
+    const assetId = p.audioAssetId;
+    const asset = st.assets[assetId];
+    if (!asset?.files.original) return;
+    const prefs = lyricsPrefs();
+    let language = o.language ?? prefs.language;
+    // "Detect" is the weakest choice; the letters of the pasted words tell Hindi, Telugu and so on.
+    const told = languageOf(text);
+    if (language === "auto" && told !== "english") language = told;
+    const model = o.model ?? prefs.model ?? (language === "english" ? "better" : "best");
+    saveLyricsPrefs({ language, model });
+    const win = lyricsWindow(p);
+    lyricsStop = false;
+    S().set({ lyricsJob: { phase: "download", progress: 0 }, lyricsError: null });
+    try {
+      const words = await hearSong(asset, { model, language, from: win?.from, to: win?.to, gpu: lyricsPrefs().gpu !== false }, (pr) => S().set({ lyricsJob: pr }), () => lyricsStop);
+      if (S().project?.audioAssetId !== assetId) return; // the song changed meanwhile
+      const heard = lyricsFromWords(words);
+      const from = win?.from ?? 0;
+      const to = win?.to ?? p.analysis?.duration ?? asset.duration ?? 30;
+      const { lines, matched, total } = alignPastedDetailed(text, heard, from, to, language);
+      if (!lines.length) return S().notify("Paste the song's words first: one line of the song per line.");
+      S().update((d) => {
+        d.lyrics = { assetId, language, lines, from, to, pasted: true, heard: heard.length ? heard : null };
+        d.style.lyrics = { look: "karaoke", ...(d.style.lyrics ?? {}), on: true };
+      });
+      cmd.refreshLyrics();
+      if (matched >= Math.max(2, Math.ceil(total * 0.5))) S().notify(`Your words are timed to the singing: ${matched} of ${total} lines matched. Check them, and use “Words early or late?” to nudge.`, "ok");
+      else
+        S().notify(
+          matched
+            ? `Only ${matched} of ${total} lines could be matched to the singing; the rest are spread between them. For an exact fit use “Tap along”.`
+            : "The singing could not be matched to your words, so they are spread out evenly. Try the Best model, or use “Tap along”.",
+          "error",
+        );
+    } catch (e) {
+      if (e instanceof StoppedError) return S().notify("Stopped matching the words.");
+      const m = e instanceof Error ? e.message : "Couldn't match the words to the song.";
       S().set({ lyricsError: m });
       S().notify(m, "error");
     } finally {

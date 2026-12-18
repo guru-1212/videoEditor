@@ -99,55 +99,8 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
   };
   const models: CaptionModel[] = ["better", "best"];
 
-  return (
-    <div className="space-y-3" data-lyrics-find-box>
-      <SearchWords
-        onPlainWords={(words) => {
-          setText(words);
-          setPaste(true);
-          setTapping(false);
-        }}
-      />
-      <Button size={big ? "md" : "sm"} className="w-full" icon={<ClipboardPaste size={14} />} onClick={() => setPaste(!paste)} data-lyrics-paste-toggle>
-        Paste the words and tap along
-      </Button>
-      {paste && !tapping && (
-        <div className="space-y-1.5" data-lyrics-paste>
-          <p className="text-[11px] text-faint">Copy the song&rsquo;s lyrics (e.g. from Google) and paste them here, one line of the song per line. They are used exactly as you paste them.</p>
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            rows={6}
-            placeholder={"Tum hi ho\nAb tum hi ho\nZindagi ab tum hi ho"}
-            className="w-full rounded-md border border-line bg-panel-2 p-2 text-base text-fg outline-none focus:border-accent sm:text-sm"
-            aria-label="The song's words"
-            data-lyrics-paste-text
-          />
-          <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="primary" icon={<Timer size={13} />} disabled={!text.trim()} onClick={() => setTapping(true)} data-lyrics-tap-start>
-              Tap along to time them
-            </Button>
-            <Button size="sm" variant="ghost" disabled={!text.trim()} onClick={() => cmd.pasteLyrics(text)} data-lyrics-paste-use>
-              Just spread them out
-            </Button>
-          </div>
-        </div>
-      )}
-      {paste && tapping && (
-        <TapAlong
-          text={text}
-          onDone={() => {
-            setTapping(false);
-            setPaste(false);
-          }}
-        />
-      )}
-      <button type="button" onClick={() => setListen(!listen)} className="text-xs font-medium text-muted hover:text-fg" data-lyrics-listen-toggle>
-        {listen ? "▾" : "▸"} Or let the phone listen to the song (slow, big download)
-      </button>
-      {listen && (
-        <div className="space-y-2.5 rounded-lg border border-line p-2.5">
+  const controls = (
+    <>
         <div className={cn("grid gap-2", big ? "sm:grid-cols-2" : "")}>
           <label className="space-y-1 text-xs text-muted">
             <span>Song language</span>
@@ -194,6 +147,64 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
             ? `Best: the large model, good at Hindi, Telugu and other languages. One-time download (${bestSize}), then it works offline. Can take a few minutes on a phone.`
             : `Quick: a small model (${CAPTION_MODELS.better.size}), fine for clear English singing. For other languages pick Best.`}
         </p>
+    </>
+  );
+
+  return (
+    <div className="space-y-3" data-lyrics-find-box>
+      <SearchWords
+        onPlainWords={(words) => {
+          setText(words);
+          setPaste(true);
+          setTapping(false);
+        }}
+      />
+      <Button size={big ? "md" : "sm"} className="w-full" icon={<ClipboardPaste size={14} />} onClick={() => setPaste(!paste)} data-lyrics-paste-toggle>
+        Paste the words
+      </Button>
+      {paste && !tapping && (
+        <div className="space-y-1.5" data-lyrics-paste>
+          <p className="text-[11px] text-faint">Copy the song&rsquo;s lyrics (e.g. from Google) and paste them here, one line of the song per line. They are used exactly as you paste them.</p>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            rows={6}
+            placeholder={"Tum hi ho\nAb tum hi ho\nZindagi ab tum hi ho"}
+            className="w-full rounded-md border border-line bg-panel-2 p-2 text-base text-fg outline-none focus:border-accent sm:text-sm"
+            aria-label="The song's words"
+            data-lyrics-paste-text
+          />
+          <div className="space-y-2 rounded-lg border border-line p-2.5">{controls}</div>
+          <p className="text-[11px] text-faint">The app listens to the song and places each of your lines where it hears it. The words stay exactly as you pasted them. Hindi, Telugu and other languages need the Best model.</p>
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="primary" icon={<Mic2 size={13} />} disabled={!text.trim() || !!job} onClick={() => void cmd.matchPastedLyrics(text, { language, model })} data-lyrics-match>
+              Match them to the song
+            </Button>
+            <Button size="sm" icon={<Timer size={13} />} disabled={!text.trim()} onClick={() => setTapping(true)} data-lyrics-tap-start>
+              Tap along instead
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!text.trim()} onClick={() => cmd.pasteLyrics(text)} data-lyrics-paste-use>
+              Just spread them out
+            </Button>
+          </div>
+        </div>
+      )}
+      {paste && tapping && (
+        <TapAlong
+          text={text}
+          onDone={() => {
+            setTapping(false);
+            setPaste(false);
+          }}
+        />
+      )}
+      <button type="button" onClick={() => setListen(!listen)} className="text-xs font-medium text-muted hover:text-fg" data-lyrics-listen-toggle>
+        {listen ? "▾" : "▸"} Or let the phone listen to the song (slow, big download)
+      </button>
+      {listen && (
+        <div className="space-y-2.5 rounded-lg border border-line p-2.5">
+          {controls}
           <Button size={big ? "md" : "sm"} icon={<Mic2 size={14} />} disabled={!!job} onClick={() => void cmd.findLyrics({ language, model })} data-lyrics-find>
             {ly && !ly.pasted && !ly.library ? "Find the words again" : "Find the words in the song"}
           </Button>

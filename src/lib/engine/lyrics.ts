@@ -421,11 +421,16 @@ function alike(a: string, b: string): number {
  * Without enough heard words, the lines are spread evenly over [from, to).
  */
 export function alignPasted(text: string, heard: LyricLine[], from: number, to: number, language = "english"): LyricLine[] {
+  return alignPastedDetailed(text, heard, from, to, language).lines;
+}
+
+/** Like alignPasted, and says how many pasted lines had at least one word found in the singing. */
+export function alignPastedDetailed(text: string, heard: LyricLine[], from: number, to: number, language = "english"): { lines: LyricLine[]; matched: number; total: number } {
   const rows = text
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  if (!rows.length || !(to > from)) return [];
+  if (!rows.length || !(to > from)) return { lines: [], matched: 0, total: 0 };
   const H = heard
     .flatMap((l) => {
       const ws = l.text.split(" ");
@@ -436,7 +441,7 @@ export function alignPasted(text: string, heard: LyricLine[], from: number, to: 
   const P = rows.flatMap((r, line) => r.split(" ").map((w) => ({ key: soundKey(w, language), line })));
   const spread = () => {
     const step = (to - from) / rows.length;
-    return fixOverlaps(rows.map((r, i) => timedLine(r, r3(from + i * step), r3(from + (i + 1) * step - 0.1))));
+    return { lines: fixOverlaps(rows.map((r, i) => timedLine(r, r3(from + i * step), r3(from + (i + 1) * step - 0.1)))), matched: 0, total: rows.length };
   };
   if (H.length < 3) return spread();
 
@@ -513,7 +518,7 @@ export function alignPasted(text: string, heard: LyricLine[], from: number, to: 
     }
     return timedLine(r, r3(t.start), r3(Math.max(t.start + 0.4, t.end)));
   });
-  return fixOverlaps(lines);
+  return { lines: fixOverlaps(lines), matched: known.length, total: rows.length };
 }
 
 function fixOverlaps(lines: LyricLine[]): LyricLine[] {
