@@ -234,7 +234,8 @@ export interface ClipEffect {
 }
 
 /** Effects placed on the FX track (they affect everything below them). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light";
+/** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =

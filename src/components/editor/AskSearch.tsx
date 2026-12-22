@@ -114,6 +114,8 @@ export function runHelpAction(id: HelpAction): string | void {
       return void cmd.addBeatFx("rgbSplit");
     case "beatStrobe":
       return void cmd.addBeatFx("strobe");
+    case "blurStart":
+      return void cmd.blurStart(4);
     case "beatBlur":
       return void cmd.addBeatFx("blurPulse");
     case "beatLetterbox":

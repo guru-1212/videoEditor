@@ -160,6 +160,8 @@ export function fxScene(fx: FxSpec, imageIndex = 3): { scene: Scene; length: num
   const hits = [0.3, 1.0, 1.7].map((t, k) =>
     makeClip({ id: `fx${k}`, trackId: TRACK_IDS.fx, type: "fx", start: t, duration: fx.kind === "adjust" ? 2.4 - t : 0.45, fx }),
   );
+  // A blur layer: blurred for most of the clip, clearing at its end.
+  if (fx.kind === "blur") return { scene: scene([base, { ...hits[0], start: 0, duration: 1.8, fadeOut: 0.6 }]), length: 2.4 };
   return { scene: scene(fx.kind === "adjust" ? [base, { ...hits[0], start: 0, duration: 2.4 }] : [base, ...hits]), length: 2.4 };
 }
 

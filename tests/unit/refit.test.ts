@@ -149,3 +149,67 @@ describe("re-fit the main row", () => {
     expect(ctx.anchors).toEqual([2]);
   });
 });
+
+describe('re-fit with media order "Continue video"', () => {
+  const assets: Record<string, Asset> = { long: video("long", 10), b: video("b", 20) };
+  const on = { beats, assets, continueVideo: true };
+  /** One 10 s video played on in five 2 s pieces (the last one to its end), then another video. */
+  function played(): Clip[] {
+    const pieces = [0, 1, 2, 3, 4].map((i) => makeClip({ id: `p${i + 1}`, trackId: TRACK_IDS.main, type: "media", assetId: "long", start: i * 2, duration: 2, sourceIn: i * 2 }));
+    return [...pieces, makeClip({ id: "next", trackId: TRACK_IDS.main, type: "media", assetId: "b", start: 10, duration: 1, sourceIn: 3 })];
+  }
+  const rows = (clips: Clip[]) => mainOf(clips).map((c) => [c.id, c.start, c.duration, c.sourceIn]);
+  /** Every piece of the long video starts where the one before it stopped. */
+  const playsOn = (clips: Clip[]) => {
+    const p = mainOf(clips).filter((c) => c.assetId === "long");
+    for (let i = 1; i < p.length; i++) expect(p[i].sourceIn).toBeCloseTo(p[i - 1].sourceIn + p[i - 1].duration, 3);
+  };
+
+  it("a shorter end moves the cut: the next pieces play on from it and the video still plays to its end", () => {
+    const out = trimAndRefit(played(), "p2", "end", 3, on);
+    expect(rows(out)).toEqual([
+      ["p1", 0, 2, 0],
+      ["p2", 2, 1, 2],
+      ["p3", 3, 2, 3],
+      ["p4", 5, 2, 5],
+      ["p5", 7, 3, 7],
+      ["next", 10, 1, 3],
+    ]);
+    playsOn(out);
+  });
+
+  it("other media orders keep each clip's own part of the video", () => {
+    const out = trimAndRefit(played(), "p2", "end", 3, o);
+    expect(byId(out, "p3")?.sourceIn).toBe(4);
+  });
+
+  it("a trimmed start cuts that footage away; the pieces after it still play on", () => {
+    const out = trimAndRefit(played(), "p3", "start", 5, on);
+    expect(rows(out).slice(2, 4)).toEqual([
+      ["p3", 4, 1, 5],
+      ["p4", 5, 2, 6],
+    ]);
+  });
+
+  it("a deleted piece stays gone (the next one doesn't go back to show it)", () => {
+    const out = deleteAndRefit(played(), ["p3"], on);
+    expect(byId(out, "p4")).toMatchObject({ start: 4, sourceIn: 6 });
+  });
+
+  it("a longer end takes footage from the next pieces; a piece left with none is dropped", () => {
+    const out = trimAndRefit(played(), "p1", "end", 5, on);
+    expect(rows(out)).toEqual([
+      ["p1", 0, 5, 0],
+      ["p2", 5, 2, 5],
+      ["p3", 7, 2, 7],
+      ["p4", 9, 1, 9],
+      ["next", 10, 1, 3],
+    ]);
+  });
+
+  it("is on when the project's media order is Continue video", () => {
+    const p = { beats: [], clips: [], audioAssetId: null, generation: null, analysis: null };
+    expect(refitContext({ ...p, style: { orderMode: "continue" } }, {}).continueVideo).toBe(true);
+    expect(refitContext({ ...p, style: { orderMode: "smart" } }, {}).continueVideo).toBe(false);
+  });
+});

@@ -6,6 +6,7 @@ export const FX_KINDS: Record<FxKind, { label: string; description: string; beat
   shake: { label: "Camera shake", description: "Short burst of handheld shake", beat: true },
   rgbSplit: { label: "RGB split", description: "Chromatic glitch offset", beat: true },
   blurPulse: { label: "Blur pulse", description: "Soft blur that clears on the beat", beat: true },
+  blur: { label: "Blur", description: "Steady blur over the picture below it (text stays sharp); can clear at its end", beat: false },
   strobe: { label: "Strobe", description: "Rapid flicker for drops", beat: true },
   buildUp: { label: "Build-up", description: "Shake and zoom that grow stronger until the drop", beat: true },
   letterbox: { label: "Letterbox", description: "Cinematic bars slide in", beat: false },
@@ -14,7 +15,7 @@ export const FX_KINDS: Record<FxKind, { label: string; description: string; beat
 };
 
 /** Beat effects a beat-effect layer can be switched to (lights and colour layers have their own panels). */
-export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light");
+export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light" && k !== "blur");
 
 export const FX_KIND_IDS = Object.keys(FX_KINDS) as FxKind[];
 

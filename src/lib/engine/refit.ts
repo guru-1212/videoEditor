@@ -30,6 +30,11 @@ export interface RefitOptions {
   drop?: number | null;
   /** A fixed end for a clip starting at `start`, instead of the usual beat snapping. */
   endOf?: (c: Clip, start: number) => number | undefined;
+  /**
+   * Media order "Continue video": a clip that played on from the piece of the same video before
+   * it still does after the edit (it starts in the video where that piece now ends).
+   */
+  continueVideo?: boolean;
 }
 
 /** Everything the re-fit needs from a project: beats with their strength, and the song's sections. */
@@ -40,6 +45,7 @@ export function refitContext(
     audioAssetId: string | null;
     generation: { songStart: number } | null;
     analysis: { sections: (Pick<AnalysisSection, "start"> & Partial<AnalysisSection>)[] } | null;
+    style?: { orderMode?: string };
   },
   assets: Record<string, Asset>,
 ): RefitOptions {
@@ -51,7 +57,7 @@ export function refitContext(
     .sort((a, b) => a.t - b.t);
   const anchors = (project.analysis?.sections ?? []).map((x) => r3(x.start + offset)).filter((t) => t > 0.5);
   const drop = firstDrop({ sections: (project.analysis?.sections ?? []) as AnalysisSection[] });
-  return { beats: strong.map((b) => b.t), assets, strong, anchors, drop: drop == null ? null : r3(drop + offset) };
+  return { beats: strong.map((b) => b.t), assets, strong, anchors, drop: drop == null ? null : r3(drop + offset), continueVideo: project.style?.orderMode === "continue" };
 }
 
 /** Beat times on the timeline (song beats moved by the music clip's offset), not cut off at its end. */
@@ -120,11 +126,14 @@ function beatGap(beats: number[], t: number): number {
  * Clips before `from` keep their place; a locked clip keeps its place and the clip before it
  * stretches or shrinks to meet it.
  */
-export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: number, o: RefitOptions): Clip[] {
+export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: number, o: RefitOptions, unlink: string[] = []): Clip[] {
   const main = TRACK_IDS.main;
   const laid: Clip[] = [];
+  const links = continuations(before, o);
+  /** A clip left out because the piece before it now shows all its footage → that piece. */
+  const standIn = new Map<string, string>();
   let cursor = from;
-  for (const c of order) {
+  for (let c of order) {
     if (c.start < from - 1e-3 && end(c) <= from + 1e-3 && before.some((b) => b.id === c.id && Math.abs(b.start - c.start) < 1e-3)) {
       laid.push(c); // untouched, before the edit
       continue;
@@ -136,7 +145,27 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
       cursor = end(c);
       continue;
     }
-    const e = o.endOf?.(c, cursor) ?? snappedEnd(c, cursor, c.duration, o);
+    let want = c.duration;
+    // "Continue video": play on from where the piece before (same video) now stops.
+    const link = links.get(c.id);
+    const prev = laid[laid.length - 1];
+    if (link && prev && !unlink.includes(c.id) && (standIn.get(link) ?? link) === prev.id) {
+      const V = o.assets[c.assetId!]?.duration ?? Infinity;
+      const at = r3(sourceEnd(prev));
+      if (Math.abs(at - c.sourceIn) > 1e-3) {
+        if (V - at < 0.3) {
+          standIn.set(c.id, prev.id); // the piece before already shows all of it
+          continue;
+        }
+        const plain = !c.keyframes.speed?.length;
+        // A piece that showed the video to its end still does; the others keep their length.
+        const toEnd = plain && Number.isFinite(V) && sourceEnd(c) >= V - 0.6;
+        c = { ...c, sourceIn: at };
+        if (toEnd) want = (V - at) / Math.max(0.01, c.speed);
+        else if (plain && Number.isFinite(V)) want = Math.min(want, (V - at) / Math.max(0.01, c.speed));
+      }
+    }
+    const e = o.endOf?.(c, cursor) ?? snappedEnd(c, cursor, want, o);
     laid.push(resized(c, cursor, e - cursor, o.beats));
     cursor = e;
   }
@@ -174,6 +203,25 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
     out.push(moved);
   }
   return normalizeTransitions([...out, ...laid]);
+}
+
+/** Where a clip's footage stops in its video. */
+const sourceEnd = (c: Clip) => sourceTimeAt(c, c.duration);
+
+/**
+ * "Continue video": each main-row clip that starts in its video where the clip just before it
+ * (the same video) stopped → that clip's id. Empty in the other media orders.
+ */
+function continuations(before: Clip[], o: RefitOptions): Map<string, string> {
+  const links = new Map<string, string>();
+  if (!o.continueVideo) return links;
+  for (let i = 1; i < before.length; i++) {
+    const p = before[i - 1];
+    const c = before[i];
+    if (!c.assetId || c.assetId !== p.assetId || c.locked || o.assets[c.assetId]?.kind !== "video") continue;
+    if (Math.abs(c.sourceIn - sourceEnd(p)) <= 0.1) links.set(c.id, p.id);
+  }
+  return links;
 }
 
 function resized(c: Clip, start: number, dur: number, beats: number[] = []): Clip {
@@ -227,7 +275,8 @@ export function moveAndRefit(clips: Clip[], ids: string[], index: number, o: Ref
 /**
  * Move a main-row clip's start or end edge to `t` (`t` inside the clip cuts that part away; past
  * the edge shows more of the video). The clip keeps its place and everything after it moves up
- * (or along) onto the beats.
+ * (or along) onto the beats. In "Continue video" the next pieces of the same video play on from
+ * the clip's new end, so a shorter end moves the cut rather than losing footage.
  */
 export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t: number, o: RefitOptions): Clip[] {
   const before = mainRow(clips);
@@ -236,7 +285,8 @@ export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t
   if (edge === "start" ? t >= end(c) - MIN : t <= c.start + MIN) return clips;
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
   const cut = edge === "start" ? { ...trimStart(c, t, asset), start: c.start } : trimEnd(c, t, asset);
-  return refitMain(clips, before, before.map((x) => (x.id === id ? cut : x)), c.start, o);
+  // A trimmed start is footage cut away on purpose: that clip doesn't go back to where the one before it stopped.
+  return refitMain(clips, before, before.map((x) => (x.id === id ? cut : x)), c.start, o, edge === "start" ? [id] : []);
 }
 
 /* ------------------------------------------------------------------ */
@@ -298,7 +348,8 @@ export function slowAndStretch(clips: Clip[], ids: string[], mode: SlowLength, o
   }
 
   const endOf = (c: Clip, start: number) => r3(at(pos(start) + length.get(c.id)!));
-  let out = refitMain(clips, before, before, from, { ...o, endOf });
+  // The stretched clips show the same footage (slower), so the next clips start where they did.
+  let out = refitMain(clips, before, before, from, { ...o, endOf, continueVideo: false });
   const stretched = targets.map((c) => c.id);
   const oldEnd = end(before[before.length - 1]);
   const newEnd = Math.max(...mainRow(out).map(end));

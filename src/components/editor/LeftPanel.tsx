@@ -39,7 +39,7 @@ import type { LightSpec } from "@/lib/engine/types";
 import { STICKERS } from "@/lib/engine/stickers";
 import { CAPTION_LANGUAGES, CAPTION_STYLE_IDS, CAPTION_STYLES, type CaptionStyleId } from "@/lib/engine/captions";
 import { CAPTION_MODELS, type CaptionModel } from "@/lib/client/captions";
-import { captionClips, type CaptionSource } from "@/lib/editor/commands";
+import { captionClips, startBlur, type CaptionSource } from "@/lib/editor/commands";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { ScenePreview } from "@/components/gallery/ScenePreview";
@@ -740,6 +740,43 @@ const FILL_OPTIONS: { value: FillKind; label: string; title: string }[] = [
   { value: "blurPulse", label: "Blur", title: "A blur pulse on every empty beat" },
 ];
 
+const BLUR_SECONDS = [2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n} s` }));
+const BLUR_STRENGTHS = [
+  { value: "0.5", label: "Light" },
+  { value: "1", label: "Medium" },
+  { value: "1.5", label: "Strong" },
+];
+
+/** One tap: a steady blur over the first seconds of the reel (every clip there; text stays sharp). */
+function BlurStart() {
+  const layer = useEditor((s) => (s.project ? startBlur(s.project) : undefined));
+  const [secs, setSecs] = useState(() => String(layer ? Math.min(5, Math.max(2, Math.round(layer.duration))) : 4));
+  const [strength, setStrength] = useState(() => String(layer?.fx?.intensity ?? 1));
+  const [clear, setClear] = useState(() => (layer ? layer.fadeOut > 0 : true));
+  return (
+    <div data-blur-start className="space-y-2">
+      <p className="-mt-1 text-[11px] text-muted">Blurs every clip in the first seconds of the reel. Your text stays sharp.</p>
+      <Field label="How long">
+        <Segmented size="sm" className="w-full" value={secs} onChange={setSecs} options={BLUR_SECONDS} />
+      </Field>
+      <Field label="Strength">
+        <Segmented size="sm" className="w-full" value={strength} onChange={setStrength} options={BLUR_STRENGTHS} />
+      </Field>
+      <Toggle label="Clear slowly at the end" checked={clear} onChange={setClear} />
+      <div className="flex gap-1.5">
+        <Button size="sm" variant="primary" className="flex-1" data-blur-start-go onClick={() => cmd.blurStart(Number(secs), Number(strength), clear)}>
+          {layer ? "Update the blur" : `Blur the first ${secs} s`}
+        </Button>
+        {layer && (
+          <Button size="sm" variant="ghost" data-blur-start-remove onClick={() => cmd.removeStartBlur()}>
+            Remove
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FillBeats() {
   const [kind, setKind] = useState<FillKind>("match");
   const hasBeats = useEditor((s) => !!s.project?.analysis && !!s.project.beats.length);
@@ -912,6 +949,9 @@ function EffectsTab() {
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Nothing selected: applies to the whole reel."}</p>
         <LookGrid value="" onPick={(l) => cmd.applyLook(l)} marks={media.length ? countBy(media, (c) => c.look) : { [wholeLook]: 1 }} of={media.length || 1} />
       </Section>
+      <Section help="blur-start" title="Blur the start">
+        <BlurStart />
+      </Section>
       <LightsSection />
       <Section help="fill-beats" title="Fill missing beats">
         <FillBeats />
@@ -921,7 +961,7 @@ function EffectsTab() {
       </Section>
       <Section help="beat-fx" title="Beat effects at playhead">
         <div className="grid grid-cols-2 gap-1.5">
-          {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "strobe", "letterbox"] as const).map((k) => (
+          {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "blur", "strobe", "letterbox"] as const).map((k) => (
             <Tip key={k} label={FX_KINDS[k].description}>
               <button type="button" onClick={() => cmd.addBeatFx(k)} className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted hover:border-fx/60 hover:text-fg">
                 + {FX_KINDS[k].label}

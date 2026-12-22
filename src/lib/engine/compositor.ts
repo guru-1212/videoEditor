@@ -8,7 +8,7 @@ import { drawSurface, releaseSide, resetCtx, rgbSplit, sideSurface, vignette, ty
 import { ease } from "./easing";
 import { fontStack } from "./fonts";
 import { sourceTimeAt, transformAt } from "./keyframes";
-import { renderLight } from "./lights";
+import { lightEnvelope, renderLight } from "./lights";
 import { currentWord } from "./captions";
 import { keyPixels } from "./chroma";
 import { clipNeedsMask, cutoutActive } from "./cutout";
@@ -652,6 +652,13 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
       const copy = snapshot(target, env);
       const r = Math.min(W, H) * 0.02 * k * decay;
       if (r > 0.3) drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale: 1.02 });
+      break;
+    }
+    case "blur": {
+      // Steady blur (no decay); the clip's fade in/out eases it on and off.
+      const copy = snapshot(target, env);
+      const r = Math.min(W, H) * 0.02 * k * lightEnvelope(clip, lt);
+      if (r > 0.3) drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale: 1 + Math.min(0.06, (r / Math.min(W, H)) * 2) });
       break;
     }
     case "adjust": {

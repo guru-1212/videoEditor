@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Crosshair, Download, Film, FolderOpen, ImagePlus, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Sparkles, Type, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Crosshair, Download, Film, FolderOpen, ImagePlus, ListOrdered, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Shuffle, Sparkles, Type, Wand2, X } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
@@ -30,15 +30,22 @@ const CONTINUE_HINT = "Each video plays from start to end, cut on the beats, the
 
 const S = () => useEditor.getState();
 
+/** A video this long (seconds) or longer gets "Continue video" picked for it in the Order step. */
+const LONG_VIDEO = 20;
+/** Projects whose Order step already picked "Continue video" by itself (so going back and changing it sticks). */
+const autoPicked = new Set<string>();
+
 /**
  * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
- * reopen on the same step ("Text" came later, so it has id 8; "Words", the song's words, id 9).
+ * reopen on the same step ("Text" came later, so it has id 8; "Words", the song's words, id 9;
+ * "Order", how the videos play, id 11).
  */
 const STEPS = [
   { id: 0, name: "Name" },
   { id: 1, name: "Music" },
   { id: 2, name: "Beats" },
   { id: 3, name: "Media" },
+  { id: 11, name: "Order" },
   { id: 10, name: "Steady" },
   { id: 4, name: "Style" },
   { id: 8, name: "Text" },
@@ -98,6 +105,7 @@ export function Wizard() {
             {cur === "Music" && <StepMusic onSkip={() => setStep(at("Media"))} />}
             {cur === "Beats" && <StepBeats />}
             {cur === "Media" && <StepMedia />}
+            {cur === "Order" && <StepOrder />}
             {cur === "Steady" && <StepSteady />}
             {cur === "Style" && <StepStyle />}
             {cur === "Text" && <StepText />}
@@ -258,6 +266,69 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           {library.map((a) => (
             <AssetTile key={a.id} asset={a} selected={a.id === project.audioAssetId} onClick={() => a.id !== project.audioAssetId && S().setMusic(a)} />
           ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+const ORDERS: { value: StyleSettings["orderMode"]; label: string; text: string; icon: React.ReactNode }[] = [
+  { value: "continue", label: "Continue video", text: CONTINUE_HINT, icon: <Film size={18} /> },
+  { value: "smart", label: "Best moments", text: "The best parts of your videos and photos, with the sharpest, brightest shots on the drop.", icon: <Sparkles size={18} /> },
+  { value: "library", label: "As I ordered them", text: "Your photos and videos in the order you added them, best parts of each video.", icon: <ListOrdered size={18} /> },
+  { value: "shuffle", label: "Shuffle", text: "A different mix each time you generate.", icon: <Shuffle size={18} /> },
+];
+
+/**
+ * How the videos play: "Continue video" (each video start to end, cut on the beats) or picked
+ * moments. A long video gets "Continue video" picked for it, once; the user can change it.
+ */
+function StepOrder() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const mode = project.style.orderMode;
+  const videos = project.media.map((m) => assets[m.assetId]).filter((a) => a?.kind === "video" && a.status === "ready");
+  const longest = Math.max(0, ...videos.map((a) => a!.duration ?? 0));
+  const total = videos.reduce((s, a) => s + (a!.duration ?? 0), 0);
+  const long = longest >= LONG_VIDEO;
+  useEffect(() => {
+    if (!long || autoPicked.has(project.id)) return;
+    autoPicked.add(project.id);
+    if (S().project?.style.orderMode === "smart") S().update((d) => void (d.style.orderMode = "continue"));
+  }, [long, project.id]);
+  return (
+    <>
+      <Hero
+        icon={<Film size={20} />}
+        title="How should your videos play?"
+        text={long ? "You added a long video, so it plays on from start to end: every cut is on a beat and each clip starts where the one before stopped. Pick another way if you prefer." : "Play each video on from start to end, or let the app pick the best moments."}
+      />
+      <div className="grid max-w-2xl gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Media order" data-wizard-order>
+        {ORDERS.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={mode === o.value}
+            data-order-choice={o.value}
+            onClick={() => S().update((d) => void (d.style.orderMode = o.value))}
+            className={cn("flex items-start gap-3 rounded-xl border p-3 text-left transition-colors", mode === o.value ? "border-accent bg-accent-soft" : "border-line bg-panel-2 hover:border-line-2")}
+          >
+            <span className={cn("mt-0.5 shrink-0", mode === o.value ? "text-accent-2" : "text-muted")}>{o.icon}</span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-2 text-sm font-semibold">
+                {o.label}
+                {o.value === "continue" && long && <span className="rounded-full bg-accent px-1.5 py-px text-[10px] font-medium text-white">Recommended</span>}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted">{o.text}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {mode === "continue" && (
+        <div className="mt-4 max-w-2xl space-y-1.5 rounded-xl border border-line bg-panel-2 p-3 text-xs text-muted" data-continue-hint>
+          {total > 0 && <p>Your videos run {formatTime(total)}: the reel will be about that long, so the Length in Final touches isn’t used.</p>}
+          <p>Later, trim a clip on the timeline and the next clip plays on from the new cut, so no part of the video is skipped.</p>
         </div>
       )}
     </>
@@ -580,32 +651,25 @@ function StepDetails() {
   const project = useEditor((s) => s.project)!;
   const st = project.style;
   const a = project.analysis;
+  const cont = st.orderMode === "continue";
   return (
     <>
-      <Hero icon={<Sparkles size={20} />} title="Final touches" text="How long should it be? The song plays from its start, as is, unless you pick its best part." />
+      <Hero icon={<Sparkles size={20} />} title="Final touches" text={cont ? "The reel is as long as your videos (Continue video). The song plays from its start, as is, unless you pick its best part." : "How long should it be? The song plays from its start, as is, unless you pick its best part."} />
       <div className="max-w-lg space-y-5">
-        <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
-          <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
-        </Field>
-        {st.reelLength !== "full" && (
+        {cont ? (
+          <p className="rounded-xl border border-line bg-panel-2 p-3 text-xs text-muted" data-continue-length>
+            Length: as long as your videos. Change how the videos play in the Order step.
+          </p>
+        ) : (
+          <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
+            <Segmented className="w-full" value={String(st.reelLength)} onChange={(v) => S().update((d) => void (d.style.reelLength = (v === "full" ? "full" : Number(v)) as ReelLength))} options={LENGTHS} />
+          </Field>
+        )}
+        {(cont || st.reelLength !== "full") && (
           <Field label="Song part">
             <Segmented className="w-full" value={st.songPart ?? "start"} onChange={(v) => S().update((d) => void ((d.style.songPart = v), (d.style.songStart = null)))} options={SONG_PARTS} />
           </Field>
         )}
-        <Field label="Media order">
-          <Select<StyleSettings["orderMode"]>
-            aria-label="Media order"
-            value={st.orderMode}
-            onChange={(v) => S().update((d) => void (d.style.orderMode = v))}
-            options={[
-              { value: "smart", label: "Smart (best on drops)" },
-              { value: "library", label: "As I ordered them" },
-              { value: "shuffle", label: "Shuffle" },
-              { value: "continue", label: "Continue video (each video start to end)" },
-            ]}
-          />
-          {st.orderMode === "continue" && <p data-continue-hint className="mt-1.5 text-[11px] text-muted">{CONTINUE_HINT}</p>}
-        </Field>
         <Field label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
           <Select<Feel> aria-label="Feel" value={st.feel ?? "auto"} options={FEEL_IDS.map((f) => ({ value: f, label: FEELS[f].label }))} onChange={(v) => S().update((d) => void (d.style.feel = v))} />
         </Field>

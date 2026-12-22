@@ -917,12 +917,24 @@ function FxPanel({ clip }: { clip: Clip }) {
       <Section title={FX_KINDS[fx.kind].label}>
         <p className="-mt-1 text-[11px] text-faint">{FX_KINDS[fx.kind].description}</p>
         <Toggle label="On" checked={!fx.off} onChange={(v) => set((x) => void (x.off = !v))} />
-        {fx.kind !== "adjust" && (
+        {fx.kind !== "adjust" && fx.kind !== "blur" && (
           <Field label="Type">
             <Select value={fx.kind} options={BEAT_FX_KINDS.map((k) => ({ value: k, label: FX_KINDS[k].label }))} onChange={(v) => set((x) => void (x.kind = v))} />
           </Field>
         )}
-        <ClipSlider label="Intensity" value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+        <ClipSlider label={fx.kind === "blur" ? "Strength" : "Intensity"} value={fx.intensity} min={0} max={1.5} step={0.01} defaultValue={1} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+        {fx.kind === "blur" && (
+          <ClipSlider
+            label="Clears over"
+            value={clip.fadeOut}
+            min={0}
+            max={Math.max(0.1, Math.min(3, clip.duration))}
+            step={0.05}
+            defaultValue={0.8}
+            format={(v) => (v < 0.05 ? "Stops at once" : `${v.toFixed(1)} s`)}
+            onChange={(v) => patchClip(clip.id, (c) => void (c.fadeOut = r3(v)))}
+          />
+        )}
         {fx.kind === "buildUp" && (
           <Field label="What grows">
             <Segmented

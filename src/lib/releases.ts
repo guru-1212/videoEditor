@@ -18,6 +18,45 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.43",
+    title: "Blur the start, and long videos that play on",
+    items: [
+      {
+        id: "43-blur-start",
+        title: "Blur the first seconds of your reel in one tap",
+        what: "Effects › Blur the start: pick how long (2–5 s) and how strong, and tap “Blur the first 4 s”. Every clip there is blurred, your text stays sharp, and the blur can clear slowly at the end. Drag the Blur layer’s edge on the FX row to change its length. “+ Blur” in Beat effects puts a blur anywhere.",
+        test: [
+          "Open a reel, then Media & style › Effects › Blur the start.",
+          "Pick 4 s and Medium, keep “Clear slowly at the end” on, and tap “Blur the first 4 s”.",
+          "Play from the start: the first 4 seconds are blurred and clear at the end; a title on top stays sharp. Tap Remove to take it off.",
+        ],
+        help: "blur-start",
+      },
+      {
+        id: "43-order-step",
+        title: "New Order step: a long video plays on from start to end",
+        what: "The guided setup has a new Order step after your photos and videos. When you add a video of 20 seconds or more, “Continue video” is picked for you: the video is cut on the beats and each clip starts where the one before stopped. You can pick Best moments, As I ordered them or Shuffle instead.",
+        test: [
+          "Start a new reel with the guided setup and add one long video (20 s or more).",
+          "Tap Next: the Order step shows “Continue video” picked and Recommended.",
+          "Generate, then play: each clip carries on from where the last one stopped.",
+        ],
+        help: "continue-video",
+      },
+      {
+        id: "43-trim-continue",
+        title: "Trim a clip and the next one plays on from the new cut",
+        what: "With “Continue video”, making a clip’s end shorter on the timeline no longer skips that part of the video: the next clip starts from the new cut, and the video still plays to its end, on the beats. Trimming a clip’s start still cuts that part away.",
+        test: [
+          "Make a reel with “Continue video” from one long video.",
+          "Drag the end of the second clip to the left (or use Trim end here).",
+          "Play it: the third clip starts exactly where the second now ends, with nothing skipped.",
+        ],
+        help: "trim-here",
+      },
+    ],
+  },
+  {
     version: "1.0.42",
     title: "Your pasted words, timed to the singing",
     items: [

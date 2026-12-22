@@ -86,6 +86,24 @@ function refitOptions() {
   return project ? refitContext(project, assets) : { beats: [], assets };
 }
 
+/**
+ * Trim a main-row clip and re-fit the rest. In "Continue video" the next pieces of the same video
+ * play on from the new cut, and the user is told so (the trimmed part isn't lost).
+ */
+function trimMain(id: string, edge: "start" | "end", t: number) {
+  const was = new Map(S().project?.clips.map((c) => [c.id, c.sourceIn]) ?? []);
+  S().setClips((clips) => trimAndRefit(clips, id, edge, t, refitOptions()));
+  const p = S().project;
+  if (p?.style.orderMode !== "continue") return;
+  const moved = p.clips.some((c) => c.id !== id && c.trackId === TRACK_IDS.main && was.has(c.id) && Math.abs((was.get(c.id) ?? 0) - c.sourceIn) > 1e-3);
+  if (moved) S().notify(edge === "end" ? "Continue video: the next clip now plays on from where this one ends, so no part of the video is skipped" : "Continue video: the next clips play on from this clip’s new end");
+}
+
+/** The steady Blur layer at the very start of the reel ("Blur the start"), if there is one. */
+export function startBlur(p: Pick<Project, "clips">): Clip | undefined {
+  return p.clips.find((c) => c.type === "fx" && c.fx?.kind === "blur" && c.start < 0.05);
+}
+
 export function beatPeriod(p: Project): number {
   return p.analysis?.bpm ? 60 / p.analysis.bpm : 0.5;
 }
@@ -136,13 +154,13 @@ export const cmd = {
     const c = project.clips.find((x) => x.trackId === TRACK_IDS.main && x.type === "media" && time > x.start + 0.15 && time < x.start + x.duration - 0.15);
     if (!c) return S().notify("Move the white line inside a clip on the main row (not right on its edge)");
     if (c.locked || trackLocked(project, c.trackId)) return S().notify("That clip is locked");
-    S().setClips((clips) => trimAndRefit(clips, c.id, edge, time, refitOptions()));
+    trimMain(c.id, edge, time);
     S().setTime(c.start + (edge === "start" ? 0 : Math.max(0, time - c.start)));
   },
 
   /** Dragging a main-row clip's edge: the clips after it follow onto the beats. */
   trimMainEdge(id: string, edge: "start" | "end", t: number) {
-    S().setClips((clips) => trimAndRefit(clips, id, edge, t, refitOptions()));
+    trimMain(id, edge, t);
   },
 
   /** Delete and let the neighbour fill the hole: later cuts stay on their beats. */
@@ -701,15 +719,55 @@ export const cmd = {
     });
   },
 
-  addBeatFx(kind: "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "strobe" | "letterbox") {
+  addBeatFx(kind: "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "strobe" | "letterbox" | "blur") {
     const { project, time } = S();
     if (!project) return;
-    const dur = kind === "letterbox" ? 3 : kind === "strobe" ? 0.5 : 0.3;
-    const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(time), duration: dur, fx: { kind, intensity: 1, ...(kind === "letterbox" ? { letterbox: 1 } : {}) } });
+    const dur = kind === "letterbox" ? 3 : kind === "blur" ? 2 : kind === "strobe" ? 0.5 : 0.3;
+    const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: r3(time), duration: dur, fadeOut: kind === "blur" ? 0.5 : 0, fx: { kind, intensity: 1, ...(kind === "letterbox" ? { letterbox: 1 } : {}) } });
     S().update((d) => {
       d.clips.push(clip);
     });
     S().select([clip.id]);
+  },
+
+  /**
+   * Blur the first `seconds` of the reel: one steady Blur layer on the FX row over every clip
+   * there (text stays sharp). Tapping again changes that layer instead of adding another.
+   * `clear`: the blur clears over its last part instead of stopping at once.
+   */
+  blurStart(seconds: number, strength = 1, clear = true) {
+    const p = S().project;
+    if (!p) return;
+    const end = timelineEnd(p.clips.filter((c) => c.type === "media"));
+    if (end <= 0) return S().notify("Add photos or videos to the reel first");
+    const dur = r3(Math.max(0.5, Math.min(seconds, end)));
+    const fadeOut = clear ? r3(Math.min(0.8, dur * 0.4)) : 0;
+    const old = startBlur(p);
+    let id = old?.id;
+    S().update((d) => {
+      const c = old && d.clips.find((x) => x.id === old.id);
+      if (c) {
+        c.duration = dur;
+        c.fadeOut = fadeOut;
+        c.fx = { ...c.fx!, intensity: strength, off: false };
+        return;
+      }
+      const clip = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: 0, duration: dur, fadeOut, fx: { kind: "blur", intensity: strength }, label: "Blur" });
+      id = clip.id;
+      d.clips.push(clip);
+    });
+    if (id) S().select([id]);
+    S().setTime(0);
+    S().notify(`The first ${Math.round(dur * 10) / 10} s are blurred. Drag the Blur layer’s edge on the FX row to make it longer or shorter.`);
+  },
+
+  /** Take the blur off the start of the reel. */
+  removeStartBlur() {
+    const p = S().project;
+    const old = p && startBlur(p);
+    if (!old) return;
+    S().update((d) => void (d.clips = d.clips.filter((c) => c.id !== old.id)));
+    S().select([]);
   },
 
   /**

@@ -1541,6 +1541,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       blurPulse: clamp(period * 0.5, 0.15, 0.4),
       strobe: clamp(period * 1, 0.3, 0.8),
       buildUp: 0,
+      blur: 0,
       adjust: 0,
       letterbox: 0,
       light: 0,
