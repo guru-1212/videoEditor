@@ -1514,15 +1514,23 @@ function autoSpeed(ctx: Ctx, main: Clip[], rng: Rng) {
 function templateSpeed(ctx: Ctx, main: Clip[], speed: NonNullable<CutRecipe["speed"]>) {
   let before = 0;
   let after = 0;
+  const usable = (clip: Clip) => {
+    const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+    return !clip.locked && asset?.kind === "video" && clip.duration >= 0.4 && !clip.keyframes.speed?.length;
+  };
+  const lastVideo = speed.last ? [...main].sort((a, b) => a.start - b.start).filter(usable).pop() : undefined;
   for (const clip of main) {
     const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
-    if (clip.locked || asset?.kind !== "video" || clip.duration < 0.4 || clip.keyframes.speed?.length) continue;
+    if (!usable(clip) || !asset) continue;
     const intro = !!speed.intro && ctx.reveal != null && clip.start < ctx.reveal - 0.05;
-    const edit = intro ? speed.intro![before++ % speed.intro!.length] : speed.main[after++ % speed.main.length];
+    const isLast = clip === lastVideo && !intro;
+    const edit = isLast ? speed.last! : intro ? speed.intro![before++ % speed.intro!.length] : speed.main[after++ % speed.main.length];
     if (edit === "none") continue;
     const end = clip.start + clip.duration;
     const beats = ctx.beats.filter((b) => b.t > clip.start + 0.05 && b.t < end - 0.05).map((b) => r3(b.t - clip.start));
-    const hit = beats.length ? beats.reduce((a, b) => (Math.abs(b - clip.duration * 0.4) < Math.abs(a - clip.duration * 0.4) ? b : a)) : undefined;
+    // The ending's edit lands late in the shot (a freeze to end on); others a little before the middle.
+    const aim = clip.duration * (isLast ? 0.7 : 0.4);
+    const hit = beats.length ? beats.reduce((a, b) => (Math.abs(b - aim) < Math.abs(a - aim) ? b : a)) : undefined;
     const done = applySpeedEdit(clip, edit, asset.duration, { hit, beats });
     clip.keyframes = done.keyframes;
     clip.sourceIn = done.sourceIn;
@@ -1539,7 +1547,9 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
   // "auto" only for styles that really hit the beats (not the odd soft flash of calm styles).
   const build = buildUpMode(ctx.project.style, kinds.reduce((s, [, p]) => s + p, 0) >= 0.2);
   if (build !== "off" && !(ctx.cues && ctx.cues.end >= to - 0.5)) out.push(...buildUpFx(ctx, rng.fork("buildups"), from, to, existing, build, kinds));
-  if (!ctx.project.style.beatFx || !kinds.length) return out;
+  // A template with no random beat effects can still have its one hit on the reveal (below).
+  const revealOnly = !kinds.length && !!ctx.style.recipe?.revealFx;
+  if (!ctx.project.style.beatFx || (!kinds.length && !revealOnly)) return out;
   const busy = (a: number, b: number) => [...existing, ...out].some((c) => a < c.start + c.duration && b > c.start);
   const transitionAt = (t: number) => main.find((c) => c.transitionIn && Math.abs(c.start - t) < 0.12 && ["flash", "glitch", "zoomBlur", "fadeWhite"].includes(c.transitionIn.type));
 
@@ -1581,6 +1591,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
   if (recipe?.revealFx && ctx.reveal != null && ctx.reveal >= from && ctx.reveal < to) {
     place(ctx.reveal, recipe.revealFx, 1, true);
   }
+  if (revealOnly) return out;
   // Same song as the reference: its flashes and punches at the same moments, and no others.
   if (ctx.cues) {
     for (const f of ctx.cues.fx) if (f.t >= from && f.t < to) place(f.t, f.kind, E(ctx, f.t), true);

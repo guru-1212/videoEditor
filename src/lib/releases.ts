@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.47",
+    title: "A Slow-mo walk template, and every setup step in view",
+    items: [
+      {
+        id: "47-slow-walk",
+        title: "Slow-mo walk: the gym walk-in reel in one tap",
+        what: "A new template in Style › Slow motion. Your walk plays at normal speed until the song’s drop, then goes into smooth slow motion with one Big combo hit (flash + zoom + shake) on the drop. It ends on a freeze, with cinema bars and a dark gym look (Beast mode, Gritty or Mono muscle), and a big line on the drop plus a closing line at the end (“no days off” / “built, not born”: type your own).",
+        test: [
+          "Film the walk at 60 or 120 fps if you can, from a low angle.",
+          "In the guided setup’s Style step (or Media & style › Style), pick Slow-mo walk in the Slow motion group, then Generate.",
+          "Play it: normal speed, then slow motion and a big hit on the drop, cinema bars, and a freeze near the end.",
+        ],
+        help: "slow-templates",
+      },
+      {
+        id: "47-steps",
+        title: "The guided setup shows all its steps",
+        what: "The step bar at the top wraps onto a second line instead of hiding the last steps, and on a phone the step you are on shows its name.",
+        test: ["Open the guided setup: all 14 steps are visible, and the current one shows its name."],
+        help: "wizard",
+      },
+    ],
+  },
+  {
     version: "1.0.46",
     title: "Beat effects your way: by loudness in dB, by instrument, or by tapping along",
     items: [

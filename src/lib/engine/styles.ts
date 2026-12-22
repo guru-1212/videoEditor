@@ -115,7 +115,7 @@ export interface CutRecipe {
    * Slow-motion templates: the speed edit for every video shot, taken in turn (`intro` before
    * the reveal, when given; `main` otherwise). "none" leaves that shot at normal speed.
    */
-  speed?: { intro?: SpeedEdit[]; main: SpeedEdit[] };
+  speed?: { intro?: SpeedEdit[]; main: SpeedEdit[]; /** The reel's last video gets this instead (e.g. a freeze to end on). */ last?: SpeedEdit };
   /**
    * Templates made from a reference reel: its shots in beats (halves allowed), in order, before
    * the reveal and from it. With `exact` on, a new song is cut to this pattern shot for shot: the
@@ -756,6 +756,36 @@ export const STYLES: Record<BuiltinStyleId, StylePreset> = {
     title: { font: "Montserrat", animation: "slideUp", weight: 800, uppercase: true, letterSpacing: 0.05 },
     recipe: { intro: [4, 4], main: [4, 4], speed: { main: ["dropSlow", "slowmo", "ramp", "freeze"] } },
     textTemplate: "none",
+  }),
+  slowWalk: P({
+    id: "slowWalk",
+    name: "Slow-mo walk",
+    description: "The gym walk-in: normal speed until the drop, then slow motion with a big hit on it, cinema bars, a dark gym look and a freeze to end on.",
+    accent: "#ef4444",
+    pace: { min: 1.6, target: 2.6, max: 4.5 },
+    energyResponse: 0.15,
+    beatSync: 1,
+    // Few, plain transitions: the walk itself is the show.
+    transitionRate: 0.2,
+    transitions: { fadeBlack: 2, crossfade: 1 },
+    transitionLength: 0.8,
+    // Barely any camera move: slow motion with a slow push in.
+    motionIntensity: 0.3,
+    zoomIntensity: 0.5,
+    rotationIntensity: 0,
+    motions: { zoomIn: 3, driftV: 1 },
+    motionEasing: ["easeInOut"],
+    // No random beat effects: one big combo hit on the drop (revealFx) is all it gets.
+    beatFx: {},
+    looks: { beastMode: 3, gymGritty: 1, monoMuscle: 1 },
+    clipEffects: {},
+    blurFill: 0.5,
+    // Always (vertical reels halve the chance, see gradeClip).
+    letterbox: 2,
+    videoSpeed: [1, 1],
+    title: { font: "Anton", animation: "tracking", weight: 400, uppercase: true, letterSpacing: 0.08 },
+    recipe: { intro: [2, 4], main: [4, 8], revealFx: "impact", speed: { intro: ["none"], main: ["dropSlow", "slowmo"], last: "freeze" } },
+    textTemplate: "walkIn",
   }),
 };
 

@@ -21,15 +21,15 @@ function reel(id: StyleId, seed = "s1", setup: (p: ReturnType<typeof fakeProject
 const beatsIn = (times: number[], c: Clip) => times.map((t) => t - c.start).filter((t) => t > 0.05 && t < c.duration - 0.05);
 
 describe("slow-motion templates", () => {
-  it("there are five, and every video shot gets a speed edit that stays inside its video", () => {
-    expect(SLOW_TEMPLATE_IDS).toHaveLength(5);
+  it("there are six, and every video shot gets a speed edit that stays inside its video", () => {
+    expect(SLOW_TEMPLATE_IDS).toHaveLength(6);
     for (const id of SLOW_TEMPLATE_IDS) {
       for (const seed of ["a", "b"]) {
         const { main, assets, res } = reel(id, seed);
         const shots = main.filter((c) => c.duration >= 0.4);
         const sped = shots.filter((c) => c.keyframes.speed?.length);
-        // "Slow motion on the drop" leaves the build-up at normal speed; the others change every shot.
-        if (id !== "slowDrop") expect(sped.length, id).toBe(shots.length);
+        // "Slow motion on the drop" and the walk leave the build-up at normal speed; the others change every shot.
+        if (id !== "slowDrop" && id !== "slowWalk") expect(sped.length, id).toBe(shots.length);
         else expect(sped.length, id).toBeGreaterThan(0);
         for (const c of sped) expect(c.sourceIn + sourceSpan(c), id).toBeLessThanOrEqual(assets[c.assetId!].duration! + 0.01);
         expect(res.generation.songEnd).toBeGreaterThan(res.generation.songStart);
@@ -76,5 +76,34 @@ describe("slow-motion templates", () => {
     // Beats very close together (a fast song) are counted in pairs.
     const quick = speedKeyframes("beatSwap", 2, { beats: [0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8] });
     for (let i = 1; i < quick.length; i++) expect(quick[i].t).toBeGreaterThan(quick[i - 1].t);
+  });
+
+  it("slow-mo walk: normal until the drop, slow from it, a big hit on it, a freeze to end on, bars and a gym look", async () => {
+    const { buildTemplateLayers, getTextTemplate } = await import("@/lib/engine/text-templates");
+    const { main, res, project } = reel("slowWalk");
+    expect(project.style.textTemplate).toBe("walkIn");
+    const videos = main.filter((c) => c.duration >= 0.4);
+    const firstSlow = videos.findIndex((c) => c.speedEdit === "dropSlow" || c.speedEdit === "slowmo");
+    expect(firstSlow).toBeGreaterThan(0);
+    expect(videos.slice(0, firstSlow).some((c) => c.keyframes.speed?.length)).toBe(false);
+    // The last video freezes late in its shot.
+    const last = videos[videos.length - 1];
+    expect(last.speedEdit).toBe("freeze");
+    const stop = last.keyframes.speed!.find((k) => k.v < 0.1)!;
+    expect(stop.t / last.duration).toBeGreaterThan(0.45);
+    // One big combo hit, where the slow motion starts (the reveal), and no other beat effects.
+    const fx = res.clips.filter((c) => c.trackId === TRACK_IDS.fx && c.fx?.kind !== "adjust" && c.fx?.kind !== "buildUp");
+    expect(fx.map((c) => c.fx!.kind)).toEqual(["impact"]);
+    expect(Math.abs(fx[0].start - videos[firstSlow].start)).toBeLessThan(0.6);
+    const grade = res.clips.find((c) => c.fx?.kind === "adjust")!;
+    expect(grade.fx!.letterbox).toBe(1);
+    expect(["beastMode", "gymGritty", "monoMuscle"]).toContain(grade.fx!.look);
+    // Its words: one on the drop, one at the end.
+    const tpl = getTextTemplate("walkIn")!;
+    const layers = buildTemplateLayers(tpl, { duration: 15, beats: [], drop: 6, cuts: [], portrait: true, now: new Date() }, {});
+    expect(layers.map((l) => [l.start, l.spec.content])).toEqual([
+      [6, "no days off"],
+      [12.6, "built, not born"],
+    ]);
   });
 });

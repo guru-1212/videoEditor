@@ -82,9 +82,10 @@ export function Wizard() {
           <D.Title className="sr-only">Guided setup</D.Title>
           <D.Description className="sr-only">Create your reel step by step</D.Description>
           <div className="flex items-center gap-3 border-b border-line px-5 py-3">
-            <Sparkles size={16} className="text-accent-2" />
-            <span className="hidden text-sm font-semibold sm:inline">Create your reel</span>
-            <ol className="mx-auto flex items-center gap-1">
+            <Sparkles size={16} className="shrink-0 text-accent-2" />
+            <span className="hidden shrink-0 whitespace-nowrap text-sm font-semibold sm:inline">Create your reel</span>
+            {/* Wraps onto more lines instead of hiding the last steps off the edge. */}
+            <ol className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-1 gap-y-1.5" data-wizard-steps>
               {STEPS.map(({ name: s }, i) => (
                 <li key={s} className="flex items-center gap-1">
                   <button
@@ -96,13 +97,14 @@ export function Wizard() {
                     )}
                   >
                     {i < step ? <Check size={10} strokeWidth={3} /> : <span>{i + 1}</span>}
-                    <span className="hidden md:inline">{s}</span>
+                    {/* On a phone only the current step shows its name (the others are numbers). */}
+                    <span className={i === step ? "inline" : "hidden md:inline"}>{s}</span>
                   </button>
                   {i < STEPS.length - 1 && <span className={cn("hidden h-px w-2 sm:block", i < step ? "bg-accent/60" : "bg-line-2")} />}
                 </li>
               ))}
             </ol>
-            <D.Close className="rounded-md p-1 text-muted hover:bg-panel-3 hover:text-fg" aria-label="Close guided setup">
+            <D.Close className="shrink-0 rounded-md p-1 text-muted hover:bg-panel-3 hover:text-fg" aria-label="Close guided setup">
               <X size={17} />
             </D.Close>
           </div>

@@ -662,7 +662,8 @@ export type BuiltinStyleId =
   | "velocity"
   | "beatSwap"
   | "slowDrop"
-  | "slowMix";
+  | "slowMix"
+  | "slowWalk";
 
 /** A template the user made from a reference reel (saved on their device, see user-templates.ts). */
 export type UserStyleId = `my-${string}`;

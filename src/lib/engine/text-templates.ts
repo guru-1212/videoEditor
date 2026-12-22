@@ -311,6 +311,24 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
       return out;
     },
   },
+  {
+    id: "walkIn",
+    name: "Walk-in",
+    description: "A big line lands on the drop, and a closing line over the last shot (gym entrance reels).",
+    suggestedStyle: "slowWalk",
+    fields: [
+      { key: "drop", label: "On the drop", default: "no days off" },
+      { key: "end", label: "At the end", default: "built, not born" },
+    ],
+    build: (i, t) => {
+      const m = moment(i);
+      const out: TextLayer[] = [{ start: m, end: Math.min(i.duration, m + 2.2), spec: { ...big(t("drop"), 0.1), animation: "tracking", letterSpacing: 0.08 }, y: CENTER }];
+      // The closing line only when there is room after the drop's line.
+      const endAt = Math.max(m + 2.4, i.duration - 2.4);
+      if (i.duration - endAt >= 1.2) out.push({ start: endAt, end: i.duration, spec: { ...big(t("end"), 0.06), font: "Montserrat", weight: 800, animation: "fade", letterSpacing: 0.12 }, y: LOWER });
+      return out;
+    },
+  },
 ];
 
 export const TEXT_TEMPLATE_IDS = TEXT_TEMPLATES.map((t) => t.id);
