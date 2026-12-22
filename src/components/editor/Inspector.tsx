@@ -651,9 +651,11 @@ export function CopyFromNeighbors({ ids }: { ids: string[] }) {
 
 export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void; marks?: Record<string, number>; of?: number }) {
   const counts = marks ?? (value && value !== "none" ? { [value]: 1 } : {});
-  return (
+  const gym = LOOK_IDS.filter((l) => LOOKS[l].group === "gym");
+  const rest = LOOK_IDS.filter((l) => LOOKS[l].group !== "gym");
+  const grid = (ids: typeof LOOK_IDS) => (
     <div className="grid grid-cols-3 gap-1.5">
-      {LOOK_IDS.map((l) => (
+      {ids.map((l) => (
         <Tip key={l} label={LOOKS[l].description}>
           <button
             type="button"
@@ -667,6 +669,16 @@ export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPi
           </button>
         </Tip>
       ))}
+    </div>
+  );
+  return (
+    <div className="space-y-2" data-look-grid>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-accent-2" data-look-group="gym">
+        Gym · HD (sharper detail)
+      </p>
+      {grid(gym)}
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-faint">More filters</p>
+      {grid(rest)}
     </div>
   );
 }

@@ -270,6 +270,7 @@ export function clipLayer(clip: Clip, t: number, env: RenderEnv, frame: number, 
   // Colour overlays (temperature, split tone, fade, vignette, grain) only touch drawn pixels.
   const adj = combinedAdjust(clip.look, clip.color);
   if (!isNeutral(clip.look, clip.color)) applyColorOverlays(layer, clip.look, adj, env, frame);
+  applyClarity(layer, LOOKS[clip.look ?? "none"]?.clarity ?? 0, env);
 
   // Clip effects
   for (const fx of clip.effects) {
@@ -520,6 +521,42 @@ function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: Re
   void frame;
 }
 
+/**
+ * Clarity: sharper fine detail, the crisp "HD" look (gym filters). The detail is the picture
+ * minus a blurred copy (a high-pass layer: mid-grey where flat, lighter or darker at edges and
+ * texture), blended on top with "overlay", which brightens the light side of every edge and
+ * darkens the dark side. `amount` 0..1.
+ */
+export function applyClarity(layer: Surface, amount: number, env: RenderEnv, preserveAlpha = true) {
+  if (amount <= 0.01) return;
+  const { ctx, width: W, height: H } = layer;
+  const r = Math.max(1, Math.min(W, H) * 0.0045); // about 5 px on a 1080 px wide frame
+  const hp = env.pool.acquire();
+  const h = hp.ctx;
+  h.save();
+  // Behind everything a mid-grey, so see-through parts and the blur's soft border add no detail.
+  h.fillStyle = "#808080";
+  h.fillRect(0, 0, W, H);
+  h.drawImage(layer.canvas, 0, 0);
+  // Half the picture, half its blurred negative: 128 + (picture - blur) / 2.
+  h.globalAlpha = 0.5;
+  h.filter = `blur(${r.toFixed(1)}px) invert(1)`;
+  h.drawImage(layer.canvas, 0, 0);
+  h.restore();
+  const mask = preserveAlpha ? snapshot(layer, env) : null;
+  ctx.save();
+  ctx.globalCompositeOperation = "overlay";
+  ctx.globalAlpha = clamp(amount, 0, 1);
+  ctx.drawImage(hp.canvas, 0, 0);
+  ctx.restore();
+  if (mask) {
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(mask.canvas, 0, 0);
+    ctx.restore();
+  }
+}
+
 function applyColorOverlays(
   layer: Surface,
   look: Clip["look"],
@@ -670,6 +707,7 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
         drawSurface(ctx, copy, { filter: f });
       }
       applyColorOverlays(target, fx.look ?? "none", adj, env, frame, false);
+      applyClarity(target, LOOKS[fx.look ?? "none"]?.clarity ?? 0, env, false);
       if (fx.letterbox && fx.letterbox > 0) {
         resetCtx(ctx);
         const h = H * 0.09 * fx.letterbox;

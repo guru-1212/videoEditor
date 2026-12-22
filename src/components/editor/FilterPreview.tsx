@@ -60,6 +60,8 @@ export function FilterPreview({ asset, look, width, height }: { asset: Asset; lo
       ctx.restore();
       const l = lookNow.current;
       if (l !== "none" && !without.current) applyFx(target, { ...layer, fx: { ...layer.fx!, look: l } }, 0, env, frame++);
+      // Hand the scratch surfaces back each frame, as the export does (otherwise they pile up).
+      env.pool.releaseAll();
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

@@ -198,7 +198,14 @@ export type LookId =
   | "gold"
   | "rose"
   | "punch"
-  | "film";
+  | "film"
+  // Gym: pro-camera HD looks with clarity (sharper muscle and skin detail).
+  | "cleanHd"
+  | "pump"
+  | "gymGritty"
+  | "beastMode"
+  | "iron"
+  | "monoMuscle";
 
 export interface ColorAdjust {
   brightness: number; // -1..1

@@ -18,6 +18,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.45",
+    title: "Gym filters with the HD look",
+    items: [
+      {
+        id: "45-gym-filters",
+        title: "Six gym filters that make workout videos look sharp and HD",
+        what: "A new “Gym · HD” group at the top of every filter list: Clean HD (crisp, true colours), Pump (warm glowing skin, muscles pop), Gritty (raw, low colour, hard contrast), Beast mode (dark and intense with a red edge), Iron (cold steel blue-grey) and Mono muscle (black & white that shows every muscle line). Each one adds clarity: finer detail, so muscle definition, veins and sweat stand out, like a pro camera.",
+        test: [
+          "Start a reel from a gym video and go to the guided setup’s Filter step.",
+          "Tap each filter under “Gym · HD” and watch your video change; hold it to compare with the original.",
+          "Pick one and Generate, then export: the exported video has the same look and sharp detail.",
+        ],
+        help: "look",
+      },
+    ],
+  },
+  {
     version: "1.0.44",
     title: "Faster export, a Filter step, and steadying only when you ask",
     items: [

@@ -10,6 +10,10 @@ export interface LookDef {
   filter?: string;
   /** Split-tone overlays: colour + blend + alpha. */
   overlays?: { color: string; blend: GlobalCompositeOperation; alpha: number }[];
+  /** 0..1: sharper fine detail (a high-pass layer blended on top), the crisp "HD" look. */
+  clarity?: number;
+  /** Shown in its own group at the top of the filter list. */
+  group?: "gym";
   swatch: [string, string];
 }
 
@@ -97,9 +101,67 @@ export const LOOKS: Record<LookId, LookDef> = {
     overlays: [{ color: "#ff6a3d", blend: "soft-light", alpha: 0.1 }],
     swatch: ["#3d2b1f", "#f2d4a6"],
   },
+
+  // Gym: made for workout footage from a good camera. Clarity brings out muscle definition,
+  // veins and sweat; the colour sets the mood.
+  cleanHd: {
+    label: "Clean HD",
+    description: "Crisp detail, true colours: pro-camera look for any workout",
+    adjust: { contrast: 0.08, saturation: 0.06, brightness: 0.02 },
+    clarity: 0.5,
+    group: "gym",
+    swatch: ["#1d2733", "#e8eef5"],
+  },
+  pump: {
+    label: "Pump",
+    description: "Warm glowing skin, deep contrast: muscles pop",
+    adjust: { contrast: 0.22, saturation: 0.14, temperature: 0.18, vignette: 0.25 },
+    overlays: [{ color: "#ff9a4d", blend: "soft-light", alpha: 0.12 }],
+    clarity: 0.6,
+    group: "gym",
+    swatch: ["#5a2a12", "#ffb36b"],
+  },
+  gymGritty: {
+    label: "Gritty",
+    description: "Low colour, hard contrast, raw detail: heavy lifts",
+    adjust: { contrast: 0.42, saturation: -0.55, brightness: -0.05, temperature: -0.1, vignette: 0.4, grain: 0.18 },
+    clarity: 0.85,
+    group: "gym",
+    swatch: ["#2b2b2b", "#9aa3a8"],
+  },
+  beastMode: {
+    label: "Beast mode",
+    description: "Dark and intense with a red edge: PRs and drops",
+    adjust: { contrast: 0.38, brightness: -0.1, saturation: -0.1, vignette: 0.55 },
+    overlays: [{ color: "#b3001b", blend: "soft-light", alpha: 0.22 }],
+    clarity: 0.7,
+    group: "gym",
+    swatch: ["#0a0a0a", "#b3001b"],
+  },
+  iron: {
+    label: "Iron",
+    description: "Cold steel blue-grey: metal, machines, dumbbells",
+    adjust: { contrast: 0.3, saturation: -0.6, temperature: -0.55, vignette: 0.35 },
+    overlays: [{ color: "#2f5378", blend: "soft-light", alpha: 0.4 }],
+    clarity: 0.75,
+    group: "gym",
+    swatch: ["#1c2833", "#8fa3b8"],
+  },
+  monoMuscle: {
+    label: "Mono muscle",
+    description: "High-contrast black & white that shows every muscle line",
+    adjust: { contrast: 0.4, brightness: -0.02, vignette: 0.4, grain: 0.1 },
+    filter: "grayscale(1)",
+    clarity: 0.9,
+    group: "gym",
+    swatch: ["#000", "#bbb"],
+  },
 };
 
-export const LOOK_IDS = Object.keys(LOOKS) as LookId[];
+/** Original, then the gym filters, then the rest (the order the filter lists show them in). */
+const rank = (l: LookId) => (l === "none" ? 0 : LOOKS[l].group === "gym" ? 1 : 2);
+export const LOOK_IDS = (Object.keys(LOOKS) as LookId[]).sort((a, b) => rank(a) - rank(b));
+export const GYM_LOOK_IDS = LOOK_IDS.filter((l) => LOOKS[l].group === "gym");
 
 /** Merge a look's adjustment with the clip's own adjustment (clip adds on top). */
 export function combinedAdjust(look: LookId | undefined, adjust: ColorAdjust | undefined): ColorAdjust {
