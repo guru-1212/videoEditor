@@ -694,6 +694,8 @@ export interface StyleSettings {
   stabilize?: boolean;
   /** Even out brightness, saturation and white balance between clips. */
   autoColor: boolean;
+  /** The filter (colour look) over the whole reel, picked by the user; missing or "auto" = the style's. */
+  look?: LookId | "auto";
   /** How often to cut: "auto" lets the style decide, a number cuts every that many beats. */
   cutEvery?: CutEvery;
   /** Drum rolls and build-ups before a drop: what auto-edit puts on them ("auto": shake + zoom when the style has beat effects). */

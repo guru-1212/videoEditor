@@ -315,8 +315,14 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     intensity: clamp((project.style.intensity ?? 1) * feelOf(project.style).intensity, 0.4, 1.6),
     sigTransitions: takeWeighted(style.transitions, sig.int(2, 4)),
     sigMotions: takeWeighted(style.motions, sig.int(3, 5)),
-    // A copied reel grade is put on each clip (copiedTone): a look on top would colour it twice.
-    look: style.tone && project.style.autoColor !== false ? "none" : ((sig.weighted(style.looks) as LookId | null) ?? "none"),
+    // The user's own filter wins. Otherwise: a copied reel grade is put on each clip (copiedTone),
+    // so a look on top would colour it twice.
+    look:
+      project.style.look && project.style.look !== "auto"
+        ? project.style.look
+        : style.tone && project.style.autoColor !== false
+          ? "none"
+          : ((sig.weighted(style.looks) as LookId | null) ?? "none"),
     energyLo: percentile(values, 0.1),
     energyHi: Math.max(percentile(values, 0.95), percentile(values, 0.1) + 0.05),
     colorRef: colorReference(project, pool),

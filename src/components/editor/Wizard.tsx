@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Crosshair, Download, Film, FolderOpen, ImagePlus, ListOrdered, Loader2, Mic2, Music4, PartyPopper, RefreshCw, Shuffle, Sparkles, Type, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, Crosshair, Download, Film, FolderOpen, ImagePlus, ListOrdered, Loader2, Palette, Mic2, Music4, PartyPopper, RefreshCw, Shuffle, Sparkles, Type, Wand2, X } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
 import { styleScene } from "@/lib/client/demo";
@@ -24,6 +24,9 @@ import { askUsesFor, RemoveMediaButton } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
 import { MyStylePreview } from "./StylePreview";
 import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
+import { LookGrid } from "./Inspector";
+import { FilterPreview } from "./FilterPreview";
+import { LOOKS } from "@/lib/engine/looks";
 
 /** What "Continue video" does (media order). */
 const CONTINUE_HINT = "Each video plays from start to end, cut on the beats, then the next one (in the Media order). The reel is as long as your videos.";
@@ -38,7 +41,7 @@ const autoPicked = new Set<string>();
 /**
  * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
  * reopen on the same step ("Text" came later, so it has id 8; "Words", the song's words, id 9;
- * "Order", how the videos play, id 11).
+ * "Order", how the videos play, id 11; "Filter", the colour look, id 12).
  */
 const STEPS = [
   { id: 0, name: "Name" },
@@ -47,6 +50,7 @@ const STEPS = [
   { id: 3, name: "Media" },
   { id: 11, name: "Order" },
   { id: 10, name: "Steady" },
+  { id: 12, name: "Filter" },
   { id: 4, name: "Style" },
   { id: 8, name: "Text" },
   { id: 5, name: "Details" },
@@ -107,6 +111,7 @@ export function Wizard() {
             {cur === "Media" && <StepMedia />}
             {cur === "Order" && <StepOrder />}
             {cur === "Steady" && <StepSteady />}
+            {cur === "Filter" && <StepFilter />}
             {cur === "Style" && <StepStyle />}
             {cur === "Text" && <StepText />}
             {cur === "Details" && <StepDetails />}
@@ -162,6 +167,19 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
       <span className="ml-auto text-xs text-muted">{hint}</span>
       {cur === "Words" && (
         <Button variant="ghost" onClick={skipWords} data-wizard-skip-words>
+          Skip
+        </Button>
+      )}
+      {cur === "Steady" && (
+        // Skip: no checking now (a check that is running stops); videos can be steadied later one by one.
+        <Button
+          variant="ghost"
+          data-wizard-skip-steady
+          onClick={() => {
+            cmd.stopSteady();
+            setStep(step + 1);
+          }}
+        >
           Skip
         </Button>
       )}
@@ -335,7 +353,10 @@ function StepOrder() {
   );
 }
 
-/** Videos are checked for camera shake by themselves; shaky ones are steadied (the edges are cropped a little). */
+/**
+ * Optional: videos are checked for camera shake only when the user asks (it takes about as long
+ * as the videos play), and shaky ones are steadied (the edges are cropped a little). Skippable.
+ */
 function StepSteady() {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
@@ -343,17 +364,30 @@ function StepSteady() {
   const on = project.style.stabilize !== false;
   const videos = project.media.map((m) => assets[m.assetId]).filter((a) => a?.kind === "video" && a.status === "ready");
   const skipped = useEditor((s) => s.steadySkipped);
-  const waiting = videos.filter((a) => !a.stab && !skipped[a.id]);
-  useEffect(() => {
-    if (on && !job && waiting.length) void cmd.steadyVideos();
-  }, [on, job, waiting.length]);
+  const unchecked = videos.filter((a) => !a!.stab);
+  const playTime = unchecked.reduce((s, a) => s + (a!.duration ?? 0), 0);
+  const start = () => {
+    if (!on) cmd.setSteady(true);
+    void cmd.steadyVideos(unchecked.map((a) => a!.id));
+  };
   return (
     <>
-      <Hero icon={<Crosshair size={20} />} title="Steady shaky videos" text="Handheld videos are checked for camera shake. The shaky ones are steadied by themselves: the picture is moved against the shake and a little of the edges is cropped. Steady videos are left alone." />
+      <Hero
+        icon={<Crosshair size={20} />}
+        title="Steady shaky videos (optional)"
+        text="Tap “Steady my videos” to check them for camera shake: the shaky ones are steadied (the picture is moved against the shake and a little of the edges is cropped), steady ones are left alone. It takes about as long as the videos play, so with many videos you can tap Skip."
+      />
       <div className="max-w-lg space-y-4" data-wizard-steady>
-        <Toggle label="Steady shaky videos automatically" checked={on} onChange={(v) => cmd.setSteady(v)} />
         {!videos.length && <p className="rounded-xl border border-line bg-panel-2 p-3 text-sm text-muted">There are no videos in this reel. Photos don’t need steadying: tap Next.</p>}
-        {on && videos.length > 0 && (
+        {videos.length > 0 && !job && unchecked.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-panel-2 p-3">
+            <Button variant="primary" icon={<Crosshair size={15} />} onClick={start} data-steady-start>
+              Steady my {unchecked.length === 1 ? "video" : `${unchecked.length} videos`}
+            </Button>
+            <span className="text-xs text-muted">{playTime > 0 ? `About ${formatTime(playTime)}. ` : ""}Or tap Skip below.</span>
+          </div>
+        )}
+        {videos.length > 0 && (
           <ul className="space-y-2">
             {videos.map((a) => {
               const running = job && job.name === a.name;
@@ -362,13 +396,13 @@ function StepSteady() {
                   <div className="flex items-center gap-2 text-sm">
                     <span className="min-w-0 flex-1 truncate">{a.name}</span>
                     {a.stab ? (
-                      <span className={steadyOn("auto", a.stab) ? "text-accent-2" : "text-muted"}>
-                        {shakeLabel(a.stab.shake)} · {steadyOn("auto", a.stab) ? "will be steadied" : "left as it is"}
+                      <span className={on && steadyOn("auto", a.stab) ? "text-accent-2" : "text-muted"}>
+                        {shakeLabel(a.stab.shake)} · {on && steadyOn("auto", a.stab) ? "will be steadied" : "left as it is"}
                       </span>
                     ) : running ? (
                       <span className="text-muted">Checking… {Math.round(job.progress * 100)}%</span>
                     ) : (
-                      <span className="text-faint">{skipped[a.id] === "failed" ? "Couldn’t be checked" : skipped[a.id] === "stopped" ? "Stopped" : "Waiting"}</span>
+                      <span className="text-faint">{skipped[a.id] === "failed" ? "Couldn’t be checked" : skipped[a.id] === "stopped" ? "Stopped" : job ? "Waiting" : "Not checked"}</span>
                     )}
                   </div>
                   {running && <Progress value={job.progress} className="mt-2" />}
@@ -379,13 +413,61 @@ function StepSteady() {
         )}
         {on && job && (
           <div className="flex items-center gap-3 text-xs text-muted">
-            <Loader2 size={14} className="animate-spin text-accent-2" /> Video {job.done + 1} of {job.total}. It takes about as long as the videos play. You can tap Next: it carries on.
+            <Loader2 size={14} className="animate-spin text-accent-2" /> Video {job.done + 1} of {job.total}. It takes about as long as the videos play. Tap Next and it carries on, or Skip to stop it.
             <Button size="sm" variant="ghost" onClick={() => cmd.stopSteady()}>
               Stop
             </Button>
           </div>
         )}
         <p className="text-xs text-faint">Checked on your phone, nothing is uploaded. Change it for one video later in Edit › Clip › Steady shaky video.</p>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The filter (colour look) for the whole reel, picked while the user's own video plays with it on.
+ * "Auto" leaves it to the style, as before.
+ */
+function StepFilter() {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const items = project.media.map((m) => assets[m.assetId]).filter((a) => a && a.kind !== "audio" && a.status === "ready");
+  // A video shows a filter best; photos when there are no videos.
+  const choices = [...items.filter((a) => a!.kind === "video"), ...items.filter((a) => a!.kind !== "video")];
+  const [pick, setPick] = useState(0);
+  const shown = choices[Math.min(pick, choices.length - 1)];
+  const value = project.style.look ?? "auto";
+  const look = value === "auto" ? "none" : value;
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const pw = narrow ? 150 : 200;
+  const ar = ASPECT_RATIOS[project.settings.aspectRatio] ?? ASPECT_RATIOS["9:16"];
+  const ph = Math.round((pw * ar.h) / ar.w);
+  const set = (v: typeof value) => S().update((d) => void (d.style.look = v));
+  return (
+    <>
+      <Hero icon={<Palette size={20} />} title="Pick a filter" text="Tap a filter: your video plays with it on, exactly as it will look in the reel. Hold the video to see it without. Auto lets the style choose." />
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-start" data-wizard-filter>
+        <div className="sticky -top-5 z-10 -mx-4 flex shrink-0 flex-col items-center gap-2 border-b border-line bg-panel/95 px-4 pb-2 pt-1 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">
+          {shown ? <FilterPreview key={shown.id} asset={shown} look={look} width={pw} height={ph} /> : <div className="grid place-items-center rounded-xl bg-panel-2 text-xs text-muted" style={{ width: pw, height: ph }}>Add a photo or video to see it here</div>}
+          <p className="max-w-[220px] text-center text-[11px] text-muted" data-filter-name>
+            {value === "auto" ? "Auto: the style picks a filter when you generate" : `${LOOKS[look].label}: ${LOOKS[look].description}`}
+          </p>
+          {choices.length > 1 && (
+            <Select<string> aria-label="Video shown" value={String(Math.min(pick, choices.length - 1))} onChange={(v) => setPick(Number(v))} options={choices.map((a, i) => ({ value: String(i), label: a!.name }))} />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <button
+            type="button"
+            data-look="auto"
+            onClick={() => set("auto")}
+            className={cn("w-full rounded-md border px-3 py-2 text-left text-xs transition-colors", value === "auto" ? "border-accent bg-accent-soft ring-1 ring-accent" : "border-line bg-panel-2 hover:border-line-2")}
+          >
+            <span className="font-semibold">Auto</span> <span className="text-muted">· the style picks</span>
+          </button>
+          <LookGrid value={value} onPick={(l) => set(l)} />
+        </div>
       </div>
     </>
   );

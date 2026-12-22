@@ -320,6 +320,7 @@ export const cmd = {
     if (!p) return;
     const end = Math.max(1, timelineEnd(p.clips));
     S().update((d) => {
+      d.style.look = look; // Generate keeps the filter the user picked
       const g = d.clips.find((c) => c.trackId === TRACK_IDS.grade && c.type === "fx" && c.fx?.kind === "adjust");
       if (look === "none") {
         d.clips = d.clips.filter((c) => c !== g);

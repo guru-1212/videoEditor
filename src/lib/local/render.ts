@@ -11,8 +11,9 @@ import type { Asset, Clip, ExportSettings, Project } from "@/lib/engine/types";
 import { frameSize } from "@/lib/engine/types";
 import { browserFactory } from "@/lib/client/preview";
 import { loadSegmenter, MaskCache } from "@/lib/client/segmenter";
-import { projectNeedsMask } from "@/lib/engine/cutout";
+import { clipNeedsMask, projectNeedsMask } from "@/lib/engine/cutout";
 import { closeVideo, decodeAudio, openVideo, seekVideo, waitEvent } from "./media";
+import { FastVideo, type FastFrame } from "./fast-video";
 import { Mp4Writer } from "./mp4";
 import { openWritable, prepareUrls, readFile, urlFor } from "./opfs";
 
@@ -163,9 +164,48 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     }
     return v;
   };
+  // Fast way: the phone's video decoder reads each clip's video once, in order (see fast-video.ts).
+  // A clip it can't read (or a slow-motion blend, or a person cut-out) uses the <video> above.
+  const fast = new Map<string, FastVideo | null>();
+  const fastFrames = new Map<string, FastFrame>();
+  const files = new Map<string, Promise<File | null>>();
+  const slowAssets = new Set<string>();
+  let fastUsed = 0;
+  const fastFrame = async (clip: Clip, a: Asset, srcT: number): Promise<boolean> => {
+    if (slowAssets.has(a.id) || clipNeedsMask(clip)) return false;
+    let fv = fast.get(clip.id);
+    if (fv === undefined) {
+      if (!files.has(a.id)) files.set(a.id, readFile(a.files.original).catch(() => null));
+      const file = await files.get(a.id)!;
+      fv = file ? await FastVideo.open(file).catch(() => null) : null;
+      fast.set(clip.id, fv);
+      if (!fv) slowAssets.add(a.id);
+    }
+    if (!fv) return false;
+    try {
+      const f = await fv.frameAt(srcT);
+      if (!f) throw new Error("no frame");
+      fastFrames.set(clip.id, f);
+      fastUsed++;
+      return true;
+    } catch (e) {
+      console.warn("[export] fast video reading stopped, using the slower way:", a.name, e);
+      fv.close();
+      fast.set(clip.id, null);
+      fastFrames.delete(clip.id);
+      slowAssets.add(a.id);
+      return false;
+    }
+  };
+
   const seekClip = async (clip: Clip, a: Asset, lt: number) => {
     const srcT = sourceTimeAt(clip, lt);
     const slow = smoothOn(clip) && valueAt(clip, "speed", lt) < SMOOTH_BELOW;
+    if (!slow && (await fastFrame(clip, a, srcT))) {
+      blend.delete(clip.id);
+      return;
+    }
+    fastFrames.delete(clip.id);
     if (!slow) {
       blend.delete(clip.id);
       await seekVideo(await videoFor(clip, a), srcT);
@@ -187,6 +227,8 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     noise: makeNoiseTile(browserFactory, 128, 7),
     getFrame(clip, asset) {
       if (asset.kind === "image") return images.get(asset.id) ?? null;
+      const ff = fastFrames.get(clip.id);
+      if (ff) return { image: ff.image, width: ff.width, height: ff.height, time: ff.time };
       const v = videos.get(clip.id);
       if (!v || v.readyState < 2) return null;
       const w = blend.get(clip.id) ?? 0;
@@ -244,6 +286,14 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
           }
         }
       }
+      for (const [id, fv] of fast) {
+        const c = project.clips.find((x) => x.id === id);
+        if (fv && (!c || t > c.start + c.duration + 2)) {
+          fv.close();
+          fast.set(id, null);
+          fastFrames.delete(id);
+        }
+      }
       resetSurface(target);
       renderFrame(target, renderable, t, env);
       const frame = new VideoFrame(target.canvas as HTMLCanvasElement, { timestamp: Math.round((n * 1e6) / fps), duration: Math.round(1e6 / fps) });
@@ -261,7 +311,10 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
   } finally {
     for (const v of videos.values()) closeVideo(v);
     for (const v of nextVideos.values()) closeVideo(v);
+    for (const fv of fast.values()) fv?.close();
+    fastFrames.clear();
     if (venc.state !== "closed") venc.close();
+    console.info(`[export] ${fastUsed} video frames read the fast way; slower way for: ${[...slowAssets].map((id) => assets[id]?.name ?? id).join(", ") || "none"}`);
   }
 
   progress(0.91, "Mixing audio", 3);

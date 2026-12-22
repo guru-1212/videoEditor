@@ -18,6 +18,45 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.44",
+    title: "Faster export, a Filter step, and steadying only when you ask",
+    items: [
+      {
+        id: "44-fast-export",
+        title: "Export is much quicker",
+        what: "Your videos are now read by the phone’s video decoder once, from start to end, instead of jumping to every single frame. Reading the videos is about 6 times faster, and the whole export about twice as fast or more (the longer the reel, the bigger the saving). Videos filmed sideways come out upright as before. A video the phone can’t read this way is exported the old way, so nothing stops working.",
+        test: [
+          "Open a reel with a few videos (a long one with Continue video shows it best).",
+          "Export it and note how long it takes compared with the last version.",
+          "Play the exported video: the clips are the same parts as in the editor, upright, with no repeated or jumping frames.",
+        ],
+        help: "export",
+      },
+      {
+        id: "44-filter-step",
+        title: "New Filter step: see your own video with the filter on",
+        what: "The guided setup has a Filter step after Steady. Your video plays in it; tap a filter and it changes at once, exactly as it will look in the reel. Hold the video to see it without the filter. Auto lets the style choose, Original means no filter. Generate keeps the filter you picked.",
+        test: [
+          "Start a new reel with the guided setup and add a video.",
+          "In the Filter step, tap a few filters: the playing video changes each time. Hold it to compare.",
+          "Pick one and Generate: the reel has that filter.",
+        ],
+        help: "look",
+      },
+      {
+        id: "44-steady-skip",
+        title: "Steadying only when you ask, with Skip",
+        what: "The Steady step no longer starts checking your videos by itself (with many videos it took long). Tap “Steady my videos” to check them, or Skip to go on. A check that is running stops when you tap Skip.",
+        test: [
+          "In the guided setup, add a few videos and go to the Steady step: nothing starts by itself.",
+          "Tap Skip: you go straight to the Filter step.",
+          "Go back and tap “Steady my videos”: each video is checked and shaky ones say “will be steadied”.",
+        ],
+        help: "steady",
+      },
+    ],
+  },
+  {
     version: "1.0.43",
     title: "Blur the start, and long videos that play on",
     items: [
