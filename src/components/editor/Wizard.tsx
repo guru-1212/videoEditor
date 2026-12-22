@@ -26,6 +26,7 @@ import { MyStylePreview } from "./StylePreview";
 import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
 import { LookGrid } from "./Inspector";
 import { FilterPreview } from "./FilterPreview";
+import { StepBeatFx } from "./BeatFxStep";
 import { LOOKS } from "@/lib/engine/looks";
 
 /** What "Continue video" does (media order). */
@@ -51,6 +52,7 @@ const STEPS = [
   { id: 11, name: "Order" },
   { id: 10, name: "Steady" },
   { id: 12, name: "Filter" },
+  { id: 13, name: "Beat FX" },
   { id: 4, name: "Style" },
   { id: 8, name: "Text" },
   { id: 5, name: "Details" },
@@ -89,7 +91,7 @@ export function Wizard() {
                     type="button"
                     onClick={() => i <= step && setStep(i)}
                     className={cn(
-                      "flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors",
+                      "flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[10px] font-medium transition-colors",
                       i === step ? "bg-accent text-white" : i < step ? "bg-accent-soft text-accent-2 hover:bg-accent/30" : "bg-panel-3 text-faint",
                     )}
                   >
@@ -112,6 +114,7 @@ export function Wizard() {
             {cur === "Order" && <StepOrder />}
             {cur === "Steady" && <StepSteady />}
             {cur === "Filter" && <StepFilter />}
+            {cur === "Beat FX" && <StepBeatFx />}
             {cur === "Style" && <StepStyle />}
             {cur === "Text" && <StepText />}
             {cur === "Details" && <StepDetails />}
@@ -755,7 +758,16 @@ function StepDetails() {
         <Field label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
           <Select<Feel> aria-label="Feel" value={st.feel ?? "auto"} options={FEEL_IDS.map((f) => ({ value: f, label: FEELS[f].label }))} onChange={(v) => S().update((d) => void (d.style.feel = v))} />
         </Field>
-        <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
+        {st.beatRecipe ? (
+          <p className="flex items-center justify-between gap-3 text-sm text-muted" data-own-beat-fx>
+            Beat effects: your own, from the Beat FX step
+            <Button size="sm" variant="ghost" onClick={() => S().update((d) => void (d.style.beatRecipe = null))}>
+              Let the style choose
+            </Button>
+          </p>
+        ) : (
+          <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
+        )}
         <Toggle label="Best moments — use the most interesting part of each video" checked={st.smartMoments !== false} onChange={(v) => S().update((d) => void (d.style.smartMoments = v))} />
         <Toggle label="Match colour — even out brightness and colour between clips" checked={st.autoColor !== false} onChange={(v) => S().update((d) => void (d.style.autoColor = v))} />
       </div>

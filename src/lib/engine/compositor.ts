@@ -742,6 +742,21 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
       });
       break;
     }
+    case "impact": {
+      // The drop: a zoom punch and a shake together, with a white flash that fades fast.
+      const copy = snapshot(target, env);
+      const r = new Rng(`${clip.id}-${frame}`);
+      drawSurface(ctx, copy, {
+        x: r.range(-1, 1) * W * 0.025 * k * decay,
+        y: r.range(-1, 1) * H * 0.018 * k * decay,
+        rotation: rad(r.range(-1.2, 1.2) * k * decay),
+        scale: 1 + 0.16 * k * decay + 0.05 * k,
+      });
+      ctx.globalAlpha = clamp(0.85 * k * Math.pow(1 - q, 4), 0, 1);
+      ctx.fillStyle = fx.color ?? "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+      break;
+    }
     case "strobe": {
       if (Math.floor(lt * 14) % 2 === 1) {
         ctx.globalAlpha = 0.55 * k;

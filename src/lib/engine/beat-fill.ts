@@ -69,7 +69,7 @@ export function projectBuildUps(project: Project): BuildUp[] {
 }
 
 /** How long a hit of each kind lasts, from the time to the next beat. */
-function hitLength(kind: FxKind, period: number): number {
+export function hitLength(kind: FxKind, period: number): number {
   switch (kind) {
     case "flash":
       return clamp(period * 0.45, 0.12, 0.3);
@@ -83,6 +83,8 @@ function hitLength(kind: FxKind, period: number): number {
       return clamp(period * 0.5, 0.15, 0.4);
     case "strobe":
       return clamp(period, 0.3, 0.8);
+    case "impact":
+      return clamp(period * 1.1, 0.4, 0.7);
     default:
       return 0.3;
   }

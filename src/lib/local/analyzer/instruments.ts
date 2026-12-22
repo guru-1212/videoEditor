@@ -50,11 +50,13 @@ function bands(freqs: Float64Array, fromHz: number, toHz: number): [number, numb
 export interface BeatSound {
   inst?: BeatInstrument;
   level: number;
+  /** dB against the song's loudest beats (0 = the loudest). */
+  db: number;
 }
 
 export function beatSounds(feat: Features, melDb: Float64Array, beats: { time: number; bass?: boolean }[]): BeatSound[] {
   const { n, sr, hop, rms, active } = feat;
-  if (!beats.length || n < 4) return beats.map(() => ({ level: 0.5 }));
+  if (!beats.length || n < 4) return beats.map(() => ({ level: 0.5, db: 0 }));
   const freqs = melFrequencies(N_MELS, 0, sr / 2);
   const [l0, l1] = bands(freqs, 0, 150);
   const [m0, m1] = bands(freqs, 200, 2500);
@@ -88,6 +90,9 @@ export function beatSounds(feat: Features, melDb: Float64Array, beats: { time: n
   const order = loud.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
   const level = new Array<number>(beats.length).fill(0.5);
   if (beats.length > 1) order.forEach(([, i], k) => (level[i] = k / (beats.length - 1)));
+  // Real loudness too, in dB under the loudest beats (the top 5 %, so one odd peak doesn't set it).
+  const top = order.length ? order[Math.min(order.length - 1, Math.floor((order.length - 1) * 0.95))][0] : 0;
+  const db = loud.map((v) => Math.round(Math.max(-60, Math.min(0, v - top)) * 10) / 10 || 0);
 
   return beats.map((b, i) => {
     const f = Math.round(b.time * fps);
@@ -102,6 +107,6 @@ export function beatSounds(feat: Features, melDb: Float64Array, beats: { time: n
     else if (H >= 0.4) inst = "hat";
     else if (b.bass) inst = "kick";
     else if (Math.max(L, M, H) >= 0.25) inst = L >= M && L >= H ? "kick" : M >= H ? "snare" : "hat";
-    return inst ? { inst, level: r2(level[i]) } : { level: r2(level[i]) };
+    return inst ? { inst, level: r2(level[i]), db: db[i] } : { level: r2(level[i]), db: db[i] };
   });
 }

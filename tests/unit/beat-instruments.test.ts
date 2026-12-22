@@ -96,6 +96,22 @@ describe("instruments and loudness of each beat", () => {
     const m = markersFromAnalysis(a);
     expect(m.filter((x) => x.inst).length).toBeGreaterThan(m.length * 0.8);
     expect(m.every((x) => typeof x.level === "number")).toBe(true);
+    expect(m.every((x) => typeof x.db === "number")).toBe(true);
+  });
+
+  it("measures real dB: soft bars (played at 0.3×) sit about 10 dB under the loud ones", () => {
+    const avg = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+    // The same drum, loud bar against soft bar (a hi-hat is quieter than a kick anyway).
+    for (const drum of ["kick", "snare", "hat"] as const) {
+      const loud = avg(pairs.filter((p) => p.h.loud && p.h.drum === drum).map((p) => p.b.db ?? 0));
+      const soft = avg(pairs.filter((p) => !p.h.loud && p.h.drum === drum).map((p) => p.b.db ?? 0));
+      // 0.3× = -10.5 dB; the drums' decay and the frame size blur it a little.
+      expect(loud - soft, `${drum}: loud ${loud.toFixed(1)} dB, soft ${soft.toFixed(1)} dB`).toBeGreaterThan(6);
+      expect(loud - soft).toBeLessThan(15);
+    }
+    // 0 dB = the loudest beats.
+    expect(Math.max(...a.beats.map((b) => b.db ?? -99))).toBe(0);
+    for (const b of a.beats) expect(b.db).toBeLessThanOrEqual(0);
   });
 });
 

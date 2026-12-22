@@ -166,6 +166,11 @@ export function runHelpAction(id: HelpAction): string | void {
     case "wizard":
       st.set({ wizardOpen: true });
       return;
+    case "beatFxStep":
+      // 13 = the guided setup's Beat FX step.
+      st.update((d) => void (d.wizardStep = 13), { history: false });
+      st.set({ wizardOpen: true });
+      return;
     case "randomTransitions":
       cmd.randomizeTransitions(true);
       return;

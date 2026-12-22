@@ -154,7 +154,7 @@ function validateSchema(r: BeatAnalysis, duration?: number) {
   const times = r.beats.map((b) => b.time);
   for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThan(times[i - 1]);
   for (const b of r.beats) {
-    expect(Object.keys(b).filter((k) => !["bass", "inst", "level"].includes(k)).sort()).toEqual(["bar", "beatInBar", "isDownbeat", "strength", "time", "type"]);
+    expect(Object.keys(b).filter((k) => !["bass", "inst", "level", "db"].includes(k)).sort()).toEqual(["bar", "beatInBar", "isDownbeat", "strength", "time", "type"]);
     if ("bass" in b) expect(b.bass).toBe(true);
     expect(b.strength).toBeGreaterThanOrEqual(0);
     expect(b.strength).toBeLessThanOrEqual(1);

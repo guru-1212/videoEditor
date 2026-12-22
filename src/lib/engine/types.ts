@@ -242,7 +242,7 @@ export interface ClipEffect {
 
 /** Effects placed on the FX track (they affect everything below them). */
 /** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =
@@ -577,6 +577,8 @@ export interface AnalysisBeat {
   inst?: BeatInstrument;
   /** Loudness among the song's beats: 0 softest … 1 loudest. Missing in analyses made before. */
   level?: number;
+  /** Loudness in dB against the song's loudest beats (0 dB = the loudest, -6 = half as loud). Missing in analyses made before 1.0.46. */
+  db?: number;
 }
 
 /** Kick drum / 808 (low), snare / clap (middle), hi-hat / cymbal (high). */
@@ -625,6 +627,8 @@ export interface BeatMarker {
   inst?: BeatInstrument;
   /** Loudness among the song's beats: 0 softest … 1 loudest. */
   level?: number;
+  /** Loudness in dB against the song's loudest beats (0 = the loudest). */
+  db?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -717,6 +721,50 @@ export interface StyleSettings {
   autoSpeed?: boolean;
   /** The song's words on the reel (missing = off). */
   lyrics?: LyricsStyle;
+  /** Beat effects chosen by the user (the Beat FX step); missing or null = the style adds its own. */
+  beatRecipe?: BeatRecipe | null;
+}
+
+/** What a group of beats gets in a beat recipe: one effect, a random mix of effects, or nothing. */
+export interface BeatGroupFx {
+  fx: FxKind | "mix" | "none";
+  /** The effects a "mix" picks from. */
+  mix?: FxKind[];
+}
+
+export type BeatRecipeInst = "kick" | "snare" | "hat" | "other";
+
+/**
+ * The user's beat effects: beats grouped by how loud they are (in dB) or by instrument, an effect
+ * (or a random mix) per group, how many beats get one, and hand-made changes on top.
+ */
+export interface BeatRecipe {
+  by: "loudness" | "instrument";
+  /** dB limits between the loudness groups, loudest first (0 dB = the song's loudest beats): 3 limits = 4 groups. */
+  limits: number[];
+  /** Effect per loudness group, loudest first (limits.length + 1 of them). */
+  loud: BeatGroupFx[];
+  /** Effect per instrument. */
+  inst: Record<BeatRecipeInst, BeatGroupFx>;
+  /** 0 = only the biggest hits … 1 = every beat whose group has an effect. */
+  busy: number;
+  /** Shortest time between two effects (s). */
+  gap: number;
+  /** Louder beats hit harder. */
+  follow: boolean;
+  /** One big combo hit (flash + zoom + shake) on the drop. */
+  drop: boolean;
+  /** Cut to the next clip on the big hits (the loudest group). */
+  cutBig: boolean;
+  /** Changes the random mix (Shuffle). */
+  seed: string;
+  /** Moments tapped along to the song (song time, s): each gets `tapFx`. */
+  taps: number[];
+  tapFx: FxKind;
+  /** Single beats changed by hand (song time, s): their own effect, or "none" for no effect. */
+  marks: { t: number; fx: FxKind | "none" }[];
+  /** The quick preset it started from (shown as picked until something is changed). */
+  preset?: string;
 }
 
 /** How the song's words show on the reel. */

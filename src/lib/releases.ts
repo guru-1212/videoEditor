@@ -18,6 +18,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.46",
+    title: "Beat effects your way: by loudness in dB, by instrument, or by tapping along",
+    items: [
+      {
+        id: "46-beat-fx-step",
+        title: "A new Beat FX step: your video plays with the song while you choose the hits",
+        what: "In the guided setup, after Filter. The song’s beats are grouped by how loud they really are, in dB (Big hits 0 to −3 dB, Strong, Medium, Soft: 3, 4 or 5 groups, and you can move the lines between them), or by instrument (kick, snare, hi-hat). Give each group an effect or a Random mix (never the same effect twice in a row, heavier effects on louder beats), set How busy and the shortest gap, and louder beats hit harder. One-tap starts: Gym hype, Clean, Max energy, Kick & snare, Only the drop. Generate puts exactly these hits on the reel.",
+        test: [
+          "Open the guided setup with a song and a gym video, and go to the Beat FX step.",
+          "Tap Gym hype, then Play: the effects hit on the loud beats; the badge shows each beat’s dB and group.",
+          "Set a group to Random mix and tap Shuffle mix: the effects change. Drag a dB line: the beat counts change.",
+          "Generate: the reel has the same effects as the preview.",
+        ],
+        help: "beat-recipe",
+      },
+      {
+        id: "46-beat-by-hand",
+        title: "Change one beat, tap along, a big combo on the drop, and cuts on the big hits",
+        what: "Tap a bar under the preview to give just that beat its own effect (or none). Tap along while it plays to put hits exactly where you feel them. The drop can get one Big combo hit (flash + zoom + shake), and “Change clip on the big hits” cuts to the next clip on the loudest beats. Save your setup as your own recipe and use it on the next reel in one tap.",
+        test: [
+          "In Beat FX, tap one bar and choose Shake: that beat shakes in the preview.",
+          "Play and press Tap along on a few moments: blue dots appear and those moments hit.",
+          "Turn on Big combo on the drop and Save as my recipe; start another reel and tap your saved recipe.",
+        ],
+        help: "beat-recipe",
+      },
+    ],
+  },
+  {
     version: "1.0.45",
     title: "Gym filters with the HD look",
     items: [

@@ -64,3 +64,25 @@ describe("Blur layer (Blur the start)", () => {
     expect(startBlur({ clips: [blurLayer({ start: 3 })] })).toBeUndefined();
   });
 });
+
+describe("Big combo hit (the drop)", () => {
+  const combo = makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: 1, duration: 0.6, fx: { kind: "impact", intensity: 1.2, color: "#ffffff" } });
+  const px = (s: Surface, x: number) => Array.from(s.ctx.getImageData(x, S / 2, 1, 1).data.slice(0, 3));
+  it("flashes white and zooms in at the hit, then clears", () => {
+    const before = px(frameAt(0.9, [combo]), 4);
+    const hit = px(frameAt(1.02, [combo]), 4);
+    const after = px(frameAt(1.8, [combo]), 4);
+    expect(before).toEqual([255, 0, 0]);
+    // Washed towards white by the flash.
+    expect(hit[1]).toBeGreaterThan(120);
+    expect(hit[2]).toBeGreaterThan(120);
+    expect(after).toEqual(before);
+    // Zoomed in: the red/blue edge moves off its place, so a pixel next to it changes colour.
+    const nearEdge = px(frameAt(1.3, [combo]), S / 2 + 3);
+    expect(nearEdge).not.toEqual(px(frameAt(0.9, [combo]), S / 2 + 3));
+  });
+  it("is offered as a beat effect", () => {
+    expect(FX_KINDS.impact.beat).toBe(true);
+    expect(BEAT_FX_KINDS).toContain("impact");
+  });
+});

@@ -385,11 +385,12 @@ export interface TimelineBeat {
   bass?: boolean;
   inst?: BeatInstrument;
   level?: number;
+  db?: number;
 }
 
 /** Beat markers mapped from song time onto the timeline (through the music clip's offset). */
 export function timelineBeats(project: {
-  beats: { id: string; time: number; strength: number; downbeat: boolean; locked: boolean; manual: boolean; bass?: boolean; inst?: BeatInstrument; level?: number }[];
+  beats: { id: string; time: number; strength: number; downbeat: boolean; locked: boolean; manual: boolean; bass?: boolean; inst?: BeatInstrument; level?: number; db?: number }[];
   clips: Clip[];
   audioAssetId: string | null;
   generation: { songStart: number } | null;
@@ -412,6 +413,7 @@ export function timelineBeats(project: {
       ...(b.bass ? { bass: true } : {}),
       ...(b.inst ? { inst: b.inst } : {}),
       ...(b.level != null ? { level: b.level } : {}),
+      ...(b.db != null ? { db: b.db } : {}),
     });
   }
   return out;

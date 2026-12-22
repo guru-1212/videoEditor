@@ -962,7 +962,7 @@ function FxPanel({ clip }: { clip: Clip }) {
             />
           </Field>
         )}
-        {(fx.kind === "flash" || fx.kind === "strobe") && (
+        {(fx.kind === "flash" || fx.kind === "strobe" || fx.kind === "impact") && (
           <Field label="Colour">
             <input type="color" value={fx.color ?? "#ffffff"} onChange={(e) => set((x) => void (x.color = e.target.value))} className="h-8 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
           </Field>

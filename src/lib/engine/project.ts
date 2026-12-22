@@ -161,6 +161,7 @@ export function markersFromAnalysis(analysis: BeatAnalysis, previous: BeatMarker
       ...(b.bass ? { bass: true } : {}),
       ...(b.inst ? { inst: b.inst } : {}),
       ...(b.level != null ? { level: b.level } : {}),
+      ...(b.db != null ? { db: b.db } : {}),
     });
   }
   return out.sort((a, b) => a.time - b.time);

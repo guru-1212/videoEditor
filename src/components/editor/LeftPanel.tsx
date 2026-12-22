@@ -642,7 +642,16 @@ function StyleTab() {
         <Toggle label="Light effects from the music (build-ups, drops, calm parts)" checked={lightsOn(st)} onChange={(v) => set((s) => void (s.autoLights = v))} />
         <Toggle label="Speed edits on videos (slow motion, speed ramps, freeze on the drop)" checked={speedOn(st)} onChange={(v) => set((s) => void (s.autoSpeed = v))} />
         <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
-        <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
+        {st.beatRecipe ? (
+          <p className="flex items-center justify-between gap-3 text-xs text-muted" data-own-beat-fx>
+            Beat effects: your own (Guided setup › Beat FX)
+            <Button size="sm" variant="ghost" onClick={() => set((s) => void (s.beatRecipe = null))}>
+              Let the style choose
+            </Button>
+          </p>
+        ) : (
+          <Toggle label="Beat effects (flashes, punches, shakes)" checked={st.beatFx} onChange={(v) => set((s) => void (s.beatFx = v))} />
+        )}
         <Field help="buildups" label="On build-ups (drum rolls, rising sound before the drop)" hint="orange on the Beats row">
           <Segmented
             size="sm"

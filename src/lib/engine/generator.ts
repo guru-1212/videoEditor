@@ -31,6 +31,7 @@ import {
   uid,
 } from "./project";
 import { Rng } from "./random";
+import { bigHitTimes, planBeatHits } from "./beat-recipe";
 import { matchReferenceSound } from "./reference";
 import { averageTone, toneMatch, toneOfScore } from "./tone";
 import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
@@ -85,6 +86,7 @@ interface TBeat {
   bass?: boolean;
   inst?: BeatInstrument;
   level?: number;
+  db?: number;
 }
 
 interface TSection {
@@ -280,7 +282,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
 
   const beats: TBeat[] = markers
     .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
-    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass, inst: m.inst, level: m.level }));
+    .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass, inst: m.inst, level: m.level, db: m.db }));
 
   const sections: TSection[] = (a?.sections ?? [])
     .filter((s) => s.end > songStart && s.start < songEnd)
@@ -612,9 +614,12 @@ export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): 
     return { min: minLen, target, max: Math.max(style.pace.max, target * 1.6) };
   };
 
+  const userRecipe = ctx.project.style.beatRecipe;
   const forced = [
     ...ctx.sections.map((s) => s.start),
     ...ctx.beats.filter((b) => b.locked).map((b) => b.t),
+    // "Cut on the big hits": every big hit changes the clip (spaced so shots don't get too short).
+    ...(userRecipe?.cutBig ? bigHitTimes(ctx.beats, userRecipe, Math.max(minLen * 1.4, 0.7)) : []),
     ...(ctx.reveal != null ? [ctx.reveal] : []),
   ]
     .map((t) => {
@@ -1529,6 +1534,7 @@ const IMPACT: FxKind[] = ["zoomPunch", "shake", "blurPulse"];
 
 function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
   const kinds = Object.entries(ctx.style.beatFx).filter(([, p]) => (p ?? 0) > 0) as [FxKind, number][];
+  if (ctx.project.style.beatRecipe) return recipeFx(ctx, rng, main, from, to, existing, kinds);
   const out: Clip[] = [];
   // "auto" only for styles that really hit the beats (not the odd soft flash of calm styles).
   const build = buildUpMode(ctx.project.style, kinds.reduce((s, [, p]) => s + p, 0) >= 0.2);
@@ -1548,6 +1554,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       strobe: clamp(period * 1, 0.3, 0.8),
       buildUp: 0,
       blur: 0,
+      impact: clamp(period * 1.1, 0.4, 0.7),
       adjust: 0,
       letterbox: 0,
       light: 0,
@@ -1601,6 +1608,42 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
         if (place(b.t, kind, e, b.downbeat)) break;
       }
     }
+  }
+  return out;
+}
+
+/** The drop the user's recipe hits: the first big drop or chorus, else null (= its loudest beat). */
+function recipeDrop(ctx: Ctx): number | null {
+  return ctx.sections.find((s) => s.start > 0.5 && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"))?.start ?? null;
+}
+
+/**
+ * The user's own beat effects (Beat FX step): exactly the hits its recipe plans, so the reel gets
+ * what the step's preview showed. Build-ups only when the user asked for them in Details.
+ */
+function recipeFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[], kinds: [FxKind, number][]): Clip[] {
+  const recipe = ctx.project.style.beatRecipe!;
+  const out: Clip[] = [];
+  const build = buildUpMode(ctx.project.style, false);
+  if (build !== "off" && !(ctx.cues && ctx.cues.end >= to - 0.5)) out.push(...buildUpFx(ctx, rng.fork("buildups"), from, to, existing, build, kinds));
+  const busy = (a: number, b: number) => [...existing, ...out].some((c) => a < c.start + c.duration - 1e-3 && b > c.start + 1e-3);
+  const transitionAt = (t: number) => main.find((c) => c.transitionIn && Math.abs(c.start - t) < 0.12 && ["flash", "glitch", "zoomBlur", "fadeWhite"].includes(c.transitionIn.type));
+  const hits = planBeatHits(ctx.beats, recipe, { from: Math.max(from, 0.05), to: Math.min(to, ctx.duration - 0.05), shift: -ctx.songStart, drop: recipeDrop(ctx) });
+  for (const h of hits) {
+    if (busy(h.t, h.t + h.duration)) continue;
+    // A flash on top of a flash transition is one too many: punch instead.
+    const kind: FxKind = h.kind === "flash" && transitionAt(h.t) ? "zoomPunch" : h.kind;
+    out.push(
+      makeClip({
+        trackId: TRACK_IDS.fx,
+        type: "fx",
+        start: r3(h.t),
+        duration: h.duration,
+        fx: { kind, intensity: h.intensity, color: "#ffffff" },
+        label: kind,
+        gen: { seed: ctx.seed, slot: -1, energy: r3(E(ctx, h.t)) },
+      }),
+    );
   }
   return out;
 }
