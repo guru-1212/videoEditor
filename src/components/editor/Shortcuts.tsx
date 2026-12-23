@@ -1,5 +1,4 @@
 "use client";
-import { usePrefs } from "@/lib/client/prefs";
 import { useEffect } from "react";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
@@ -90,8 +89,7 @@ export function useShortcuts() {
         case "Backspace":
           handled();
           if (cmd.deleteSelectedBeats()) return;
-          // Shift does the other of the main row's two ways (leave a gap / close it).
-          return cmd.deleteSelected(e.shiftKey ? (usePrefs.getState().closeMainGaps ? "gap" : "refit") : undefined);
+          return cmd.deleteSelected(e.shiftKey ? "gap" : undefined);
         case "Escape":
           return st.set({ selection: [], selectedBeats: [], range: null, selectedKeyframe: null });
         case "?":

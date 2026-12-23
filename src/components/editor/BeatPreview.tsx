@@ -29,7 +29,6 @@ export function BeatPreview({
   songUrl,
   from,
   to,
-  songLength,
   hits,
   beats,
   look,
@@ -43,8 +42,6 @@ export function BeatPreview({
   songUrl: string;
   from: number;
   to: number;
-  /** Set when the song plays again ("Continue video" with videos longer than it): its own length. from..to then runs past it. */
-  songLength?: number;
   /** Planned hits, in song time. */
   hits: BeatHit[];
   beats: StripBeat[];
@@ -67,49 +64,10 @@ export function BeatPreview({
   useEffect(() => {
     now.current = { hits, beats, look, from, to };
   }, [hits, beats, look, from, to]);
-  // A repeated song: which play of it the audio is on, so the time runs on past its end.
-  const lap = useRef(0);
-  const loopLen = useRef(songLength);
-  useEffect(() => {
-    loopLen.current = songLength;
-  }, [songLength]);
-  /** The time now, counted through the repeats. */
-  const timeNow = () => {
-    const a = audio.current;
-    if (!a) return from;
-    return loopLen.current ? lap.current * loopLen.current + a.currentTime : a.currentTime;
-  };
-  const timeNowRef = useRef(timeNow);
-  useEffect(() => {
-    timeNowRef.current = timeNow;
-  });
-  /** Jump to time `t` (counted through the repeats). */
-  const seek = (t: number) => {
-    const a = audio.current;
-    if (!a) return;
-    const L = loopLen.current;
-    if (L) {
-      lap.current = Math.max(0, Math.floor(t / L));
-      a.currentTime = t - lap.current * L;
-    } else a.currentTime = t;
-  };
-  const seekRef = useRef(seek);
-  useEffect(() => {
-    seekRef.current = seek;
-  });
-  /** The song reached its end: play it again while the reel goes on. */
-  const onEnded = () => {
-    const a = audio.current;
-    const L = loopLen.current;
-    if (!a || !L || (lap.current + 1) * L >= now.current.to - 0.05) return;
-    lap.current += 1;
-    a.currentTime = 0;
-    void a.play().catch(() => setPlaying(false));
-  };
 
   useEffect(() => {
     if (!clockRef) return;
-    clockRef.current = () => timeNowRef.current();
+    clockRef.current = () => audio.current?.currentTime ?? from;
     return () => void (clockRef.current = null);
   }, [clockRef, from]);
 
@@ -139,9 +97,9 @@ export function BeatPreview({
         layers = new Map(hits.map((h) => [h, makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: h.t, duration: h.duration, fx: { kind: h.kind, intensity: h.intensity, color: "#ffffff" } })]));
       }
       const a = audio.current;
-      let t = timeNowRef.current();
+      let t = a ? a.currentTime : from;
       if (a && (t >= to - 0.02 || t < from - 0.5)) {
-        seekRef.current(from);
+        a.currentTime = from;
         t = from;
       }
       const span = Math.max(0.1, to - from);
@@ -189,8 +147,7 @@ export function BeatPreview({
     const a = audio.current;
     if (!a) return;
     if (a.paused) {
-      const t = timeNow();
-      if (t < from || t >= to) seek(from);
+      if (a.currentTime < from || a.currentTime >= to) a.currentTime = from;
       void a.play().catch(() => setPlaying(false));
       void video.current?.play().catch(() => {});
     } else a.pause();
@@ -205,7 +162,7 @@ export function BeatPreview({
     for (const b of beats) if (!best || Math.abs(b.t - t) < Math.abs(best.t - t)) best = b;
     if (!best) return;
     onPick(best.t);
-    seek(Math.max(from, best.t - 0.6));
+    if (audio.current) audio.current.currentTime = Math.max(from, best.t - 0.6);
   };
   const url = asset ? fileUrl(asset.files.preview ?? asset.files.original) : "";
 
@@ -219,7 +176,7 @@ export function BeatPreview({
           // eslint-disable-next-line @next/next/no-img-element
           <img ref={image} src={url} alt="" className="pointer-events-none absolute h-px w-px opacity-0" />
         ) : null}
-        {songUrl && <audio ref={audio} src={songUrl} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={onEnded} onLoadedMetadata={() => seek(from)} />}
+        {songUrl && <audio ref={audio} src={songUrl} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onLoadedMetadata={(e) => (e.currentTarget.currentTime = from)} />}
         <canvas ref={canvas} style={{ width, height }} className="block" />
         <button type="button" onClick={toggle} className={playing ? "absolute inset-0" : "absolute inset-0 grid place-items-center bg-black/35 text-white"} aria-label={playing ? "Pause" : "Play with the song"} data-beat-play>
           {!playing && (

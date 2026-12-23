@@ -226,26 +226,6 @@ export function duplicateClips(clips: Clip[], ids: string[]): { clips: Clip[]; n
 export type DeleteMode = "gap" | "ripple" | "extend";
 
 /**
- * Move one main-row clip's edge to `t` and change nothing else. A longer clip stops at its
- * neighbour (it never covers the next or the previous clip).
- */
-export function trimInPlace(clips: Clip[], id: string, edge: "start" | "end", t: number, assets: Record<string, Asset>): Clip[] {
-  const c = clips.find((x) => x.id === id);
-  if (!c) return clips;
-  const row = clips.filter((x) => x.trackId === c.trackId && x.id !== id && x.type === "media");
-  const asset = c.assetId ? assets[c.assetId] : undefined;
-  let cut: Clip;
-  if (edge === "end") {
-    const next = Math.min(...row.filter((x) => x.start >= c.start + 0.01).map((x) => x.start));
-    cut = trimEnd(c, Math.min(t, next), asset);
-  } else {
-    const prev = Math.max(0, ...row.filter((x) => x.start + x.duration <= c.start + c.duration - 0.01).map((x) => x.start + x.duration));
-    cut = trimStart(c, Math.max(t, prev), asset);
-  }
-  return normalizeTransitions(clips.map((x) => (x.id === id ? cut : x)));
-}
-
-/**
  * Delete clips.
  *  - gap: leave empty space
  *  - ripple: pull later clips on the track left
@@ -412,13 +392,16 @@ type SongProject = { clips: Clip[]; audioAssetId: string | null; generation: { s
 
 /**
  * Where the song sits on the timeline: one entry per music clip of the song, in order (several
- * when "Continue video" repeats it). Timeline time = song time + offset, inside [lo, hi].
+ * when it was split or used again). Timeline time = song time + offset, inside [lo, hi].
  */
 export function songPlacements(project: SongProject): { offset: number; lo: number; hi: number }[] {
   const music = project.clips.filter((c) => c.type === "audio" && c.assetId === project.audioAssetId).sort((a, b) => a.start - b.start);
   if (!music.length) return [{ offset: -(project.generation?.songStart ?? 0), lo: -Infinity, hi: Infinity }];
   return music.map((m) => ({ offset: m.start - m.sourceIn, lo: m.start, hi: m.start + m.duration }));
 }
+
+/** The song's own beat for a timeline beat id (a song used again on the music row gives its beats ids like "id@1"). */
+export const baseBeatId = (id: string) => id.replace(/@\d+$/, "");
 
 /** The song time playing at timeline time `t` (through the music clip there, else the nearest one before). */
 export function songTimeAt(project: SongProject, t: number): number {
@@ -439,10 +422,10 @@ export function timelineBeats(project: {
     for (const b of project.beats) {
       const t = r3(b.time + offset);
       if (t < 0 || t < lo - 1e-3 || t > hi + 1e-3) continue;
-      // Where one play of the song meets the next, its last beat and the next one's first are one beat.
+      // Where one music clip meets the next, its last beat and the next one's first are one beat.
       if (out.length && Math.abs(out[out.length - 1].t - t) < 0.03) continue;
       out.push({
-        // A repeat's beats have their own ids ("id@2"); editing one edits the song's own beat.
+        // A second music clip of the song gives its beats their own ids ("id@1"); editing one edits the song's own beat.
         id: k ? `${b.id}@${k}` : b.id,
         t,
         strength: b.strength,

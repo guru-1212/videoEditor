@@ -41,7 +41,7 @@ describe("re-fit the main row", () => {
     ]);
     for (const c of main) expect(onBeat(c.start + c.duration)).toBe(true);
     expect(byId(out, "t3")?.start).toBe(1.2); // was 0.2 s into m3, still is
-    expect(byId(out, "fx2")).toBeUndefined(); // the deleted shot's auto effect goes with it
+    expect(byId(out, "fx2")?.start).toBe(1); // beat effects are on the song's beats: they stay
     expect(byId(out, "lyr")?.start).toBe(1.2); // lyrics stay with the song
   });
 
@@ -124,15 +124,16 @@ describe("re-fit the main row", () => {
     expect([3, 3.5]).toContain(end(withDown)); // never farther than a beat away
   });
 
-  it("beat effects that moved with their clip stay on a beat", () => {
-    // Beats that aren't perfectly even (like a real song).
-    const uneven = Array.from({ length: 40 }, (_, i) => Math.round((i * 0.5 + (i % 3) * 0.04) * 1000) / 1000);
+  it("beat effects and lights stay on the song (they don't move with the clips); past the new end they go", () => {
     const clips = reel();
     const fx = clips.find((c) => c.id === "fx2")!;
+    const fx3 = { ...fx, id: "fx3", start: 3.5, gen: { seed: "s", slot: 2 } };
+    const light = { ...fx, id: "li", trackId: TRACK_IDS.light, start: 2.6 };
     const fx4 = { ...fx, id: "fx4", start: 4.55, gen: { seed: "s", slot: 3 } };
-    const out = deleteAndRefit([...clips, fx4], ["m2"], { beats: uneven, assets });
-    const moved = byId(out, "fx4")!;
-    expect(Math.min(...uneven.map((b) => Math.abs(b - moved.start)))).toBeLessThan(0.001);
+    const out = deleteAndRefit([...clips, fx3, light, fx4], ["m2"], o);
+    expect(byId(out, "fx3")?.start).toBe(3.5);
+    expect(byId(out, "li")?.start).toBe(2.6);
+    expect(byId(out, "fx4")).toBeUndefined(); // the reel now ends at 4 s
   });
 
   it("refitContext reads beat strength and the song's sections", () => {

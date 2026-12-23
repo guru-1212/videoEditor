@@ -1,14 +1,16 @@
 /**
  * Re-fit the main row after an edit (delete, reorder, trim): the clips sit back to back with no
  * hole, every cut lands on a beat again, and what sits on top of a clip (its text, stickers,
- * effects, voice) moves with it. The song stays where it is (the beats come from it); at the end
- * it is shortened to the last clip, with a fade, so the reel never ends on black.
+ * voice) moves with it. The song stays where it is, and so do the beat effects and lights on it
+ * (they belong to the song's beats, not to a clip). In "Continue video" the end of the reel fills
+ * up with the rest of the last video, up to the song's end. When the clips end before the song,
+ * the song is shortened to the last clip, with a fade, so the reel never ends on black.
  *
  * Pure: takes and returns clip lists, like timeline-ops.ts.
  */
 import { firstDrop } from "./generator";
 import { sourceTimeAt } from "./keyframes";
-import { TRACK_IDS } from "./project";
+import { TRACK_IDS, uid } from "./project";
 import { beatPosition } from "./reference";
 import { applySpeedEdit } from "./speed";
 import { localBeats, normalizeTransitions, refitKeyframes, songPlacements, sortByStart, trimEnd, trimStart } from "./timeline-ops";
@@ -183,6 +185,7 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
     laid.push(resized(c, cursor, e - cursor, o.beats));
     cursor = e;
   }
+  if (o.continueVideo && !o.endOf) fillToSong(laid, clips, o);
   const newEnd = laid.length ? end(laid[laid.length - 1]) : from;
 
   // What sat on a clip moves with it; a deleted clip's own effects go with it.
@@ -197,19 +200,16 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
     }
     const host = was.find((m) => c.start >= m.start - 0.02 && c.start < end(m) - 0.02);
     let moved = c;
-    // Lyrics follow the song, and long layers (a colour grade, lights over many shots) stay.
-    const follows = host && c.gen?.reason !== "lyrics" && c.duration <= host.duration * 1.5 + 0.5;
+    // Beat effects and lights are on the song's beats, so they stay with the song. Lyrics follow
+    // the song too, and long layers (a colour grade over many shots) stay.
+    const onSong = c.trackId === TRACK_IDS.fx || c.trackId === TRACK_IDS.light;
+    const follows = host && !onSong && c.gen?.reason !== "lyrics" && c.duration <= host.duration * 1.5 + 0.5;
     if (follows && host) {
       const h = now.get(host.id);
       if (!h) {
-        if (c.gen) continue; // an auto effect of the deleted shot
+        if (c.gen) continue; // an auto layer of the deleted shot
       } else if (Math.abs(h.start - host.start) > 1e-4) {
         moved = { ...c, start: r3(Math.max(0, c.start + h.start - host.start)) };
-        // Beat effects stay on their beat (the beats aren't perfectly even, so a plain shift can miss it).
-        if (c.gen && (c.trackId === TRACK_IDS.fx || c.trackId === TRACK_IDS.light)) {
-          const b = o.beats.filter((t) => Math.abs(t - moved.start) <= 0.15).sort((x, y) => Math.abs(x - moved.start) - Math.abs(y - moved.start))[0];
-          if (b != null) moved = { ...moved, start: b };
-        }
       }
     }
     if (moved.start >= newEnd - 0.05 && laid.length) continue; // past the reel's new end
@@ -217,6 +217,38 @@ export function refitMain(clips: Clip[], before: Clip[], order: Clip[], from: nu
     out.push(moved);
   }
   return normalizeTransitions([...out, ...laid]);
+}
+
+/**
+ * "Continue video": when the clips now end before the song does (a part was deleted or cut
+ * away), the last video plays on into the end of the reel, cut on the beats, until the song or
+ * the video ends. The new pieces are like the last clip, about as long as its clips.
+ */
+function fillToSong(laid: Clip[], clips: Clip[], o: RefitOptions): void {
+  const songEnd = Math.max(0, ...clips.filter((c) => c.trackId === TRACK_IDS.music && c.type === "audio").map(end));
+  let last = laid[laid.length - 1];
+  if (!last || last.locked || !last.assetId) return;
+  const asset = o.assets[last.assetId];
+  const V = asset?.kind === "video" ? (asset.duration ?? 0) : 0;
+  const same = laid.filter((c) => c.assetId === last.assetId && !c.keyframes.speed?.length).map((c) => c.duration).sort((a, b) => a - b);
+  const typical = same.length ? same[Math.floor(same.length / 2)] : last.duration;
+  for (let guard = 0; guard < 400; guard++) {
+    const cursor = end(last);
+    const at = r3(sourceEnd(last));
+    if (songEnd - cursor < 0.3 || V - at < 0.3) return;
+    const speed = Math.max(0.01, last.speed);
+    const { speed: _drop, ...keyframes } = last.keyframes;
+    void _drop;
+    const c: Clip = { ...last, id: uid("clip"), sourceIn: at, keyframes, transitionIn: undefined, speedEdit: undefined, stretched: undefined, locked: false };
+    const room = Math.min(songEnd - cursor, (V - at) / speed);
+    let e = snappedEnd(c, cursor, Math.min(typical, room), o);
+    // Don't leave a sliver of song or video for one more tiny piece.
+    if (songEnd - e < MIN * 2 || cursor + room - e < MIN * 2) e = cursor + room;
+    e = Math.min(e, cursor + room);
+    if (e - cursor < MIN) return;
+    last = resized(c, cursor, e - cursor, o.beats);
+    laid.push(last);
+  }
 }
 
 /** Where a clip's footage stops in its video. */

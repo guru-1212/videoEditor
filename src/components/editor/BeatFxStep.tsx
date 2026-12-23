@@ -18,7 +18,7 @@ import {
   withGroupCount,
   type RecipeBeat,
 } from "@/lib/engine/beat-recipe";
-import { plannedSong } from "@/lib/engine/generator";
+import { plannedSongWindow } from "@/lib/engine/generator";
 import { newSeed } from "@/lib/engine/random";
 import { ASPECT_RATIOS, type BeatGroupFx, type BeatRecipe, type BeatRecipeInst, type FxKind } from "@/lib/engine/types";
 import { Button, cn, Segmented, Select, Slider, TextInput, Toggle } from "@/components/ui";
@@ -115,16 +115,17 @@ export function StepBeatFx() {
 
   // Exactly the part of the song Generate will use (with "Continue video": as long as the videos),
   // so the preview's hits are the reel's hits.
-  // A song shorter than the videos plays again (loops > 1): its beats repeat too.
-  const planned = useMemo(() => plannedSong(project, assets), [project, assets]);
-  const win = useMemo(() => (planned.end - planned.start >= 1 ? { start: planned.start, end: planned.end } : { start: 0, end: project.analysis?.duration ?? 0 }), [planned, project.analysis]);
+  const win = useMemo(() => {
+    const w = plannedSongWindow(project, assets);
+    return w.end - w.start >= 1 ? w : { start: 0, end: project.analysis?.duration ?? 0 };
+  }, [project, assets]);
   const beats: RecipeBeat[] = useMemo(
-    () => planned.beats.filter((b) => b.time >= win.start - 1e-3 && b.time <= win.end + 1e-3).map((b) => ({ t: b.time, db: b.db, level: b.level, inst: b.inst, downbeat: b.downbeat, strength: b.strength })),
-    [planned, win],
+    () => project.beats.filter((b) => b.time >= win.start - 1e-3 && b.time <= win.end + 1e-3).map((b) => ({ t: b.time, db: b.db, level: b.level, inst: b.inst, downbeat: b.downbeat, strength: b.strength })),
+    [project.beats, win],
   );
   const drop = useMemo(
-    () => planned.sections.find((s) => s.start > win.start + 0.5 && s.start < win.end && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"))?.start ?? null,
-    [planned, win],
+    () => project.analysis?.sections.find((s) => s.start > win.start + 0.5 && s.start < win.end && s.energy >= 0.65 && (s.label === "drop" || s.label === "chorus"))?.start ?? null,
+    [project.analysis, win],
   );
   const hits = useMemo(() => (recipe ? planBeatHits(beats, recipe, { from: win.start + 0.05, to: win.end - 0.05, drop }) : []), [beats, recipe, win, drop]);
   const groups = useMemo(() => (recipe ? loudGroups(recipe.limits.length + 1) : []), [recipe]);
@@ -223,13 +224,15 @@ export function StepBeatFx() {
 
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start" data-wizard-beatfx>
         <div className="sticky -top-5 z-10 -mx-4 flex shrink-0 flex-col items-center gap-2 border-b border-line bg-panel/95 px-4 pb-2 pt-1 backdrop-blur sm:static sm:mx-0 sm:w-[320px] sm:border-0 sm:bg-transparent sm:p-0">
-          <BeatPreview asset={shown} songUrl={songUrl} from={win.start} to={win.end} songLength={planned.loops > 1 ? planned.songLength : undefined} hits={hits} beats={strip} look={look} width={pw} height={ph} picked={picked} onPick={setPicked} clockRef={clock} />
+          <BeatPreview asset={shown} songUrl={songUrl} from={win.start} to={win.end} hits={hits} beats={strip} look={look} width={pw} height={ph} picked={picked} onPick={setPicked} clockRef={clock} />
           <p className="text-center text-[11px] text-muted" data-beat-summary>
             {recipe
-              ? `${hits.length} effect${hits.length === 1 ? "" : "s"} on ${beats.length} beats · ${
-                  planned.loops > 1
-                    ? `${Math.round(win.end - win.start)} s: your ${Math.round(planned.songLength)} s song plays ${planned.loops === 2 ? "twice" : `${planned.loops} times`} so your whole video is used`
-                    : `${Math.round(win.end - win.start)} s of the song${project.style.orderMode === "continue" ? " (as long as your videos)" : ""}`
+              ? `${hits.length} effect${hits.length === 1 ? "" : "s"} on ${beats.length} beats · ${Math.round(win.end - win.start)} s of the song${
+                  project.style.orderMode === "continue"
+                    ? win.end - win.start < (project.analysis?.duration ?? 0) - 0.5
+                      ? " (as long as your videos)"
+                      : " (the whole song: your videos play on until it ends)"
+                    : ""
                 }`
               : "Auto: the style adds its own effects when you generate. Pick a preset to choose them yourself."}
           </p>

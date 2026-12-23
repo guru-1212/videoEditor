@@ -18,6 +18,30 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.51",
+    title: "Edit like a real editor: delete a part and the video moves up, the song stays",
+    items: [
+      {
+        id: "51-close-up",
+        title: "Delete or trim a part: the next clips move up, the song and beat effects stay",
+        what: "On the main row, deleting or trimming a clip closes the gap again: the clips after it move up onto the beats. The song and the beat effects (and lights) now stay exactly where they are, on the song's beats, instead of moving with the clips. With Continue video, the end of the reel fills up with the rest of your video, up to the song's end. (This replaces 1.0.50's black gap and its “Close gaps on main row” switch; “Delete, leave a gap” is still in the clip's ⋯ menu.)",
+        test: [
+          "Continue video with a long video (for example a 40 s deadlift video) and a 30 s song. Generate: the video plays from its start with nothing skipped, until the song ends.",
+          "Select the clips from 10 s to 20 s and Delete: the video from 20 s moves up to 10 s, and the end of the reel now shows the video after 30 s.",
+          "The beat effects and the song haven't moved: the effects still hit on the same beats.",
+        ],
+        help: "delete",
+      },
+      {
+        id: "51-song-once",
+        title: "The song plays once (no repeat)",
+        what: "With Continue video and a song shorter than your videos, the song isn't repeated any more: the reel ends with the song, and your video plays straight from its start with no part skipped. Delete the parts you don't want on the timeline and the rest of the video moves in.",
+        test: ["Continue video with a 15 s song and a 30 s video: the reel is 15 s, one song clip on the music row, the video plays from 0 s with no jumps."],
+        help: "continue-video",
+      },
+    ],
+  },
+  {
     version: "1.0.50",
     title: "Your whole video on the beats: the song repeats, trims leave a gap, and Make reel now",
     items: [

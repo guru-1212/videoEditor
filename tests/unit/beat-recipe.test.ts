@@ -194,3 +194,17 @@ describe("the Beat FX preview covers the same part of the song as Generate", () 
     expect(w.end - w.start).toBeLessThanOrEqual(15.01);
   });
 });
+
+describe("equally loud beats", () => {
+  it("are picked spread over the whole reel, not all from its start", () => {
+    const times = Array.from({ length: 64 }, (_, i) => i * 0.5);
+    const hits = planBeatHits(
+      times.map((t, i) => ({ t, downbeat: i % 4 === 0, strength: 0.8 })),
+      recipePreset("clean"),
+      { from: 0, to: 32 },
+    );
+    expect(hits.length).toBeGreaterThan(3);
+    expect(hits.some((h) => h.t < 8)).toBe(true);
+    expect(hits.some((h) => h.t > 24)).toBe(true);
+  });
+});

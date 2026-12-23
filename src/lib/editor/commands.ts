@@ -20,7 +20,6 @@ import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
 import type { LightPreset, LookPreset } from "@/lib/engine/lights";
 import { applySpeedEdit, type SpeedEdit } from "@/lib/engine/speed";
 import { loadSegmenter, segmenterReady, segmenterState } from "@/lib/client/segmenter";
-import { usePrefs } from "@/lib/client/prefs";
 import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import {
@@ -37,9 +36,8 @@ import {
   timelineBeats,
   timelineEnd,
   trackClips,
-  trimInPlace,
+  baseBeatId,
 } from "@/lib/engine/timeline-ops";
-import { baseBeatId } from "@/lib/engine/song-loop";
 import { deleteAndRefit, moveAndRefit, refitContext, slowAndStretch, trimAndRefit, type SlowLength } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
@@ -90,20 +88,12 @@ function refitOptions() {
   return project ? refitContext(project, assets) : { beats: [], assets };
 }
 
-/** Main row: trims and deletes leave a black gap (music, beats and effects stay put) unless "Close gaps" is on. */
-const mainGaps = () => !usePrefs.getState().closeMainGaps;
-
 /**
- * Trim a main-row clip. With gaps (the default) only that clip changes: the cut part shows black
- * and everything else stays, so the music and the beats don't move. With "Close gaps" the rest is
- * re-fitted: the later clips move up onto the beats, and in "Continue video" the next pieces of
- * the same video play on from the new cut (the user is told so; the trimmed part isn't lost).
+ * Trim a main-row clip and re-fit the rest: the later clips move up onto the beats (the music and
+ * the beat effects stay where they are). In "Continue video" the next pieces of the same video
+ * play on from the new cut, and the user is told so (the trimmed part isn't lost).
  */
 function trimMain(id: string, edge: "start" | "end", t: number) {
-  if (mainGaps()) {
-    S().setClips((clips) => trimInPlace(clips, id, edge, t, S().assets));
-    return;
-  }
   const was = new Map(S().project?.clips.map((c) => [c.id, c.sourceIn]) ?? []);
   S().setClips((clips) => trimAndRefit(clips, id, edge, t, refitOptions()));
   const p = S().project;
@@ -144,7 +134,7 @@ export const cmd = {
     if (!sel.length) return;
     const ids = sel.map((c) => c.id);
     const onMain = sel.some((c) => c.trackId === TRACK_IDS.main && c.type === "media");
-    const mode = how ?? (onMain ? (mainGaps() ? "gap" : "refit") : S().rippleDelete ? "ripple" : "gap");
+    const mode = how ?? (onMain ? "refit" : S().rippleDelete ? "ripple" : "gap");
     if (mode === "refit") S().setClips((clips) => deleteAndRefit(clips, ids, refitOptions()));
     else S().setClips((clips) => deleteClips(clips, ids, mode));
     S().select([]);
