@@ -8,7 +8,8 @@
 import { produce, type Draft } from "immer";
 import { create } from "zustand";
 import { api, ApiError, uploadFile } from "@/lib/client/api";
-import { generateReel, type GenerateOptions } from "@/lib/engine/generator";
+import { footageToDescribe, generateReel, type GenerateOptions } from "@/lib/engine/generator";
+import { measureSubjects } from "@/lib/client/subject-scan";
 import { markersFromAnalysis, migrateProject, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import { styleCandidates } from "@/lib/engine/styles";
@@ -87,6 +88,8 @@ interface EditorState {
   steadyJob: { done: number; total: number; name: string; progress: number } | null;
   /** Videos the shake check did not finish (failed, or stopped), so it is not started again by itself. */
   steadySkipped: Record<string, "failed" | "stopped">;
+  /** Looking at the clips for people before Generate matches them to a reference reel, or null. */
+  matchJob: { done: number; total: number; name: string; progress: number } | null;
   wizardOpen: boolean;
   exportOpen: boolean;
   shortcutsOpen: boolean;
@@ -183,6 +186,7 @@ const initial: EditorState = {
   lyricsJob: null,
   steadyJob: null,
   steadySkipped: {},
+  matchJob: null,
   lyricsError: null,
   wizardOpen: false,
   exportOpen: false,
@@ -194,6 +198,40 @@ const initial: EditorState = {
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** The person finder couldn't run on this device: reels are made in the user's order (not tried again). */
+let describeFailed = false;
+/** Clips that couldn't be looked at (an unreadable file): made without matching, not tried again. */
+const describeSkip = new Set<string>();
+
+/** Look at each clip for people, one at a time, keeping the result with it (see client/subject-scan.ts). */
+async function describeFootage(list: Asset[]) {
+  const S = useEditor.getState;
+  const ac = new AbortController();
+  useEditor.setState({ generating: true });
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      const job = (progress: number) => useEditor.setState({ matchJob: { done: i, total: list.length, name: a.name, progress } });
+      job(0);
+      try {
+        const subjects = await measureSubjects(a, job, ac.signal);
+        const saved = await api.updateAsset(a.id, { subjects }).catch(() => null);
+        const now = S().assets[a.id] ?? saved ?? a;
+        useEditor.setState({ assets: { ...S().assets, [a.id]: { ...now, subjects } } });
+      } catch (e) {
+        console.warn("[match]", a.name, e);
+        describeSkip.add(a.id);
+        if (/couldn.t start/i.test((e as Error).message)) {
+          describeFailed = true;
+          S().notify("Couldn't look at your clips for people on this device: the reel uses your order.", "info");
+          break;
+        }
+      }
+    }
+  } finally {
+    useEditor.setState({ matchJob: null, generating: false });
+  }
+}
 let backupTimer: ReturnType<typeof setTimeout> | null = null;
 let editPreviewTimer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
@@ -562,6 +600,14 @@ export const useEditor = create<Editor>()((set, get) => {
       const p = get().project;
       if (!p) return false;
       const mode = opts.mode ?? "full";
+      // A reel template whose shots were looked at for people: look at the clips first (once each).
+      if (mode === "full" && !get().matchJob && !describeFailed) {
+        const todo = footageToDescribe(p, get().assets).filter((a) => !describeSkip.has(a.id));
+        if (todo.length) {
+          void describeFootage(todo).then(() => get().generate(opts));
+          return true;
+        }
+      }
       const seed = opts.seed ?? (mode === "full" ? p.style.seed : mode === "text" ? (p.generation?.seed ?? p.style.seed) : newSeed());
       try {
         set({ generating: true });

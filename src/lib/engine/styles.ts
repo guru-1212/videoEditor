@@ -1,5 +1,6 @@
 import type { CameraTrack } from "./camera-motion";
 import { Rng } from "./random";
+import type { ShotLook } from "./shot-look";
 import type { SpeedEdit } from "./speed";
 import type { Tone } from "./tone";
 import type { BuiltinStyleId, ClipEffectType, EasingName, FxKind, LookId, MotionPreset, StyleId, TextAnimation, TransitionType, UserStyleId } from "./types";
@@ -66,6 +67,8 @@ export interface RefShot {
   /** Video speed (missing: normal). */
   speed?: number;
   text?: ShotText;
+  /** What the shot shows (framing, where the person is, how they move), to fill it with footage like it. */
+  look?: ShotLook;
 }
 
 export interface ShotText {

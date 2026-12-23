@@ -8,6 +8,7 @@ import { ChevronDown, Minus, Pause, Play, Plus, Scissors, Trash2 } from "lucide-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { copyScene, demoEnv, renderScene } from "@/lib/client/demo";
 import { MOVE_LABELS, moveText, type MoveTag } from "@/lib/engine/camera-motion";
+import { FRAMING_LABEL } from "@/lib/engine/shot-look";
 import { shotKey, type RefChange, type RefMusic, type ShotEdit, type ShotInfo, type TemplateEdits } from "@/lib/engine/reference";
 import type { StylePreset } from "@/lib/engine/styles";
 import { TRANSITIONS } from "@/lib/engine/transitions";
@@ -209,6 +210,7 @@ export function ShotEditor({
                 {k > 0 && s.transition !== "cut" ? `${TRANSITIONS[s.transition]?.label ?? s.transition} · ` : ""}
                 {s.sure ? moveText(s.moves) : "move not sure"}
                 {s.speed < 1 ? " · slow" : s.speed > 1 ? " · fast" : ""}
+                {s.framing ? ` · ${FRAMING_LABEL[s.framing]}` : ""}
                 {s.text ? ` · “${s.text.content}”` : ""}
               </span>
               <ChevronDown size={14} className={cn("shrink-0 text-muted", open === k && "rotate-180")} />

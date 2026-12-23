@@ -18,6 +18,34 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.49",
+    title: "Reel templates fill each shot with footage that looks like it",
+    items: [
+      {
+        id: "49-shot-match",
+        title: "Each shot of a reel template gets your matching footage",
+        what: "Making a template from a reel now also looks at who is in each of its shots: a close-up, a medium or a wide shot, where the person stands and how much they move. When you Generate, each shot gets the part of your photos and videos that looks most like it, instead of the next clip in line, and its copied zoom or pan aims at you. The first time, the app looks at your clips for people (a progress bar shows on the preview); it remembers them after that. It works offline: the person finder is part of the app. Turn it off in Style › Match my clips to the reel’s shots.",
+        test: [
+          "Templates › Make a template from a reel, with a reel that has close-ups and wide shots. The review shows a People line, and each shot in the list says close-up, medium or wide.",
+          "Pick the template for a reel with gym clips filmed close and from further away, and Generate: the progress bar shows while your clips are looked at once.",
+          "Play it: close-up shots of the reference show your close footage, wide shots your wide footage. Tap a clip › Edit › Motion to see which shot it copies.",
+          "Generate again: no progress bar this time (your clips are remembered).",
+        ],
+        help: "shot-match",
+      },
+      {
+        id: "49-continue-pattern",
+        title: "Continue video keeps a reel template’s rhythm",
+        what: "With a template made from a reel and Order › Continue video, every cut now follows the reel’s pattern of shots, also where one video ends and the next begins (before, that cut went on the last beat the video reached, and the template’s rhythm drifted).",
+        test: [
+          "Pick a reel template, then Order › Continue video with two or three videos, and Generate.",
+          "The cuts follow the template’s shot lengths all the way, also between videos.",
+        ],
+        help: "shot-match",
+      },
+    ],
+  },
+  {
     version: "1.0.48",
     title: "Beat FX shows exactly what the reel gets, also with Continue video",
     items: [

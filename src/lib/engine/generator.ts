@@ -33,8 +33,10 @@ import {
 import { Rng } from "./random";
 import { bigHitTimes, planBeatHits } from "./beat-recipe";
 import { matchReferenceSound, type SoundMatch } from "./reference";
+import { hasSubjects, lookOf, subjectFocus } from "./shot-look";
+import { matchShots, type MatchPick } from "./shot-match";
 import { averageTone, toneMatch, toneOfScore } from "./tone";
-import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
+import { autoStyle, findStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { lyricClips } from "./lyrics";
 import { TRANSITIONS } from "./transitions";
@@ -157,6 +159,18 @@ function percentile(values: number[], p: number): number {
   if (!values.length) return 0;
   const s = [...values].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.max(0, Math.floor((s.length - 1) * p)))];
+}
+
+/**
+ * The photos and videos Generate will match to a reference reel's shots but hasn't looked at for
+ * people yet (empty: no matching, or all done). Only templates whose shots were looked at match.
+ */
+export function footageToDescribe(project: Project, assets: Record<string, Asset>): Asset[] {
+  const st = project.style;
+  if (st.matchShots === false || (st.orderMode !== "smart" && st.orderMode !== "library") || st.presetId === "auto") return [];
+  const style = findStyle(st.presetId, st.custom);
+  if (!style?.shots?.some((s) => s.look) || style.continuous) return [];
+  return mediaPool(project, assets).filter((a) => !hasSubjects(a.subjects));
 }
 
 export function mediaPool(project: Project, assets: Record<string, Asset>): Asset[] {
@@ -361,7 +375,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     if (ctx.cues) warnings.push("Same song as the template's reel: its cuts are copied at the same moments.");
   }
   if (ctx.cues) ctx.reveal = ctx.cues.reveal;
-  else if (style.exact && style.recipe?.pattern) ctx.reveal = patternReveal(ctx);
+  else if (patternOn(ctx)) ctx.reveal = patternReveal(ctx);
   else if (style.recipe) ctx.reveal = revealTime(ctx);
   return { ctx, warnings };
 }
@@ -606,11 +620,19 @@ function patternGapCuts(ctx: Ctx, gapStart: number, gapEnd: number): number[] {
   return [r3(gapStart), ...inner.map(r3), r3(gapEnd)];
 }
 
+/**
+ * Templates from a reel cut to its pattern of shots, beat for beat: with "Exact" on, and always in
+ * "Continue video" (the footage plays in order, so the reference's rhythm is what is copied).
+ */
+function patternOn(ctx: Pick<Ctx, "style" | "project">): boolean {
+  return !!ctx.style.recipe?.pattern?.main.length && (!!ctx.style.exact || ctx.project.style.orderMode === "continue");
+}
+
 /** Plan cut points in [gapStart, gapEnd]. Returns boundaries including both ends. */
 export function planCuts(ctx: Ctx, gapStart: number, gapEnd: number, rng: Rng): number[] {
   const { style } = ctx;
   const recipe = style.recipe;
-  if (style.exact && recipe?.pattern?.main.length) return patternGapCuts(ctx, gapStart, gapEnd);
+  if (patternOn(ctx)) return patternGapCuts(ctx, gapStart, gapEnd);
   const every = ctx.project.style.cutEvery;
   if (typeof every === "number") return everyNBeats(ctx, gapStart, gapEnd, every);
   // Templates count shots in beats; the shortest shot sets how close cuts may come.
@@ -829,7 +851,8 @@ export function planContinueGap(ctx: Ctx, a: number, b: number, rng: Rng, st: Co
   const cuts = [r3(a)];
   const media: Asset[] = [];
   const timings: { sourceIn: number; speed: number }[] = [];
-  const beats = ctx.beats.map((x) => x.t);
+  // Where a new item may start: on a beat, or with a reference template on its pattern's cuts.
+  const beats = patternOn(ctx) ? patternGapCuts(ctx, a, b).slice(1, -1) : ctx.beats.map((x) => x.t);
   let pos = a;
   for (let guard = 0; b - pos > 0.15 && st.item < ctx.pool.length && guard < 2000; guard++) {
     const asset = ctx.pool[st.item];
@@ -1302,11 +1325,12 @@ function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, n
   if (preset === "copied" && path) {
     // The reference shot's own move, over the clip (it holds its first pose through the transition in).
     const asset = clip.assetId ? ctx.assets[clip.assetId] : undefined;
+    // A person already moving a lot (a set, a walk) gets a gentler copy, so the two don't add up.
+    const busy = asset?.kind === "video" && hasSubjects(asset.subjects) ? lookOfClip(clip, asset).act : 0;
     const spec: MotionSpec = {
       preset,
-      intensity: r3(clamp(ctx.intensity * (asset?.kind === "video" ? 0.6 : 1), 0.2, 1.6)),
-      focusX: asset?.score?.focusX,
-      focusY: asset?.score?.focusY,
+      intensity: r3(clamp(ctx.intensity * (asset?.kind === "video" ? 0.6 : 1) * (1 - 0.35 * busy), 0.2, 1.6)),
+      ...focusFor(clip, asset),
       path: { keys: path.keys, shake: path.shake, conf: path.conf, tags: path.tags },
     };
     clip.motion = spec;
@@ -1331,14 +1355,48 @@ function motionKeyframes(ctx: Ctx, clip: Clip, preset: MotionPreset, rng: Rng, n
     preset,
     intensity,
     easing: preset === "zoomIn" || preset === "zoomOut" || preset.startsWith("pan") ? easing : undefined,
-    focusX: asset?.score?.focusX,
-    focusY: asset?.score?.focusY,
+    ...focusFor(clip, asset),
   };
   const kfs = buildMotionKeyframes(spec, { duration: span, beats, seed: `${ctx.seed}:${clip.id}` });
   // Shift so the motion also runs through the transition handles.
   if (halfIn > 0) for (const list of Object.values(kfs)) for (const k of list ?? []) k.t = r3(k.t - halfIn);
   clip.motion = spec;
   clip.keyframes = withSpeedOf(kfs, clip.keyframes);
+}
+
+/** The part of its source a clip shows, in source seconds. */
+const sourceSpan = (clip: Clip): [number, number] => [clip.sourceIn, clip.sourceIn + clip.duration * (clip.speed || 1)];
+
+function lookOfClip(clip: Clip, asset: Asset) {
+  return lookOf(asset.subjects!.samples, ...(asset.kind === "video" ? sourceSpan(clip) : ([0, 0] as [number, number])));
+}
+
+/** Where zooms aim: at the person in the part of the footage the clip shows, else the picture's most detailed area. */
+function focusFor(clip: Clip, asset: Asset | undefined): { focusX?: number; focusY?: number } {
+  const at = asset ? subjectFocus(asset.subjects, ...(asset.kind === "video" ? sourceSpan(clip) : ([0, 0] as [number, number]))) : null;
+  return at ? { focusX: at.x, focusY: at.y } : { focusX: asset?.score?.focusX, focusY: asset?.score?.focusY };
+}
+
+/**
+ * Templates from a reference reel whose shots were looked at for people: the footage for each slot,
+ * chosen by how much it looks like the reference shot (null: matching doesn't apply, as before).
+ * "As I ordered" keeps the user's order and only picks the part of each video.
+ */
+function matchFor(ctx: Ctx, slots: Slot[], refIdx: (number | null)[], assigned: Asset[], rng: Rng): MatchPick[] | null {
+  const shots = ctx.style.shots;
+  if (ctx.project.style.matchShots === false || !shots?.some((s) => s.look) || ctx.style.continuous) return null;
+  const mode = ctx.project.style.orderMode;
+  if (mode !== "smart" && mode !== "library") return null;
+  // Nothing measured yet: the reel is made as before.
+  if (!ctx.pool.some((a) => hasSubjects(a.subjects))) return null;
+  const [s0, s1] = ctx.style.videoSpeed;
+  const ms = slots.map((s, i) => ({
+    dur: s.end - s.start,
+    speed: r3(rng.range(s0, s1)),
+    weight: s.energy + (s.sectionStart ? 0.5 : 0) + (ctx.reveal != null && Math.abs(s.start - ctx.reveal) < 0.05 ? 1 : 0),
+    look: refIdx[i] != null ? (shots[refIdx[i]!]?.look ?? null) : null,
+  }));
+  return matchShots(ms, ctx.pool, { order: mode === "library" || ctx.uses ? assigned : undefined, stars: ctx.stars, used: usedRanges });
 }
 
 function clipEffects(ctx: Ctx, rng: Rng, energy: number): ClipEffect[] {
@@ -1360,8 +1418,20 @@ function buildMainClips(
   /** Where each video slot starts in its video and how fast it plays ("Continue video"). */
   timings?: { sourceIn: number; speed: number }[],
 ): Built[] {
+  // Every shot start on the main row (this batch and the clips kept around it), for copied moves.
+  const lo = slots[0]?.start ?? 0;
+  const hi = slots[slots.length - 1]?.end ?? 0;
+  const starts = [
+    ...ctx.project.clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media" && (c.start < lo - 0.02 || c.start >= hi - 0.02)).map((c) => c.start),
+    ...slots.map((s) => s.start),
+  ].sort((a, b) => a - b);
+  const refIdx = slots.map((s) => refIndexFor(ctx, s, starts));
+
   const assigned = assignMedia(ctx, slots, rng.fork("media"), { before: neighbours.prev?.assetId, after: neighbours.next?.assetId });
-  const assets = media && media.length === slots.length ? media : assigned;
+  const fixed = media && media.length === slots.length ? media : null;
+  // Templates from a reel: each shot gets the footage that looks like it.
+  const matched = fixed ? null : matchFor(ctx, slots, refIdx, assigned, rng.fork("match"));
+  const assets = fixed ?? matched?.map((m) => m.asset) ?? assigned;
   const tRng = rng.fork("transitions");
   const mRng = rng.fork("motion");
   const built: Built[] = [];
@@ -1374,22 +1444,14 @@ function buildMainClips(
       }
     : null;
 
-  // Every shot start on the main row (this batch and the clips kept around it), for copied moves.
-  const lo = slots[0]?.start ?? 0;
-  const hi = slots[slots.length - 1]?.end ?? 0;
-  const starts = [
-    ...ctx.project.clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media" && (c.start < lo - 0.02 || c.start >= hi - 0.02)).map((c) => c.start),
-    ...slots.map((s) => s.start),
-  ].sort((a, b) => a - b);
-
   slots.forEach((slot, i) => {
     const asset = assets[i];
     const dur = r3(slot.end - slot.start);
     const fit = fitFor(ctx, mRng, asset);
-    const given = timings && media && timings.length === slots.length ? timings[i] : undefined;
+    const given = timings && media && timings.length === slots.length ? timings[i] : matched ? { sourceIn: matched[i].sourceIn, speed: matched[i].speed } : undefined;
     const timing: { sourceIn: number; speed: number; luma?: number } =
       asset.kind !== "video" ? { sourceIn: 0, speed: 1 } : given ? { ...given, luma: lumaAt(asset, given.sourceIn, dur * given.speed) } : videoTiming(ctx, mRng, asset, dur, slot.energy);
-    const index = refIndexFor(ctx, slot, starts);
+    const index = refIdx[i];
     const copied = index != null && ctx.style.exact ? ctx.style.shots?.[index] : undefined;
     const transitionIn = chooseTransition(ctx, tRng, prevInfo, slot, copied);
     const chosen = chooseMotion(ctx, mRng, slot, asset, fit, prevInfo?.motion);
@@ -1430,6 +1492,7 @@ function buildMainClips(
         energy: r3(slot.energy),
         reason: slot.sectionStart ? "section change" : undefined,
         ...(index != null ? { refShot: index, ...(cam ? { refSure: cam.conf } : {}) } : {}),
+        ...(matched?.[i].fit != null ? { match: matched[i].fit!, ...(matched[i].note ? { matchNote: matched[i].note } : {}) } : {}),
       },
     });
     built.push({ clip, motion, path: copy });

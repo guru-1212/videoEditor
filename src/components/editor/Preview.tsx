@@ -305,6 +305,7 @@ export function Preview() {
               </div>
             )}
             {empty && <EmptyStage />}
+            <MatchProgress />
             <EditPreviewChip />
             <FollowOverlay />
           </div>
@@ -365,6 +366,27 @@ function EditPreviewChip() {
         <button type="button" aria-label="Close preview" className="shrink-0 rounded-full p-1 hover:bg-white/15" onClick={() => useEditor.setState({ editPreview: null })}>
           <X size={12} />
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** Looking at the clips for people before a reel template matches them to its shots. */
+function MatchProgress() {
+  const job = useEditor((s) => s.matchJob);
+  if (!job) return null;
+  const pct = Math.round(((job.done + job.progress) / Math.max(1, job.total)) * 100);
+  return (
+    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 rounded-lg bg-black/80 px-3 py-2 text-white" data-match-progress>
+      <div className="flex items-center gap-2 text-[11px] font-medium">
+        <Loader2 size={12} className="animate-spin" />
+        <span className="min-w-0 flex-1 truncate">
+          Matching your clips to the reel’s shots · {job.done + 1}/{job.total} · {job.name}
+        </span>
+        <span className="tabular-nums">{pct}%</span>
+      </div>
+      <div className="mt-1.5 h-1 overflow-hidden rounded bg-white/20">
+        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

@@ -673,6 +673,16 @@ function StyleTab() {
             </p>
           </div>
         )}
+        {st.custom?.shots?.some((s) => s.look) && (
+          <div data-help="shot-match" className="space-y-1">
+            <Toggle
+              label="Match my clips to the reel’s shots (close-ups, wide shots, movement)"
+              checked={st.matchShots !== false}
+              onChange={(v) => set((s) => void (s.matchShots = v))}
+            />
+            <p className="pl-1 text-[10px] text-faint">{st.orderMode === "continue" || st.orderMode === "shuffle" ? "Works with Best moments or As I ordered (Continue video keeps your order, cut to the reel’s beats)." : "Each shot gets your footage that looks like it. Regenerate to apply."}</p>
+          </div>
+        )}
         <Toggle label="Best moments from videos (skips dull or shaky parts)" checked={st.smartMoments !== false} onChange={(v) => set((s) => void (s.smartMoments = v))} />
         <Toggle label="Match colour and brightness between clips" checked={st.autoColor !== false} onChange={(v) => set((s) => void (s.autoColor = v))} />
         {(st.textTemplate ?? "none") === "none" && (

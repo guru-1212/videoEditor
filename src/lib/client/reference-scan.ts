@@ -7,7 +7,9 @@
 import { estimateStep, lumaOf, motionSize, NO_STEP } from "@/lib/engine/camera-motion";
 import { GRID_H, GRID_W } from "@/lib/engine/transition-kind";
 import { detectEvents, HIST_BINS, histDistance, type RefFrame, type RefMusic, type ReferenceScan } from "@/lib/engine/reference";
+import type { SubjectSample } from "@/lib/engine/shot-look";
 import { analyzeInBackground } from "@/lib/local/analyze-runner";
+import { loadPose, sampleAt } from "./pose";
 import { closeVideo, decodeAudio, monoOf, openVideo, seekVideo } from "@/lib/local/media";
 
 /** Longest stretch of a reference that is measured (reels are shorter; long videos are cut). */
@@ -56,7 +58,13 @@ export async function scanReference(video: Blob, audio: Blob | null, onProgress:
   if (signal.aborted) throw new Error("Cancelled");
   if (frames.duration > MAX_REFERENCE_S) warnings.push(`Only the first ${Math.round(MAX_REFERENCE_S / 60)} minutes were measured.`);
   onProgress(1, "Done");
-  return { scan: { duration: Math.min(frames.duration, MAX_REFERENCE_S), frames: frames.frames, aspect: frames.aspect }, music, thumb: frames.thumb, warnings };
+  if (!frames.subjects) warnings.push("Couldn't look for people in this reel: your clips fill its shots in your order.");
+  return {
+    scan: { duration: Math.min(frames.duration, MAX_REFERENCE_S), frames: frames.frames, aspect: frames.aspect, ...(frames.subjects ? { subjects: frames.subjects } : {}) },
+    music,
+    thumb: frames.thumb,
+    warnings,
+  };
 }
 
 async function measureMusic(file: Blob, signal: AbortSignal, onProgress: Progress): Promise<RefMusic> {
@@ -78,6 +86,8 @@ async function measureMusic(file: Blob, signal: AbortSignal, onProgress: Progres
 
 interface FrameRun {
   frames: RefFrame[];
+  /** The main person a few times a second (missing: the pose finder couldn't run). */
+  subjects?: SubjectSample[];
   duration: number;
   thumb: string | null;
   aspect: number;
@@ -101,7 +111,12 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     const h = Math.max(8, Math.round(PIXELS / w));
     const meter = new FrameMeter(w, h, motionSize(ar));
     let thumb: string | null = null;
+    // Who is in each shot (framing, place, movement): a few times a second while it plays.
+    const poseOn = await Promise.race([loadPose(), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000))]);
+    const subjects: SubjectSample[] = [];
+    const gap = Math.max(0.2 * (end <= CAREFUL_S ? 1 : 2), end / 300);
     const grabThumb = (t: number) => {
+      if (poseOn && (!subjects.length || t - subjects[subjects.length - 1].t >= gap - 1e-3)) subjects.push(sampleAt(t, v!, v!.videoWidth, v!.videoHeight, subjects[subjects.length - 1]));
       if (thumb || t < end * 0.3) return;
       thumb = snapshot(v!, ar);
     };
@@ -123,6 +138,7 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     if (!played) {
       // No frame callbacks (or the video wouldn't play): step through it instead, 10 frames a second.
       meter.reset();
+      subjects.length = 0;
       for (let t = 0; t < end; t += 0.1) {
         if (signal.aborted) throw new Error("Cancelled");
         await seekVideo(v, t);
@@ -135,7 +151,7 @@ async function measureFrames(file: Blob, signal: AbortSignal, onProgress: (f: nu
     if (meter.frames.length < 10) throw new Error("Couldn't read the video's frames.");
     const frames = meter.frames.slice();
     await sharpenCuts(v, meter, frames, played, signal, (f) => onProgress(0.9 + f * 0.1));
-    return { frames, duration, thumb, aspect: ar };
+    return { frames, duration, thumb, aspect: ar, ...(poseOn ? { subjects } : {}) };
   } finally {
     if (v) {
       closeVideo(v);

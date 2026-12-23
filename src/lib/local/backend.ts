@@ -6,6 +6,7 @@
 import { extOf, kindOf, MIME_BY_EXT } from "@/lib/engine/formats";
 import { createProject, migrateProject } from "@/lib/engine/project";
 import { projectDuration } from "@/lib/engine/compositor";
+import { validSubjects } from "@/lib/engine/shot-look";
 import type { Asset, ExportSettings, Job, JobType, Project, ProjectSummary } from "@/lib/engine/types";
 import { decodeAudio, monoOf, waveformOf } from "./media";
 import { androidBridge } from "./mode";
@@ -400,6 +401,7 @@ async function route(seg: string[], method: string, body: Record<string, unknown
         if (patch.folder === null || typeof patch.folder === "string") next.folder = (patch.folder as string) || null;
         if (typeof patch.order === "number") next.order = patch.order;
         if (patch.stab && typeof patch.stab === "object") next.stab = patch.stab as Asset["stab"];
+        if (validSubjects(patch.subjects)) next.subjects = patch.subjects;
         return { asset: await saveAsset(next) };
       }
       if (method === "DELETE") {

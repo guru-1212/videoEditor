@@ -11,6 +11,7 @@
  */
 import type { BeatAnalysis, FxKind, LookId, MotionPreset, TransitionType } from "./types";
 import type { Tone } from "./tone";
+import { lookOf, type Framing, type ShotLook, type SubjectSample } from "./shot-look";
 import { gridDistance, readTransition } from "./transition-kind";
 import type { CutRecipe, ReferenceCues, RefShot, ShotText, StylePreset } from "./styles";
 import { moveCounts, moveShot, SURE, toCamShot, trackShot, type CamStep, type CameraTrack, type MoveTag } from "./camera-motion";
@@ -52,6 +53,8 @@ export interface RefFrame {
 export interface ReferenceScan {
   duration: number;
   frames: RefFrame[];
+  /** The main person, a few times a second (missing: the pose finder wasn't available). */
+  subjects?: SubjectSample[];
   /** Width / height of the video (for turning moves on a tall frame). */
   aspect?: number;
 }
@@ -113,6 +116,8 @@ export interface ShotInfo {
   /** The move was measured clearly (or set by hand). */
   sure: boolean;
   text: ShotText | null;
+  /** How close the person is in it (missing: not looked at). */
+  framing?: Framing;
 }
 
 export const SHOT_CHANGES: RefEventKind[] = ["cut", "whip", "flashCut", "dissolve", "fadeBlack", "fadeWhite"];
@@ -146,6 +151,8 @@ export interface ReferenceReport {
   doubled: boolean;
   /** Camera moves found inside shots (null: the video wasn't measured for them). */
   moves: { sure: number; total: number; tags: Partial<Record<MoveTag, number>> } | null;
+  /** How close the person is in its shots (null: the shots weren't looked at for people). */
+  framing: Partial<Record<Framing, number>> | null;
   warnings: string[];
 }
 
@@ -887,11 +894,21 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
   });
   for (let k = 0; k < shots.length; k++) camShots[k] ??= moveShot("still", shots[k].end - shots[k].start, false);
   const speeds = shots.map((s, k) => set[k].speed ?? shotSpeed(frames, inner(s)[0] + 0.05, inner(s)[1] - 0.05));
+  // What each shot shows (from the people found while it was measured), to fill it with footage like it.
+  const looks: (ShotLook | null)[] = scan.subjects?.length ? shots.map((s) => lookOf(scan.subjects!, ...inner(s))) : shots.map(() => null);
   const refShots: RefShot[] = shots.map((s, k) => {
     const e = change(s.start);
     const type: TransitionType = e ? (e.type ?? KIND_TRANSITION[e.kind] ?? "cut") : "cut";
-    return { transition: type, ...(e?.len && type !== "cut" ? { transitionLen: e.len } : {}), ...(speeds[k] !== 1 ? { speed: speeds[k] } : {}), ...(set[k].text?.content.trim() ? { text: set[k].text } : {}) };
+    const look = looks[k];
+    return {
+      transition: type,
+      ...(e?.len && type !== "cut" ? { transitionLen: e.len } : {}),
+      ...(speeds[k] !== 1 ? { speed: speeds[k] } : {}),
+      ...(set[k].text?.content.trim() ? { text: set[k].text } : {}),
+      ...(look ? { look } : {}),
+    };
   });
+  if (scan.subjects && !scan.subjects.some((x) => x.box)) warnings.push("No person found in this reel: your clips are matched to its shots by movement only.");
   const camera: CameraTrack | undefined =
     camShots.some((c) => c.set || (c.conf >= SURE && !(c.tags.length === 1 && c.tags[0] === "still"))) ? { shots: camShots, reveal: revealIdx } : undefined;
   if (measured && camShots.length && !camera) warnings.push("No clear camera moves inside the shots: your photos get moves that match its pace.");
@@ -977,6 +994,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     lag: r2(grid.lag),
     doubled: grid.doubled,
     moves: measured ? moveCounts(camShots) : null,
+    framing: scan.subjects?.length ? looks.reduce<Partial<Record<Framing, number>>>((m, l) => (l ? { ...m, [l.framing]: (m[l.framing] ?? 0) + 1 } : m), {}) : null,
     warnings,
   };
   const list: ShotInfo[] = shots.map((s, k) => ({
@@ -987,6 +1005,7 @@ export function buildReferenceTemplate(scan: ReferenceScan, music: RefMusic, met
     moves: camShots[k].tags,
     sure: !!camShots[k].set || camShots[k].conf >= SURE,
     text: set[k].text ?? null,
+    ...(looks[k] ? { framing: looks[k]!.framing } : {}),
   }));
   return { preset, report, events, shots: list };
 }

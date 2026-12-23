@@ -65,7 +65,7 @@ export const api = {
   duplicateProject: (id: string) => call<{ project: Project }>(`/api/projects/${id}/duplicate`, { method: "POST" }).then((r) => r.project),
 
   listAssets: (ids?: string[]) => call<{ assets: Asset[] }>(`/api/assets${ids ? `?ids=${ids.join(",")}` : ""}`).then((r) => r.assets),
-  updateAsset: (id: string, patch: Partial<Pick<Asset, "name" | "folder" | "order" | "stab">>) =>
+  updateAsset: (id: string, patch: Partial<Pick<Asset, "name" | "folder" | "order" | "stab" | "subjects">>) =>
     call<{ asset: Asset }>(`/api/assets/${id}`, { method: "PATCH", body: json(patch) }).then((r) => r.asset),
   deleteAsset: (id: string) => call(`/api/assets/${id}`, { method: "DELETE" }),
   reorderAssets: (ids: string[]) => call("/api/assets/reorder", { method: "POST", body: json({ ids }) }),

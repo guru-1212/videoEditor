@@ -1,22 +1,13 @@
 "use client";
 /**
  * Finds the person in a photo or video frame, on the phone, with Google's free MediaPipe
- * "selfie segmenter" (Apache-2.0). The program (~10 MB) and the model (~250 KB) are downloaded
- * once from public CDNs, kept in the app's cache storage, and work offline after that. No
+ * "selfie segmenter" (Apache-2.0). The phone app carries the program (~10 MB) and the model
+ * (~250 KB), so it works offline (elsewhere they are downloaded once, see mediapipe.ts). No
  * account, key or upload: the pictures never leave the phone.
  */
 import type { Surface } from "@/lib/engine/canvas";
 import { confidenceToRgba } from "@/lib/engine/cutout";
-
-const VERSION = "0.10.14";
-const BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}`;
-const FILES = {
-  bundle: `${BASE}/vision_bundle.mjs`,
-  loader: `${BASE}/wasm/vision_wasm_internal.js`,
-  wasm: `${BASE}/wasm/vision_wasm_internal.wasm`,
-  model: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
-};
-const CACHE = "reel-studio-models-v1";
+import { MP_FILES, mpBlob, mpOnPhone, mpVision } from "./mediapipe";
 
 export type SegmenterStatus = "idle" | "loading" | "ready" | "error";
 export interface SegmenterState {
@@ -53,48 +44,8 @@ export function subscribeSegmenter(fn: () => void) {
   return () => void listeners.delete(fn);
 }
 
-async function cacheOpen(): Promise<Cache | null> {
-  try {
-    return typeof caches === "undefined" ? null : await caches.open(CACHE);
-  } catch {
-    return null;
-  }
-}
-
-/** Are all the files already downloaded? */
-export async function segmenterCached(): Promise<boolean> {
-  const c = await cacheOpen();
-  if (!c) return false;
-  for (const u of Object.values(FILES)) if (!(await c.match(u))) return false;
-  return true;
-}
-
-/** Download a file once (with progress), then serve it from cache storage. */
-async function cachedBlob(url: string, type: string, onBytes: (n: number) => void): Promise<Blob> {
-  const c = await cacheOpen();
-  const hit = await c?.match(url);
-  if (hit) {
-    const b = await hit.blob();
-    onBytes(b.size);
-    return new Blob([b], { type });
-  }
-  const res = await fetch(url, { mode: "cors" });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
-  const reader = res.body.getReader();
-  const parts: BlobPart[] = [];
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value as Uint8Array<ArrayBuffer>);
-    onBytes(value.byteLength);
-  }
-  const blob = new Blob(parts, { type });
-  await c?.put(url, new Response(blob, { headers: { "Content-Type": type } })).catch(() => undefined);
-  return blob;
-}
-
-// Approximate sizes for the progress bar (bytes).
-const SIZES = { bundle: 140_000, loader: 200_000, wasm: 9_500_000, model: 250_000 };
+/** Are all the files already on the phone (carried by the app, or downloaded before)? */
+export const segmenterCached = () => mpOnPhone(["bundle", "loader", "wasm", "selfie"]);
 
 /**
  * Start (or join) loading the person finder. Resolves true when ready. Safe to call often.
@@ -105,30 +56,21 @@ export function loadSegmenter(): Promise<boolean> {
   loading = (async () => {
     set({ status: "loading", progress: 0, error: undefined });
     try {
-      const total = Object.values(SIZES).reduce((a, b) => a + b, 0);
+      const sizes = (["bundle", "loader", "wasm", "selfie"] as const).map((n) => MP_FILES[n].size);
+      const total = sizes.reduce((a, b) => a + b, 0);
       let got = 0;
       const tick = (n: number) => {
         got += n;
         set({ progress: Math.min(0.99, got / total) });
       };
-      const [bundle, loader, wasm, model] = await Promise.all([
-        cachedBlob(FILES.bundle, "text/javascript", tick),
-        cachedBlob(FILES.loader, "text/javascript", tick),
-        cachedBlob(FILES.wasm, "application/wasm", tick),
-        cachedBlob(FILES.model, "application/octet-stream", tick),
-      ]);
-      const bundleUrl = URL.createObjectURL(bundle);
-      // A runtime import the bundler must not touch (the module comes from the cache, not the app).
-      const load = new Function("u", "return import(u)") as (u: string) => Promise<{ ImageSegmenter: { createFromOptions(f: unknown, o: unknown): Promise<Segmenter> } }>;
-      const vision = await load(bundleUrl);
-      const fileset = { wasmLoaderPath: URL.createObjectURL(loader), wasmBinaryPath: URL.createObjectURL(wasm) };
+      const [model, { module, fileset }] = await Promise.all([mpBlob("selfie", tick), mpVision(tick)]);
       const modelBytes = new Uint8Array(await model.arrayBuffer());
-      seg = await vision.ImageSegmenter.createFromOptions(fileset, {
+      seg = (await module.ImageSegmenter.createFromOptions(fileset, {
         baseOptions: { modelAssetBuffer: modelBytes, delegate: "CPU" },
         runningMode: "VIDEO",
         outputCategoryMask: false,
         outputConfidenceMasks: true,
-      });
+      })) as Segmenter;
       set({ status: "ready", progress: 1, cached: true });
       return true;
     } catch (e) {

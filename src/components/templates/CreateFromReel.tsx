@@ -1,11 +1,12 @@
 "use client";
-import { AlertTriangle, Check, Clapperboard, Film, Gauge, Link2, Move, Music2, Palette, Sparkles, Upload, Zap } from "lucide-react";
+import { AlertTriangle, Check, Clapperboard, Film, Gauge, Link2, Move, Music2, Palette, ScanFace, Sparkles, Upload, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { downloadLink, findLink, linkDownloadAvailable, useLinkDownloads } from "@/lib/client/link-download";
 import { scanReference } from "@/lib/client/reference-scan";
 import { newUserStyleId, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
 import { MOVE_LABELS, type MoveTag } from "@/lib/engine/camera-motion";
 import { LOOKS } from "@/lib/engine/looks";
+import { FRAMING_LABEL, type Framing } from "@/lib/engine/shot-look";
 import { buildReferenceTemplate, everyBeats, patternText, type ReferenceReport, type ReferenceScan, type RefMusic, type ShotInfo, type TemplateEdits } from "@/lib/engine/reference";
 import { styleScene } from "@/lib/client/demo";
 import type { CutRecipe, StylePreset } from "@/lib/engine/styles";
@@ -324,6 +325,13 @@ function movesSummary(m: ReferenceReport["moves"] | undefined): string {
   return `${m.sure} of ${m.total} shots read clearly${parts.length ? `: ${parts.join(", ")}` : " (camera still)"} · copied onto your photos`;
 }
 
+/** "4 close-up, 3 medium, 1 wide shots · your clips are matched to them". */
+function framingSummary(f: ReferenceReport["framing"] | undefined): string {
+  if (!f) return "Not looked at: your clips fill the shots in your order";
+  const parts = (["close", "medium", "wide", "none"] as Framing[]).filter((k) => f[k]).map((k) => `${f[k]} ${FRAMING_LABEL[k]}`);
+  return parts.length ? `${parts.join(", ")} · each shot gets your footage that looks like it` : "No shots measured";
+}
+
 function Review({ draft, name, onName, onExact, onEdits, onColour }: { draft: Draft; name: string; onName: (v: string) => void; onExact: (v: boolean) => void; onEdits: (e: TemplateEdits) => void; onColour: (v: boolean) => void }) {
   const { report: r, preset } = draft;
   const fx: string[] = [];
@@ -348,6 +356,7 @@ function Review({ draft, name, onName, onExact, onEdits, onColour }: { draft: Dr
     [<Zap key="i" size={14} />, "Effects", fx.length ? fx.join(", ") : "Plain cuts"],
     [<Palette key="i" size={14} />, "Look", `${LOOKS[r.look]?.label ?? r.look} colour · ${r.motion} camera motion${r.letterbox ? " · cinema bars" : ""}`],
     [<Move key="i" size={14} />, "Camera", movesSummary(r.moves)],
+    [<ScanFace key="i" size={14} />, "People", framingSummary(r.framing)],
   ];
   return (
     <div className="space-y-4" data-testid="reference-review">

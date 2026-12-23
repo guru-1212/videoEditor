@@ -57,6 +57,9 @@ analyzer/.venv/
 __pycache__/
 !.env.example
 
+# MediaPipe program and models (downloaded by scripts/fetch-models.mjs, packed into the APK)
+/public/models/
+
 # app data & generated media (local only)
 /data/
 /samples/

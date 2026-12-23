@@ -6,6 +6,7 @@
  * deterministically.
  */
 import type { MoveTag, PathKey } from "./camera-motion";
+import type { FootageSubjects } from "./shot-look";
 import type { StabData } from "./stabilize";
 import type { StylePreset } from "./styles";
 
@@ -411,6 +412,9 @@ export interface GenerationMeta {
   /** Templates from a reel: the reference shot this clip copies, and how sure its move was (0..1). */
   refShot?: number;
   refSure?: number;
+  /** Matched to the reference shot by what it shows: how well (0..1), e.g. "close-up → close-up". */
+  match?: number;
+  matchNote?: string;
 }
 
 export interface Clip {
@@ -558,6 +562,8 @@ export interface Asset {
   highlights?: VideoHighlights;
   /** How the camera moved (measured for steadying shaky videos); missing = not measured yet. */
   stab?: StabData;
+  /** The people in it, for matching footage to a reference reel's shots (missing = not measured yet). */
+  subjects?: FootageSubjects;
 }
 
 /* ------------------------------------------------------------------ */
@@ -714,6 +720,8 @@ export interface StyleSettings {
   buildUps?: BuildUpMode;
   /** Templates from a reel: copy each reference shot's camera move onto the photos (default on). */
   copyMoves?: boolean;
+  /** Templates from a reel: fill each reference shot with the footage that looks like it (framing, person, movement; default on). */
+  matchShots?: boolean;
   /** Overall feel of auto-edit (missing = "auto": as the style is). */
   feel?: Feel;
   /** Light effects chosen from the music (missing = on for Cinematic, Dynamic and High energy). */
