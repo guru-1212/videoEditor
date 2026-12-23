@@ -11,7 +11,7 @@ import { sourceTimeAt } from "./keyframes";
 import { TRACK_IDS } from "./project";
 import { beatPosition } from "./reference";
 import { applySpeedEdit } from "./speed";
-import { localBeats, normalizeTransitions, refitKeyframes, sortByStart, trimEnd, trimStart } from "./timeline-ops";
+import { localBeats, normalizeTransitions, refitKeyframes, songPlacements, sortByStart, trimEnd, trimStart } from "./timeline-ops";
 import type { Asset, Clip, AnalysisSection } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -49,22 +49,36 @@ export function refitContext(
   },
   assets: Record<string, Asset>,
 ): RefitOptions {
-  const music = project.clips.find((c) => c.type === "audio" && c.assetId === project.audioAssetId);
-  const offset = music ? music.start - music.sourceIn : -(project.generation?.songStart ?? 0);
-  const strong = project.beats
-    .map((b) => ({ t: r3(b.time + offset), strength: b.strength, downbeat: b.downbeat }))
-    .filter((b) => b.t >= 0)
-    .sort((a, b) => a.t - b.t);
-  const anchors = (project.analysis?.sections ?? []).map((x) => r3(x.start + offset)).filter((t) => t > 0.5);
+  const places = songPlacements(project);
+  const offset = places[0].offset;
+  const strong = onTimeline(places, project.beats.map((b) => ({ time: b.time, v: { strength: b.strength, downbeat: b.downbeat } }))).map(({ t, v }) => ({ t, ...v }));
+  const anchors = onTimeline(places, (project.analysis?.sections ?? []).map((x) => ({ time: x.start, v: 0 })))
+    .map((x) => x.t)
+    .filter((t) => t > 0.5);
   const drop = firstDrop({ sections: (project.analysis?.sections ?? []) as AnalysisSection[] });
   return { beats: strong.map((b) => b.t), assets, strong, anchors, drop: drop == null ? null : r3(drop + offset), continueVideo: project.style?.orderMode === "continue" };
 }
 
+/**
+ * Song times placed on the timeline through each music clip of the song (several when it
+ * repeats), sorted. The last one isn't cut off at its end, so the reel can grow past the song.
+ */
+function onTimeline<T>(places: { offset: number; lo: number; hi: number }[], xs: { time: number; v: T }[]): { t: number; v: T }[] {
+  const out: { t: number; v: T }[] = [];
+  places.forEach(({ offset, lo, hi }, k) => {
+    const last = k === places.length - 1;
+    for (const x of xs) {
+      const t = r3(x.time + offset);
+      if (t < 0 || (places.length > 1 && (t < lo - 1e-3 || (!last && t > hi - 0.03)))) continue;
+      out.push({ t, v: x.v });
+    }
+  });
+  return out.sort((a, b) => a.t - b.t);
+}
+
 /** Beat times on the timeline (song beats moved by the music clip's offset), not cut off at its end. */
 export function refitBeats(project: { beats: { time: number }[]; clips: Clip[]; audioAssetId: string | null; generation: { songStart: number } | null }): number[] {
-  const music = project.clips.find((c) => c.type === "audio" && c.assetId === project.audioAssetId);
-  const offset = music ? music.start - music.sourceIn : -(project.generation?.songStart ?? 0);
-  return project.beats.map((b) => r3(b.time + offset)).filter((t) => t >= 0).sort((a, b) => a - b);
+  return onTimeline(songPlacements(project), project.beats.map((b) => ({ time: b.time, v: 0 }))).map((x) => x.t);
 }
 
 /** How long a clip may last before its video runs out (Infinity for photos and unknown lengths). */

@@ -31,6 +31,7 @@ import {
   uid,
 } from "./project";
 import { Rng } from "./random";
+import { loopAnalysis, loopMarkers, songRepeats } from "./song-loop";
 import { bigHitTimes, planBeatHits } from "./beat-recipe";
 import { matchReferenceSound, type SoundMatch } from "./reference";
 import { hasSubjects, lookOf, subjectFocus } from "./shot-look";
@@ -43,6 +44,7 @@ import { TRANSITIONS } from "./transitions";
 import type {
   BeatInstrument,
   Asset,
+  BeatAnalysis,
   BeatMarker,
   BuildUpMode,
   Clip,
@@ -115,6 +117,8 @@ interface Ctx {
   seed: string;
   songStart: number;
   songEnd: number;
+  /** The song file's own length (songStart/songEnd go past it when the song repeats). */
+  songLength: number;
   duration: number;
   beats: TBeat[];
   sections: TSection[];
@@ -207,8 +211,10 @@ function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, sam
     // The part of the song the reference used.
     return { start: r3(clamp(same.offset, 0, Math.max(0, a.duration - 1))), end: r3(Math.min(a.duration, same.offset + style.cues!.duration)) };
   }
-  // "Continue video": as much song as the videos last (all of it at most).
+  // "Continue video": as much song as the videos last. A song repeated for them (songLoops)
+  // plays from its start.
   const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
+  if (cont && songLoops(project, pool, style, same) > 1) return { start: 0, end: r3(cont) };
   // An exact copy left at the reel's own length gets as long as all its shots take on this song.
   const all = !cont && style.exact && style.cues && style.recipe?.pattern && project.style.reelLength === Math.round(style.cues.duration) ? [...style.recipe.pattern.intro, ...style.recipe.pattern.main] : null;
   const fit = all ? (all.reduce((x, y) => x + y, 0) * 60) / (a.bpm ?? 120) + (project.beats[0]?.time ?? 0) : 0;
@@ -221,15 +227,48 @@ function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, sam
  * by the same seed). The Beat FX step's preview plays exactly this part, so its hits match the reel.
  */
 export function plannedSongWindow(project: Project, assets: Record<string, Asset>, seed = project.style.seed): { start: number; end: number } {
+  const p = plannedSong(project, assets, seed);
+  return { start: p.start, end: p.end };
+}
+
+/**
+ * The next full Generate's part of the song, and its beats and sections (repeated when
+ * "Continue video" repeats the song for videos longer than it: `loops` > 1).
+ */
+export function plannedSong(
+  project: Project,
+  assets: Record<string, Asset>,
+  seed = project.style.seed,
+): { start: number; end: number; loops: number; songLength: number; beats: BeatMarker[]; sections: BeatAnalysis["sections"] } {
   const a = project.analysis;
-  if (!a || !project.audioAssetId) return { start: 0, end: 0 };
+  if (!a || !project.audioAssetId) return { start: 0, end: 0, loops: 1, songLength: 0, beats: project.beats, sections: [] };
   const values = a.energy.values;
   const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
   const bpm = a.bpm ?? 120;
   const styleId: StyleId = project.style.presetId === "auto" ? autoStyle(bpm, meanE, seed) : project.style.presetId;
   const style = fitToTempo(resolveStyle(styleId, seed, project.style.custom), bpm);
   const same = style.exact && style.cues ? matchReferenceSound(style.cues, a) : null;
-  return fullSongWindow(project, mediaPool(project, assets), style, same);
+  const pool = mediaPool(project, assets);
+  const loops = songLoops(project, pool, style, same);
+  const looped = withSongLoops(project, loops);
+  const w = fullSongWindow(looped, pool, style, same);
+  return { ...w, loops, songLength: a.duration, beats: looped.beats, sections: looped.analysis!.sections };
+}
+
+/**
+ * How many times the song plays in a full Generate: more than once only for "Continue video"
+ * with videos longer than the song, so no part of them is dropped.
+ */
+function songLoops(project: Project, pool: Asset[], style: StylePreset, same: SoundMatch | null): number {
+  const a = project.analysis;
+  if (!a || project.style.orderMode !== "continue" || style.continuous || (same && project.style.songStart == null)) return 1;
+  return songRepeats(a.duration, continueLength(pool, style));
+}
+
+/** The project with its song (analysis and beats) played `loops` times in a row. */
+function withSongLoops(project: Project, loops: number): Project {
+  if (loops <= 1 || !project.analysis) return project;
+  return { ...project, analysis: loopAnalysis(project.analysis, loops), beats: loopMarkers(project.beats, project.analysis.duration, loops) };
 }
 
 /** Pick the best window of the song for the requested reel length. */
@@ -290,6 +329,13 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   const style = fitToTempo(resolveStyle(styleId, opts.seed, project.style.custom), bpm);
   // The reference's own song: copy its edit at the same moments of the song.
   const same = hasMusic && style.exact && style.cues ? matchReferenceSound(style.cues, a!) : null;
+  const songLength = a?.duration ?? 0;
+  // "Continue video" with videos longer than the song: the song plays again (its beats too), so
+  // no video is dropped. A partial regenerate keeps what the reel was made with.
+  if (hasMusic) {
+    const loops = opts.mode !== "full" && project.generation ? songRepeats(songLength, project.generation.songEnd) : songLoops(project, pool, style, same);
+    project = withSongLoops(project, loops);
+  }
 
   let songStart = 0;
   let songEnd: number;
@@ -304,7 +350,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
       songStart = w.start;
       songEnd = w.end;
     }
-    markers = project.beats.length ? project.beats : syntheticBeats(a!.duration, a!.bpm || 120);
+    markers = project.beats.length ? project.beats : syntheticBeats(project.analysis!.duration, a!.bpm || 120);
     if (!project.beats.length) warnings.push("No beats were detected; using an even grid.");
   } else {
     const len =
@@ -323,7 +369,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
     .map((m) => ({ t: r3(m.time - songStart), strength: m.strength, downbeat: m.downbeat, locked: m.locked, bass: !!m.bass, inst: m.inst, level: m.level, db: m.db }));
 
-  const sections: TSection[] = (a?.sections ?? [])
+  const sections: TSection[] = (project.analysis?.sections ?? [])
     .filter((s) => s.end > songStart && s.start < songEnd)
     .map((s) => ({ start: Math.max(0, s.start - songStart), end: Math.min(duration, s.end - songStart), label: s.label, energy: s.energy }));
 
@@ -347,6 +393,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     seed: opts.seed,
     songStart,
     songEnd,
+    songLength,
     duration,
     beats,
     sections,
@@ -1933,23 +1980,37 @@ function titleClip(ctx: Ctx): Clip | null {
   });
 }
 
-function musicClip(ctx: Ctx): Clip | null {
+/** The song on the music row: one clip, or one per time it plays when it repeats ("Continue video"). */
+function musicClips(ctx: Ctx): Clip[] {
   const id = ctx.project.audioAssetId;
-  if (!id || !ctx.project.analysis) return null;
-  const songDur = ctx.project.analysis.duration;
-  return makeClip({
-    trackId: TRACK_IDS.music,
-    type: "audio",
-    assetId: id,
-    start: 0,
-    duration: ctx.duration,
-    sourceIn: r3(ctx.songStart),
-    volume: 1,
-    fadeIn: ctx.songStart > 0.5 ? 0.2 : 0,
-    fadeOut: ctx.songEnd < songDur - 0.5 ? r3(Math.min(1.5, ctx.duration * 0.1)) : 0,
-    label: ctx.assets[id]?.name ?? "Music",
-    gen: { seed: ctx.seed, slot: -1 },
-  });
+  if (!id || !ctx.project.analysis) return [];
+  const D = ctx.songLength || ctx.project.analysis.duration;
+  const out: Clip[] = [];
+  let v = ctx.songStart;
+  for (let guard = 0; v < ctx.songEnd - 0.05 && guard < 60; guard++) {
+    const k = Math.floor(v / D + 1e-6);
+    const pieceEnd = Math.min(ctx.songEnd, (k + 1) * D);
+    const sourceIn = r3(Math.max(0, v - k * D));
+    const last = pieceEnd >= ctx.songEnd - 1e-3;
+    const duration = r3(pieceEnd - v);
+    out.push(
+      makeClip({
+        trackId: TRACK_IDS.music,
+        type: "audio",
+        assetId: id,
+        start: r3(v - ctx.songStart),
+        duration,
+        sourceIn,
+        volume: 1,
+        fadeIn: !out.length && sourceIn > 0.5 ? 0.2 : 0,
+        fadeOut: last && sourceIn + duration < D - 0.5 ? r3(Math.min(1.5, ctx.duration * 0.1)) : 0,
+        label: `${ctx.assets[id]?.name ?? "Music"}${k > 0 ? ` (again ${k + 1})` : ""}`,
+        gen: { seed: ctx.seed, slot: -1 },
+      }),
+    );
+    v = pieceEnd;
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2036,8 +2097,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
       if (!lockedText.some((c) => t.start < c.start + c.duration && t.start + t.duration > c.start)) extras.push(t);
     }
     extras.push(...songLyricClips(ctx));
-    const music = musicClip(ctx);
-    if (music && !hasKept(TRACK_IDS.music)) extras.push(music);
+    if (!hasKept(TRACK_IDS.music)) extras.push(...musicClips(ctx));
     // Light effects from the music (feel / auto lights), never over lights the user placed.
     if (lightsOn(ctx.project.style) && !ctx.cues) {
       extras.push(

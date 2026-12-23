@@ -37,7 +37,8 @@ import { useEditor } from "@/lib/editor/store";
 import { keyframeTimes } from "@/lib/engine/keyframes";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { TRACK_IDS } from "@/lib/engine/project";
-import { moveClip, snap, snapPoints, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
+import { moveClip, snap, snapPoints, songTimeAt, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
+import { baseBeatId } from "@/lib/engine/song-loop";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, BeatInstrument, Clip, Project, Track } from "@/lib/engine/types";
 import { BEAT_GROUPS, levelTier } from "@/lib/engine/beat-fill";
@@ -403,9 +404,9 @@ export function Timeline() {
           clips.map((c) => (c.id === d.id ? (d.edge === "start" ? trimStart(c, d.edgeT, asset) : trimEnd(c, d.edgeT, asset)) : c)),
         );
       } else if (d.kind === "beat" && d.moved) {
-        const songT = Math.round((d.t - songOffset) * 1000) / 1000;
+        const songT = songTimeAt(st.project!, d.t);
         st.update((p) => {
-          const b = p.beats.find((x) => x.id === d.id);
+          const b = p.beats.find((x) => x.id === baseBeatId(d.id));
           if (b) {
             b.time = songT;
             b.manual = true;
@@ -761,11 +762,12 @@ export function Timeline() {
                 e.stopPropagation();
                 const st = useEditor.getState();
                 const additive = e.shiftKey || e.ctrlKey || e.metaKey;
-                st.set({ selectedBeats: additive ? [...new Set([...st.selectedBeats, b.id])] : [b.id], selection: [] });
+                const id = baseBeatId(b.id);
+                st.set({ selectedBeats: additive ? [...new Set([...st.selectedBeats, id])] : [id], selection: [] });
                 setDrag({ kind: "beat", id: b.id, x0: e.clientX, t0: b.t, t: b.t, moved: false });
               }}
               onAdd={(t) => {
-                const songT = Math.round((t - songOffset) * 1000) / 1000;
+                const songT = songTimeAt(project, t);
                 useEditor.getState().update((d) => {
                   d.beats.push({ id: `beat_${Date.now().toString(36)}`, time: songT, strength: 0.8, downbeat: false, locked: true, manual: true });
                   d.beats.sort((a, b) => a.time - b.time);
@@ -966,7 +968,8 @@ function BeatLane({
         .filter((b) => b.t >= range[0] && b.t <= range[1])
         .map((b) => {
           const t = dragBeat?.id === b.id ? dragBeat.t : b.t;
-          const selected = selectedBeats.includes(b.id);
+          // A repeated song's beats share the song's own beat (selecting one selects every repeat).
+          const selected = selectedBeats.includes(baseBeatId(b.id));
           return (
             <div
               key={b.id}
@@ -1353,6 +1356,8 @@ function SelectionBar({ multi, setMulti, openMenu }: { multi: boolean; setMulti:
 
 function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: boolean }) {
   const HEADER_W = useHeaderW();
+  const closeMainGaps = usePrefs((s) => s.closeMainGaps);
+  const after = closeMainGaps ? "the next clips move up on the beats" : "a black gap is left; the music and beats stay";
   const zoom = useEditor((s) => s.zoom);
   const hasSel = useEditor((s) => s.selection.length > 0);
   const range = useEditor((s) => s.range);
@@ -1364,13 +1369,13 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
       <IconButton label="Duplicate (Ctrl+D)" onClick={cmd.duplicateSelected} disabled={!hasSel}>
         <Copy size={15} />
       </IconButton>
-      <IconButton label="Trim start here: cut away the part of the clip before the white line (the next clips move up on the beats)" onClick={() => cmd.trimMainAtPlayhead("start")} data-trim-here="start">
+      <IconButton label={`Trim start here: cut away the part of the clip before the white line (${after})`} onClick={() => cmd.trimMainAtPlayhead("start")} data-trim-here="start">
         <ArrowRightToLine size={15} />
       </IconButton>
-      <IconButton label="Trim end here: cut away the part of the clip after the white line (the next clips move up on the beats)" onClick={() => cmd.trimMainAtPlayhead("end")} data-trim-here="end">
+      <IconButton label={`Trim end here: cut away the part of the clip after the white line (${after})`} onClick={() => cmd.trimMainAtPlayhead("end")} data-trim-here="end">
         <ArrowLeftToLine size={15} />
       </IconButton>
-      <IconButton label="Delete (Del): on the main row the next clips move up on the beats · Shift+Del leaves a gap" onClick={() => cmd.deleteSelected()} disabled={!hasSel}>
+      <IconButton label={`Delete (Del): on the main row ${after}`} onClick={() => cmd.deleteSelected()} disabled={!hasSel}>
         <Trash2 size={15} />
       </IconButton>
       <IconButton label="Lock / unlock selection (L) — locked clips survive regeneration" onClick={cmd.toggleLock} disabled={!hasSel}>
@@ -1399,6 +1404,14 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
       <label className="ml-2 flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted">
         <input type="checkbox" checked={rippleDelete} onChange={(e) => useEditor.getState().set({ rippleDelete: e.target.checked })} className="accent-[var(--color-accent)]" />
         Close gaps on other rows
+      </label>
+      <label
+        className="ml-2 flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted"
+        title="Off: trimming or deleting a main clip leaves a black gap, and the music, beats and beat effects stay where they are. On: the next clips move up onto the beats."
+        data-close-main-gaps
+      >
+        <input type="checkbox" checked={closeMainGaps} onChange={(e) => usePrefs.getState().set({ closeMainGaps: e.target.checked })} className="accent-[var(--color-accent)]" />
+        Close gaps on main row
       </label>
       <p className="ml-3 hidden text-[10px] text-faint xl:block">Drag a main clip to a new place · edges to trim · Alt-drag onto a clip to swap · drop media onto a clip to replace · double-click beat lane to add a beat</p>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -1464,8 +1477,8 @@ function ClipMenu({ x, y, clipId, onClose, onSelectRow }: { x: number; y: number
       : []),
     ...(onMain
       ? [
-          { label: "Delete: next clips move up on the beats", hint: "Del", danger: true, onClick: () => cmd.deleteSelected("refit") },
-          { label: "Delete, leave a gap", hint: "Shift+Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
+          { label: "Delete, leave a black gap (music and beats stay)", hint: usePrefs.getState().closeMainGaps ? "Shift+Del" : "Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
+          { label: "Delete: next clips move up on the beats", hint: usePrefs.getState().closeMainGaps ? "Del" : "Shift+Del", danger: true, onClick: () => cmd.deleteSelected("refit") },
         ]
       : [
           { label: "Delete", hint: "Del", danger: true, onClick: () => cmd.deleteSelected("gap") },

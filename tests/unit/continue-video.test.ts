@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { generateReel } from "@/lib/engine/generator";
+import { generateReel, plannedSong } from "@/lib/engine/generator";
+import { recipePreset } from "@/lib/engine/beat-recipe";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { timelineBeats } from "@/lib/engine/timeline-ops";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
@@ -63,26 +64,52 @@ describe('media order "Continue video"', () => {
     for (const c of m.slice(1)) expect(Math.min(...beats.map((b) => Math.abs(b - c.start)))).toBeLessThan(0.002);
   });
 
-  it("with a song shorter than the videos, each gets its share, best moments in order, start to end", () => {
+  it("with a song shorter than the videos, the song plays again: every video whole, no part dropped", () => {
     const { project, assets } = setup(16);
     const res = run(project, assets);
     const m = main(res.clips);
-    expect(res.generation.songEnd).toBeLessThanOrEqual(16);
-    const tricep = m.filter((c) => c.assetId === "tricep");
-    const bicep = m.filter((c) => c.assetId === "bicep");
-    expect(tricep.length).toBeGreaterThan(0);
-    expect(bicep.length).toBeGreaterThan(0);
-    expect(m.findIndex((c) => c.assetId === "bicep")).toBeGreaterThan(m.findLastIndex((c) => c.assetId === "tricep"));
-    // In order through each video, without overlapping, reaching into its last part.
-    for (const [shots, length] of [
-      [tricep, 10],
-      [bicep, 20],
-    ] as const) {
-      for (let i = 1; i < shots.length; i++) expect(shots[i].sourceIn).toBeGreaterThanOrEqual(shots[i - 1].sourceIn + shots[i - 1].duration - 0.01);
+    // About 32 s of media on a 16 s song: the song plays twice (and a bit), the reel lasts as long as the media.
+    const total = res.generation.songEnd - res.generation.songStart;
+    expect(total).toBeGreaterThan(29);
+    expect(total).toBeLessThan(33.5);
+    for (const name of ["tricep", "bicep"]) {
+      const shots = m.filter((c) => c.assetId === name);
+      expect(shots[0].sourceIn).toBe(0);
+      for (let i = 1; i < shots.length; i++) expect(shots[i].sourceIn).toBeCloseTo(shots[i - 1].sourceIn + shots[i - 1].duration, 2);
+      for (const s of shots) expect(s.speed).toBe(1);
       const last = shots.at(-1)!;
-      if (shots.length > 1) expect(last.sourceIn + last.duration).toBeGreaterThan(length * 0.6);
-      for (const s of shots) expect(s.sourceIn + s.duration * s.speed).toBeLessThanOrEqual(length + 0.01);
+      expect(last.sourceIn + last.duration).toBeGreaterThan(assets[name].duration! - 0.6);
     }
+    // One music clip per play of the song, back to back, each from the song's start.
+    const songs = res.clips.filter((c) => c.trackId === TRACK_IDS.music).sort((a, b) => a.start - b.start);
+    expect(songs.length).toBe(2 + (total > 32 ? 1 : 0));
+    expect(songs[0].start).toBe(0);
+    expect(songs[0].duration).toBeCloseTo(16, 2);
+    for (let i = 1; i < songs.length; i++) {
+      expect(songs[i].start).toBeCloseTo(songs[i - 1].start + songs[i - 1].duration, 2);
+      expect(songs[i].sourceIn).toBe(0);
+    }
+    expect(songs.at(-1)!.start + songs.at(-1)!.duration).toBeCloseTo(total, 2);
+    // The beats go on through every repeat, and every cut is on one of them.
+    const beats = timelineBeats({ ...project, clips: res.clips, generation: res.generation });
+    expect(beats.at(-1)!.t).toBeGreaterThan(total - 1.5);
+    expect(new Set(beats.map((b) => b.id)).size).toBe(beats.length);
+    for (const c of m.slice(1)) expect(Math.min(...beats.map((b) => Math.abs(b.t - c.start)))).toBeLessThan(0.002);
+  });
+
+  it("the Beat FX preview's song is the reel's song, repeats included", () => {
+    const { project, assets } = setup(16);
+    project.style.beatRecipe = recipePreset("clean");
+    const planned = plannedSong(project, assets, "gym-1");
+    expect(planned.loops).toBe(2 + (planned.end > 32 ? 1 : 0));
+    const res = run({ ...project, style: { ...project.style, seed: "gym-1" } }, assets);
+    expect(planned.start).toBe(res.generation.songStart);
+    // The reel is cut where the videos end, at most a beat before the planned end.
+    expect(Math.abs(planned.end - res.generation.songEnd)).toBeLessThan(0.7);
+    expect(planned.beats.filter((b) => b.time > 16).length).toBeGreaterThan(10);
+    // Beat effects keep landing after the first play of the song.
+    const fx = res.clips.filter((c) => c.trackId === TRACK_IDS.fx && c.gen);
+    expect(fx.some((c) => c.start > 16.5)).toBe(true);
   });
 
   it("the song ends with the videos (shortened, with a fade)", () => {

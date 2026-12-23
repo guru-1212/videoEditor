@@ -220,6 +220,14 @@ function pickFromMix(kinds: FxKind[], prev: FxKind | null, loud: number, rng: Rn
   return pool[rng.weightedIndex(scores)];
 }
 
+/** 0, ½, ¼, ¾, ⅛ …: the k-th point of an even, ever finer spread over [0, 1). */
+function vanDerCorput(k: number): number {
+  let v = 0;
+  let f = 0.5;
+  for (let n = k; n > 0; n >>= 1, f /= 2) if (n & 1) v += f;
+  return v;
+}
+
 /** The hits a recipe puts on the beats, in time order, never overlapping. */
 export function planBeatHits(beatsIn: RecipeBeat[], r: BeatRecipe, o: PlanOptions = {}): BeatHit[] {
   const from = o.from ?? -Infinity;
@@ -234,7 +242,10 @@ export function planBeatHits(beatsIn: RecipeBeat[], r: BeatRecipe, o: PlanOption
     .map((b, i) => ({ b, i, db: beatDb(b), g: groupFx(b, r) }))
     .filter((c) => c.g.fx !== "none" && inRange(c.b.t));
   const keep = Math.round(cands.length * (r.busy <= 0 ? 0 : 0.12 + 0.88 * clamp(r.busy, 0, 1)));
-  const byLoud = [...cands].sort((a, b) => b.db - a.db || Number(b.b.downbeat) - Number(a.b.downbeat) || b.b.strength - a.b.strength);
+  // Equally loud beats are taken spread over the whole reel, not all from its start (a repeated
+  // song, or a song with no measured dB, has many exact ties).
+  const spread = new Map(cands.map((c, k) => [c, vanDerCorput(k)]));
+  const byLoud = [...cands].sort((a, b) => b.db - a.db || Number(b.b.downbeat) - Number(a.b.downbeat) || b.b.strength - a.b.strength || spread.get(a)! - spread.get(b)!);
   const chosen: typeof cands = [];
   const gap = Math.max(0.05, r.gap);
   for (const c of byLoud) {

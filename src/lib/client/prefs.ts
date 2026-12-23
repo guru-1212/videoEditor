@@ -29,6 +29,11 @@ export interface Prefs {
   /** Your name on reels: new reels start with it on when the text is set. */
   watermarkText: string;
   watermarkOn: boolean;
+  /**
+   * Main row: trimming or deleting a clip moves the later clips up onto the beats (true), or
+   * leaves a black gap so the music, beats and beat effects stay exactly where they are (false).
+   */
+  closeMainGaps: boolean;
   set: (p: Partial<Omit<Prefs, "set">>) => void;
 }
 
@@ -53,6 +58,7 @@ export const usePrefs = create<Prefs>()(
       askUses: true,
       watermarkText: "",
       watermarkOn: true,
+      closeMainGaps: false,
       set: (p) => set(p),
     }),
     { name: "reel-prefs", version: 1 },

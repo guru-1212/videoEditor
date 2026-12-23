@@ -38,6 +38,8 @@ const S = () => useEditor.getState();
 const LONG_VIDEO = 20;
 /** Projects whose Order step already picked "Continue video" by itself (so going back and changing it sticks). */
 const autoPicked = new Set<string>();
+/** "Make reel now" in the Beat FX step: after Generate, straight to the timeline (no Done screen). */
+let straightToTimeline = false;
 
 /**
  * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
@@ -121,7 +123,17 @@ export function Wizard() {
             {cur === "Text" && <StepText />}
             {cur === "Details" && <StepDetails />}
             {cur === "Words" && <StepWords />}
-            {cur === "Generate" && <StepGenerate onDone={() => setStep(at("Done"))} />}
+            {cur === "Generate" && (
+              <StepGenerate
+                onDone={() => {
+                  setStep(at("Done"));
+                  if (straightToTimeline) {
+                    straightToTimeline = false;
+                    close();
+                  }
+                }}
+              />
+            )}
             {cur === "Done" && <StepDone onClose={close} onRedo={() => setStep(at("Generate"))} />}
           </div>
           <Footer step={step} setStep={setStep} close={close} />
@@ -173,6 +185,21 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
       {cur === "Words" && (
         <Button variant="ghost" onClick={skipWords} data-wizard-skip-words>
           Skip
+        </Button>
+      )}
+      {cur === "Beat FX" && (
+        // Skip the remaining steps: generate with what is chosen so far and open the timeline.
+        <Button
+          variant="ghost"
+          icon={<Wand2 size={14} />}
+          data-wizard-straight
+          title="Make the reel now with these beat effects and open the timeline (skips Style, Text and the other steps)"
+          onClick={() => {
+            straightToTimeline = true;
+            setStep(at("Generate"));
+          }}
+        >
+          Make reel now
         </Button>
       )}
       {cur === "Steady" && (

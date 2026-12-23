@@ -18,6 +18,41 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.50",
+    title: "Your whole video on the beats: the song repeats, trims leave a gap, and Make reel now",
+    items: [
+      {
+        id: "50-song-repeat",
+        title: "Continue video never drops part of your video",
+        what: "With Order › Continue video and a song shorter than your videos, the song now plays again from its start (as often as needed) instead of small bits of the video being skipped to fit. Every video plays whole, the cuts and beat effects stay on the beats to the end, and the music row shows one clip per play of the song. The Beat FX step's preview plays the song through its repeats too, so its hits are still the reel's hits.",
+        test: [
+          "Guided setup with a short song (for example 15 s) and a longer video (30 s or more). In Order, pick Continue video.",
+          "In Beat FX, pick Clean: the line under the preview says your song plays twice (or more) so your whole video is used. Play it: the song starts again and the effects keep hitting.",
+          "Generate and play the reel: the video runs start to end with no jumps, and the music row shows the song again (“again 2”).",
+        ],
+        help: "continue-video",
+      },
+      {
+        id: "50-trim-gap",
+        title: "Trimming a clip leaves a black gap; the music and beats stay put",
+        what: "On the main row, trimming a clip (dragging its edge, or Trim start / Trim end here) or deleting it now changes only that clip: the cut part shows black, and the other clips, the music, the beats and the beat effects stay exactly where they were. To have the next clips move up onto the beats as before, tick “Close gaps on main row” on the timeline.",
+        test: [
+          "Generate a reel, put the white line inside a clip and tap Trim end here: a black gap appears, and the clips after it don't move.",
+          "Delete a clip: its place shows black; the beat effects and music stay where they were.",
+          "Tick “Close gaps on main row” and trim again: the next clips move up onto the beats.",
+        ],
+        help: "trim-here",
+      },
+      {
+        id: "50-make-now",
+        title: "Make reel now, straight from Beat FX",
+        what: "The Beat FX step has a Make reel now button: it makes the reel with what you picked so far (your beat effects exactly as the preview showed) and opens the timeline, skipping Style, Text and the other steps.",
+        test: ["In the guided setup's Beat FX step, pick Clean and tap Make reel now: the reel is made and the timeline opens, with the same number of effects the step showed."],
+        help: "beat-recipe",
+      },
+    ],
+  },
+  {
     version: "1.0.49",
     title: "Reel templates fill each shot with footage that looks like it",
     items: [

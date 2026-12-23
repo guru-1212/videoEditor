@@ -1,3 +1,4 @@
+import { loopMarkers, songRepeats } from "./song-loop";
 import { chooseSongWindow, mediaPool, mediaUses } from "./generator";
 import { TRACK_IDS } from "./project";
 import { styleOf } from "./styles";
@@ -25,7 +26,9 @@ export function beatPlan(project: Project, assets: Record<string, Asset>): BeatP
   const gen = project.generation;
   const win = gen ? { start: gen.songStart, end: gen.songEnd } : chooseSongWindow(project);
   const seconds = Math.max(0, win.end - win.start);
-  const beats = project.beats.filter((b) => b.time >= win.start - 1e-3 && b.time < win.end - 0.2).length;
+  // A song repeated for "Continue video" counts the beats of every repeat.
+  const loops = songRepeats(project.analysis.duration, win.end);
+  const beats = loopMarkers(project.beats, project.analysis.duration, loops).filter((b) => b.time >= win.start - 1e-3 && b.time < win.end - 0.2).length;
   const pool = mediaPool(project, assets);
   const media = pool.length;
   const counts = mediaUses(project, pool).uses;
