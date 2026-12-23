@@ -18,7 +18,7 @@ import {
   withGroupCount,
   type RecipeBeat,
 } from "@/lib/engine/beat-recipe";
-import { chooseSongWindow } from "@/lib/engine/generator";
+import { plannedSongWindow } from "@/lib/engine/generator";
 import { newSeed } from "@/lib/engine/random";
 import { ASPECT_RATIOS, type BeatGroupFx, type BeatRecipe, type BeatRecipeInst, type FxKind } from "@/lib/engine/types";
 import { Button, cn, Segmented, Select, Slider, TextInput, Toggle } from "@/components/ui";
@@ -113,10 +113,12 @@ export function StepBeatFx() {
   const ph = Math.round((pw * ar.h) / ar.w);
   const look = project.style.look && project.style.look !== "auto" ? project.style.look : "none";
 
+  // Exactly the part of the song Generate will use (with "Continue video": as long as the videos),
+  // so the preview's hits are the reel's hits.
   const win = useMemo(() => {
-    const w = chooseSongWindow(project);
+    const w = plannedSongWindow(project, assets);
     return w.end - w.start >= 1 ? w : { start: 0, end: project.analysis?.duration ?? 0 };
-  }, [project]);
+  }, [project, assets]);
   const beats: RecipeBeat[] = useMemo(
     () => project.beats.filter((b) => b.time >= win.start - 1e-3 && b.time <= win.end + 1e-3).map((b) => ({ t: b.time, db: b.db, level: b.level, inst: b.inst, downbeat: b.downbeat, strength: b.strength })),
     [project.beats, win],
@@ -224,7 +226,9 @@ export function StepBeatFx() {
         <div className="sticky -top-5 z-10 -mx-4 flex shrink-0 flex-col items-center gap-2 border-b border-line bg-panel/95 px-4 pb-2 pt-1 backdrop-blur sm:static sm:mx-0 sm:w-[320px] sm:border-0 sm:bg-transparent sm:p-0">
           <BeatPreview asset={shown} songUrl={songUrl} from={win.start} to={win.end} hits={hits} beats={strip} look={look} width={pw} height={ph} picked={picked} onPick={setPicked} clockRef={clock} />
           <p className="text-center text-[11px] text-muted" data-beat-summary>
-            {recipe ? `${hits.length} effect${hits.length === 1 ? "" : "s"} on ${beats.length} beats` : "Auto: the style adds its own effects when you generate. Pick a preset to choose them yourself."}
+            {recipe
+              ? `${hits.length} effect${hits.length === 1 ? "" : "s"} on ${beats.length} beats · ${Math.round(win.end - win.start)} s of the song${project.style.orderMode === "continue" ? " (as long as your videos)" : ""}`
+              : "Auto: the style adds its own effects when you generate. Pick a preset to choose them yourself."}
           </p>
           {recipe && (
             <div className="flex items-center gap-2">

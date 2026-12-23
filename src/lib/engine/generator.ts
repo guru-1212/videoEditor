@@ -32,7 +32,7 @@ import {
 } from "./project";
 import { Rng } from "./random";
 import { bigHitTimes, planBeatHits } from "./beat-recipe";
-import { matchReferenceSound } from "./reference";
+import { matchReferenceSound, type SoundMatch } from "./reference";
 import { averageTone, toneMatch, toneOfScore } from "./tone";
 import { autoStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
@@ -183,6 +183,41 @@ export function mediaUses(project: Project, pool: Asset[]): { uses: Map<string, 
   return { uses: any ? uses : null, stars };
 }
 
+/**
+ * The part of the song a full Generate uses: the reference's part for a template copied from a
+ * reel with this song, as long as the videos for "Continue video", otherwise the reel length.
+ */
+function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, same: SoundMatch | null): { start: number; end: number } {
+  const a = project.analysis!;
+  if (same && project.style.songStart == null) {
+    // The part of the song the reference used.
+    return { start: r3(clamp(same.offset, 0, Math.max(0, a.duration - 1))), end: r3(Math.min(a.duration, same.offset + style.cues!.duration)) };
+  }
+  // "Continue video": as much song as the videos last (all of it at most).
+  const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
+  // An exact copy left at the reel's own length gets as long as all its shots take on this song.
+  const all = !cont && style.exact && style.cues && style.recipe?.pattern && project.style.reelLength === Math.round(style.cues.duration) ? [...style.recipe.pattern.intro, ...style.recipe.pattern.main] : null;
+  const fit = all ? (all.reduce((x, y) => x + y, 0) * 60) / (a.bpm ?? 120) + (project.beats[0]?.time ?? 0) : 0;
+  const len = cont ? Math.max(2, cont) : fit >= 2 ? Math.round(fit * 100) / 100 : null;
+  return chooseSongWindow(len ? { ...project, style: { ...project.style, reelLength: len } } : project);
+}
+
+/**
+ * The part of the song the next full Generate will use, worked out the same way (style chosen
+ * by the same seed). The Beat FX step's preview plays exactly this part, so its hits match the reel.
+ */
+export function plannedSongWindow(project: Project, assets: Record<string, Asset>, seed = project.style.seed): { start: number; end: number } {
+  const a = project.analysis;
+  if (!a || !project.audioAssetId) return { start: 0, end: 0 };
+  const values = a.energy.values;
+  const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
+  const bpm = a.bpm ?? 120;
+  const styleId: StyleId = project.style.presetId === "auto" ? autoStyle(bpm, meanE, seed) : project.style.presetId;
+  const style = fitToTempo(resolveStyle(styleId, seed, project.style.custom), bpm);
+  const same = style.exact && style.cues ? matchReferenceSound(style.cues, a) : null;
+  return fullSongWindow(project, mediaPool(project, assets), style, same);
+}
+
 /** Pick the best window of the song for the requested reel length. */
 export function chooseSongWindow(project: Project): { start: number; end: number } {
   const a = project.analysis;
@@ -250,18 +285,8 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     if (opts.mode !== "full" && project.generation) {
       songStart = project.generation.songStart;
       songEnd = project.generation.songEnd;
-    } else if (same && project.style.songStart == null) {
-      // The part of the song the reference used.
-      songStart = r3(clamp(same.offset, 0, Math.max(0, a!.duration - 1)));
-      songEnd = r3(Math.min(a!.duration, same.offset + style.cues!.duration));
     } else {
-      // "Continue video": as much song as the videos last (all of it at most).
-      const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
-      // An exact copy left at the reel's own length gets as long as all its shots take on this song.
-      const all = !cont && style.exact && style.cues && style.recipe?.pattern && project.style.reelLength === Math.round(style.cues.duration) ? [...style.recipe.pattern.intro, ...style.recipe.pattern.main] : null;
-      const fit = all ? (all.reduce((x, y) => x + y, 0) * 60) / bpm + (project.beats[0]?.time ?? 0) : 0;
-      const len = cont ? Math.max(2, cont) : fit >= 2 ? Math.round(fit * 100) / 100 : null;
-      const w = chooseSongWindow(len ? { ...project, style: { ...project.style, reelLength: len } } : project);
+      const w = fullSongWindow(project, pool, style, same);
       songStart = w.start;
       songEnd = w.end;
     }

@@ -18,6 +18,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.48",
+    title: "Beat FX shows exactly what the reel gets, also with Continue video",
+    items: [
+      {
+        id: "48-beat-fx-window",
+        title: "No extra beat effects after Beat FX when you use Continue video",
+        what: "With “Continue video” the reel is as long as your videos, but the Beat FX preview played only the reel length (e.g. 15 s), so Generate found more big hits in the longer part of the song and added more effects than the preview showed. The preview now plays exactly the part of the song Generate will use, and says how long it is (“… s of the song (as long as your videos)”).",
+        test: [
+          "Add a long video, pick Continue video in Order, then pick Clean in Beat FX and note the number of effects.",
+          "Generate: the FX row has the same number of effects as the preview said.",
+        ],
+        help: "beat-recipe",
+      },
+    ],
+  },
+  {
     version: "1.0.47",
     title: "A Slow-mo walk template, and every setup step in view",
     items: [

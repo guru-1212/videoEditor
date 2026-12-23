@@ -165,3 +165,32 @@ describe("Generate follows the recipe", () => {
     expect(onBig / cuts.length).toBeGreaterThan(0.6);
   });
 });
+
+describe("the Beat FX preview covers the same part of the song as Generate", () => {
+  it("with “Continue video”: as long as the videos, so Clean gives the reel exactly the preview's hits", async () => {
+    const { fakeAssets } = await import("../fixtures");
+    const { plannedSongWindow } = await import("@/lib/engine/generator");
+    // Three 12 s videos, the reel length still at 15 s (Continue video ignores it).
+    const { project, assets } = fakeProject({ assets: fakeAssets(0, 3), duration: 90, reelLength: 15 });
+    project.beats = project.beats.map((b, i) => ({ ...b, db: [0, -4, -8, -12][i % 4] }));
+    project.style.orderMode = "continue";
+    project.style.beatRecipe = recipePreset("clean");
+    const w = plannedSongWindow(project, assets);
+    const res = generateReel(project, assets, { seed: project.style.seed, styleId: "auto", mode: "full" });
+    expect([w.start, w.end]).toEqual([res.generation.songStart, res.generation.songEnd]);
+    expect(w.end - w.start).toBeGreaterThan(30);
+    const beats = project.beats.filter((b) => b.time >= w.start - 1e-3 && b.time <= w.end + 1e-3).map((b) => ({ t: b.time, db: b.db, downbeat: b.downbeat, strength: b.strength }));
+    const preview = planBeatHits(beats, project.style.beatRecipe, { from: w.start + 0.05, to: w.end - 0.05 });
+    const reel = res.clips.filter((c) => c.trackId === TRACK_IDS.fx && c.fx?.kind !== "adjust");
+    expect(reel.map((c) => c.start)).toEqual(preview.map((h) => Math.round((h.t - w.start) * 1000) / 1000));
+  });
+
+  it("without it: the reel length", async () => {
+    const { plannedSongWindow } = await import("@/lib/engine/generator");
+    const { project, assets } = fakeProject({ duration: 60, reelLength: 15 });
+    const w = plannedSongWindow(project, assets);
+    const res = generateReel(project, assets, { seed: project.style.seed, styleId: "auto", mode: "full" });
+    expect([w.start, w.end]).toEqual([res.generation.songStart, res.generation.songEnd]);
+    expect(w.end - w.start).toBeLessThanOrEqual(15.01);
+  });
+});
