@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { usePrefs } from "@/lib/client/prefs";
 import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
+import { setReelSnapper, toJpeg } from "@/lib/ai/snapshot";
 import { formatTime } from "@/lib/engine/formats";
 import { upsertKeyframe, valueAt } from "@/lib/engine/keyframes";
 import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
@@ -147,6 +148,32 @@ export function Preview() {
   useEffect(() => {
     if (!playing) media.pauseAll();
   }, [playing, media]);
+
+  // The AI editor looks at the reel through the preview: go to the moment, wait for its frames,
+  // and take a small picture of exactly what is drawn (filters, effects and text included).
+  useEffect(() => {
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    setReelSnapper(async (t) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return null;
+      useEditor.setState({ playing: false });
+      useEditor.getState().setTime(Math.max(0, t));
+      dirty.current = true;
+      // Settled for two frames in a row: the right frames are loaded, not just between seeks.
+      for (let i = 0, calm = 0; i < 120; i++) {
+        await frame();
+        calm = media.settled() ? calm + 1 : 0;
+        if (i >= 3 && calm >= 2) break;
+      }
+      // Give the settled frame a moment to be drawn.
+      await new Promise((r) => setTimeout(r, 120));
+      dirty.current = true;
+      await frame();
+      await frame();
+      return toJpeg(canvas, canvas.width, canvas.height);
+    });
+    return () => setReelSnapper(null);
+  }, [media]);
 
   // Spinner while visible media is still loading (first frames).
   useEffect(() => {

@@ -790,6 +790,36 @@ export const STYLES: Record<BuiltinStyleId, StylePreset> = {
     recipe: { intro: [2, 4], main: [4, 8], revealFx: "impact", speed: { intro: ["none"], main: ["dropSlow", "slowmo"], last: "freeze" } },
     textTemplate: "walkIn",
   }),
+  travelSlow: P({
+    id: "travelSlow",
+    name: "Slow-mo travel",
+    description: "For trips and walks: normal speed until the drop, then dreamy slow motion with a soft flash, golden colours, cinema bars, the place name on the drop and a freeze to end on.",
+    accent: "#f59e0b",
+    pace: { min: 1.8, target: 2.8, max: 4.8 },
+    energyResponse: 0.15,
+    beatSync: 1,
+    // Soft, filmic joins: the places are the show.
+    transitionRate: 0.35,
+    transitions: { crossfade: 3, fadeWhite: 1, zoomBlur: 1 },
+    transitionLength: 0.9,
+    // A gentle drift or push in, like a gimbal shot.
+    motionIntensity: 0.35,
+    zoomIntensity: 0.45,
+    rotationIntensity: 0,
+    motions: { zoomIn: 2, driftH: 2, kenBurns: 1 },
+    motionEasing: ["easeInOut"],
+    // No random beat effects: one soft flash where the slow motion starts.
+    beatFx: {},
+    looks: { warm: 3, tealOrange: 2, film: 1 },
+    clipEffects: {},
+    blurFill: 0.6,
+    // Always (vertical reels halve the chance, see gradeClip).
+    letterbox: 2,
+    videoSpeed: [1, 1],
+    title: { font: "Playfair Display", animation: "tracking", weight: 600, uppercase: true, letterSpacing: 0.18 },
+    recipe: { intro: [2, 4], main: [4, 8], revealFx: "flash", speed: { intro: ["none"], main: ["dropSlow", "slowmo", "ramp"], last: "freeze" } },
+    textTemplate: "travelPlace",
+  }),
 };
 
 export const STYLE_IDS = Object.keys(STYLES) as BuiltinStyleId[];

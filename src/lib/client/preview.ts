@@ -79,6 +79,12 @@ export class PreviewMedia {
     if (o.onChange) this.onChange = o.onChange;
   }
 
+  /** No video is in the middle of a seek (so a paused preview shows the frames it asked for). */
+  settled(): boolean {
+    for (const v of this.videos.values()) if (v.seeking || (!v.ready && v.el.readyState < 2)) return false;
+    return true;
+  }
+
   env(W: number, H: number): RenderEnv {
     this.pool.resize(W, H);
     if (!this.noise) this.noise = makeNoiseTile(browserFactory, 128, 7);

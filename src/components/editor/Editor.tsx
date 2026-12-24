@@ -12,6 +12,7 @@ import { LeftPanel } from "./LeftPanel";
 import { UsesSheet } from "./MediaUses";
 import { importSharedFromUrl } from "./shared-import";
 import { AskSearch } from "./AskSearch";
+import { AiPanel } from "./AiPanel";
 import { Notices, RecoveryBanner } from "./Notices";
 import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
@@ -75,6 +76,7 @@ export function Editor({ id }: { id: string }) {
       <Wizard />
       <UsesSheet />
       <AskSearch />
+      <AiPanel />
       <ExportDialog />
       <ShortcutsDialog />
       <Notices />

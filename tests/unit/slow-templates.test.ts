@@ -21,15 +21,15 @@ function reel(id: StyleId, seed = "s1", setup: (p: ReturnType<typeof fakeProject
 const beatsIn = (times: number[], c: Clip) => times.map((t) => t - c.start).filter((t) => t > 0.05 && t < c.duration - 0.05);
 
 describe("slow-motion templates", () => {
-  it("there are six, and every video shot gets a speed edit that stays inside its video", () => {
-    expect(SLOW_TEMPLATE_IDS).toHaveLength(6);
+  it("there are seven, and every video shot gets a speed edit that stays inside its video", () => {
+    expect(SLOW_TEMPLATE_IDS).toHaveLength(7);
     for (const id of SLOW_TEMPLATE_IDS) {
       for (const seed of ["a", "b"]) {
         const { main, assets, res } = reel(id, seed);
         const shots = main.filter((c) => c.duration >= 0.4);
         const sped = shots.filter((c) => c.keyframes.speed?.length);
         // "Slow motion on the drop" and the walk leave the build-up at normal speed; the others change every shot.
-        if (id !== "slowDrop" && id !== "slowWalk") expect(sped.length, id).toBe(shots.length);
+        if (id !== "slowDrop" && id !== "slowWalk" && id !== "travelSlow") expect(sped.length, id).toBe(shots.length);
         else expect(sped.length, id).toBeGreaterThan(0);
         for (const c of sped) expect(c.sourceIn + sourceSpan(c), id).toBeLessThanOrEqual(assets[c.assetId!].duration! + 0.01);
         expect(res.generation.songEnd).toBeGreaterThan(res.generation.songStart);
@@ -104,6 +104,27 @@ describe("slow-motion templates", () => {
     expect(layers.map((l) => [l.start, l.spec.content])).toEqual([
       [6, "no days off"],
       [12.6, "built, not born"],
+    ]);
+  });
+
+  it("slow-mo travel: slow from the drop with one soft flash, a freeze, bars, a golden look and the place name", async () => {
+    const { buildTemplateLayers, getTextTemplate } = await import("@/lib/engine/text-templates");
+    const { main, res, project } = reel("travelSlow");
+    expect(project.style.textTemplate).toBe("travelPlace");
+    const videos = main.filter((c) => c.duration >= 0.4);
+    const firstSlow = videos.findIndex((c) => ["dropSlow", "slowmo", "ramp"].includes(c.speedEdit ?? ""));
+    expect(firstSlow).toBeGreaterThan(0);
+    expect(videos.slice(0, firstSlow).some((c) => c.keyframes.speed?.length)).toBe(false);
+    expect(videos[videos.length - 1].speedEdit).toBe("freeze");
+    const fx = res.clips.filter((c) => c.trackId === TRACK_IDS.fx && c.fx?.kind !== "adjust" && c.fx?.kind !== "buildUp");
+    expect(fx.map((c) => c.fx!.kind)).toEqual(["flash"]);
+    const grade = res.clips.find((c) => c.fx?.kind === "adjust")!;
+    expect(grade.fx!.letterbox).toBe(1);
+    expect(["warm", "tealOrange", "film"]).toContain(grade.fx!.look);
+    const layers = buildTemplateLayers(getTextTemplate("travelPlace")!, { duration: 15, beats: [], drop: 6, cuts: [], portrait: true, now: new Date() }, {});
+    expect(layers.map((l) => [l.start, l.spec.content])).toEqual([
+      [6, "Ramoji Film City"],
+      [12.6, "a day to remember"],
     ]);
   });
 });

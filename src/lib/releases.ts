@@ -18,6 +18,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.52",
+    title: "AI editor: tell Claude what to change, and a Slow-mo travel template",
+    items: [
+      {
+        id: "52-travel-slow",
+        title: "Slow-mo travel template (Style › Slow motion)",
+        what: "For trips and walks: normal speed until the drop, then dreamy slow motion with a soft flash, golden or teal-and-orange colours, cinema bars, gentle camera drift, the place name on the drop (“Ramoji Film City” to start with; type your own in the Text step) and a freeze to end on.",
+        test: [
+          "Guided setup with a song that has a drop and your walking videos; in Style pick Slow motion › Slow-mo travel; Generate.",
+          "Normal speed at first, slow motion from the drop with one soft white flash, the place name in wide letters on the drop, “a day to remember” at the end over a freeze.",
+          "In the Text step, change the place to any other name: the reel shows your words.",
+        ],
+        help: "slow-templates",
+      },
+      {
+        id: "52-ai-editor",
+        title: "AI editor (the robot button at the top)",
+        what: "Type what you want, like “make it cinematic” or “start with my best rep”, and Claude edits the reel with the editor's own tools: it looks at your videos and the reel, deletes, trims, picks footage, adds speed edits, effects, filters, transitions and text, then watches the result and fixes it. A whole request is one Undo. Follow-ups like “a bit slower” work. It needs your own Claude API key (console.anthropic.com › API keys), kept on this phone only, and internet; everything else still works offline.",
+        test: [
+          "Open a reel, tap the robot button, paste your Claude API key and Save.",
+          "Tap “Make it cinematic”: the steps appear one by one and the preview changes; Claude ends with what it changed.",
+          "Tap “Undo AI edit”: the reel is back as it was.",
+          "Ask a follow-up, for example “add a hook text at the start”.",
+        ],
+        help: "ai-editor",
+      },
+    ],
+  },
+  {
     version: "1.0.51",
     title: "Edit like a real editor: delete a part and the video moves up, the song stays",
     items: [

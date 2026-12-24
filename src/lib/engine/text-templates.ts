@@ -329,6 +329,25 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
       return out;
     },
   },
+  {
+    id: "travelPlace",
+    name: "Place name",
+    description: "The place's name lands on the drop in wide letters, with a soft line over the last shot (travel and trip reels).",
+    suggestedStyle: "travelSlow",
+    fields: [
+      { key: "place", label: "Place", default: "Ramoji Film City" },
+      { key: "end", label: "At the end", default: "a day to remember" },
+    ],
+    build: (i, t) => {
+      const m = moment(i);
+      const out: TextLayer[] = [
+        { start: m, end: Math.min(i.duration, m + 2.6), spec: { content: t("place"), font: "Playfair Display", weight: 600, size: 0.062, uppercase: true, letterSpacing: 0.2, animation: "tracking" }, y: CENTER },
+      ];
+      const endAt = Math.max(m + 2.8, i.duration - 2.4);
+      if (i.duration - endAt >= 1.2) out.push({ start: endAt, end: i.duration, spec: { content: t("end"), font: "Dancing Script", weight: 700, size: 0.07, animation: "blurIn" }, y: LOWER });
+      return out;
+    },
+  },
 ];
 
 export const TEXT_TEMPLATE_IDS = TEXT_TEMPLATES.map((t) => t.id);
