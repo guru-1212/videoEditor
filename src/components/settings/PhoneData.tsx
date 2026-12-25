@@ -1,6 +1,7 @@
 "use client";
-import { ArchiveRestore, DatabaseBackup, Download, RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArchiveRestore, DatabaseBackup, Download, Gauge, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { ReadyCopyStatus } from "@/lib/local/ready-copy";
 import { checkForUpdate, RELEASES_URL, type AppUpdate } from "@/lib/client/app-update";
 import { APP_VERSION } from "@/components/shell/Sidebar";
 import { Button, Progress, Section } from "@/components/ui";
@@ -12,6 +13,7 @@ export function PhoneData() {
   return (
     <>
       <UpdatesSection />
+      <ReadyCopiesSection />
       <DataSection />
     </>
   );
@@ -55,6 +57,78 @@ function UpdatesSection() {
             .
           </p>
         )}
+      </div>
+    </Section>
+  );
+}
+
+/** Ready copies: 1440p copies of 4K videos in the phone's memory, so exports read less. */
+function ReadyCopiesSection() {
+  const [on, setOn] = useState(true);
+  const [totals, setTotals] = useState<{ count: number; bytes: number } | null>(null);
+  const [status, setStatus] = useState<ReadyCopyStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let off = () => {};
+    void (async () => {
+      const { startLocal } = await import("@/lib/local/backend");
+      await startLocal();
+      const rc = await import("@/lib/local/ready-copy");
+      if (!alive) return;
+      const refresh = async () => {
+        const t = await rc.readyCopyTotals();
+        if (!alive) return;
+        setTotals(t);
+        setStatus(rc.readyCopyStatus());
+        setOn(rc.readyCopiesOn());
+      };
+      off = rc.onReadyCopyChange(() => void refresh());
+      await refresh();
+    })();
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const rc = await import("@/lib/local/ready-copy");
+      await rc.setReadyCopies(!on);
+      setOn(rc.readyCopiesOn());
+      setTotals(await rc.readyCopyTotals());
+      setStatus(rc.readyCopyStatus());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+  return (
+    <Section title="Fast export (ready copies)">
+      <div className="space-y-3 text-sm" data-ready-copies>
+        <p className="text-muted">
+          A 4K video gets a smaller 1440p copy in the phone’s memory, made in the background after you add it. The export reads the copy instead
+          of the big file, which is much quicker, and it still looks sharp in a 1080p reel. The copies use about 100 MB per minute of video. Your
+          original videos are never changed.
+        </p>
+        {status?.making && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted">
+              Making a ready copy of “{status.making.name}”… {Math.round(status.making.progress * 100)}%{status.waiting ? ` · ${status.waiting} more waiting` : ""}
+            </p>
+            <Progress value={status.making.progress} />
+          </div>
+        )}
+        <p className="text-xs text-muted" data-ready-totals>
+          {!on ? "Off: exports read your original videos." : totals ? (totals.count ? `${totals.count} ready cop${totals.count === 1 ? "y" : "ies"} · ${mb(totals.bytes)}` : "No ready copies yet (only 4K videos get one).") : "…"}
+        </p>
+        <Button size="sm" icon={<Gauge size={14} />} disabled={busy} onClick={() => void toggle()} data-ready-toggle>
+          {on ? "Turn off and delete the copies" : "Turn on"}
+        </Button>
       </div>
     </Section>
   );

@@ -11,6 +11,7 @@ import type { Asset, ExportSettings, Job, JobType, Project, ProjectSummary } fro
 import { decodeAudio, monoOf, waveformOf } from "./media";
 import { androidBridge } from "./mode";
 import { list, prepareUrls, readFile, readJson, remove, writeFile, writeJson } from "./opfs";
+import { initReadyCopies, queueReadyCopy } from "./ready-copy";
 
 export class LocalError extends Error {
   constructor(
@@ -153,6 +154,7 @@ let pumping = false;
 async function start() {
   if (started) return;
   started = true;
+  initReadyCopies({ getAsset, saveAsset, listAssets, exportBusy: () => LANES[1].busy });
   for (const j of await listJobs({ status: ["running"] })) {
     const retry = j.type !== "render" && j.attempts < 2;
     await saveJob({
@@ -237,6 +239,8 @@ const HANDLERS: Record<JobType, Handler> = {
       // The user may have renamed or moved it meanwhile.
       const fresh = (await getAsset(assetId)) ?? asset;
       await saveAsset({ ...next, name: fresh.name, folder: fresh.folder, order: fresh.order });
+      // A 4K video gets its 1440p ready copy in the background, for faster exports.
+      queueReadyCopy(assetId);
     } catch (e) {
       if (!signal.aborted) await saveAsset({ ...asset, status: "error", error: (e as Error).message.slice(0, 400) });
       throw e;
@@ -546,3 +550,6 @@ export async function localUpload(file: File, opts: { folder?: string | null; re
 
 /** The stored file behind a key (for saving an export to the phone). */
 export const localFile = (key: string) => readFile(key);
+
+/** Starts the phone build's job queues (and ready copies) without an API call, e.g. for Settings. */
+export const startLocal = () => start();

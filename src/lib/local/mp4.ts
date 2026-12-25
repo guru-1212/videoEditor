@@ -198,10 +198,20 @@ interface Track {
   nextDts: number;
 }
 
+/** Where a streamed MP4 goes: written at the end, or (once, for the size) at a position. OPFS writable streams can do both. */
+export interface Mp4Sink {
+  write(data: Uint8Array | { type: "write"; position: number; data: Uint8Array }): Promise<void>;
+}
+
+const ftypBox = () => box("ftyp", new Buf().str("isom").u32(512).str("isom").str("iso2").str("avc1").str("mp41").bytes());
+const NO_DATA = new Uint8Array(0);
+
 export class Mp4Writer {
   private tracks: Track[] = [];
   private video?: Track;
   private audio?: Track;
+  /** Streaming (video only): samples go straight to the file and only their sizes stay in memory. */
+  private stream: { out: Mp4Sink; pos: number; mdatAt: number; offsets: number[] } | null = null;
 
   /** H.264 video. `avcC` is the encoder's decoderConfig.description. */
   addVideo(width: number, height: number, fps: number, avcC: Uint8Array) {
@@ -263,6 +273,42 @@ export class Mp4Writer {
     t.samples.push({ size: data.length, duration: dur, offset: 0, key: true, data, dts: dts / t.timescale });
   }
 
+  /**
+   * Streams a video-only file: the pictures are written as they come and the index goes last, so a
+   * long video never has to fit in memory (used for the ready copies). Call before adding samples.
+   */
+  async startStream(out: Mp4Sink) {
+    const ftyp = ftypBox();
+    await out.write(ftyp);
+    // A 64-bit "mdat" header whose size is filled in by finishStream.
+    await out.write(new Buf().u32(1).str("mdat").u64(0).bytes());
+    this.stream = { out, pos: ftyp.length + 16, mdatAt: ftyp.length, offsets: [] };
+  }
+
+  /** Like addVideoChunk, but written to the stream straight away. */
+  async addVideoChunkStreamed(data: Uint8Array, ptsUs: number, durationUs: number, key: boolean) {
+    const st = this.stream;
+    if (!st) throw new Error("startStream first");
+    this.addVideoChunk(data, ptsUs, durationUs, key);
+    this.video!.samples[this.video!.samples.length - 1].data = NO_DATA;
+    st.offsets.push(st.pos);
+    await st.out.write(data);
+    st.pos += data.length;
+  }
+
+  /** Writes the index after the pictures and fills in their size. Returns the file size in bytes. */
+  async finishStream(): Promise<number> {
+    const st = this.stream;
+    const t = this.video;
+    if (!st || !t) throw new Error("Nothing was streamed");
+    const chunks = t.samples.map((s) => ({ track: t, samples: [s], start: s.dts }));
+    const offsets = new Map<unknown, number>(chunks.map((c, i) => [c, st.offsets[i]]));
+    const moov = this.moov(chunks, offsets);
+    await st.out.write(moov);
+    await st.out.write({ type: "write", position: st.mdatAt + 8, data: new Buf().u64(st.pos - st.mdatAt).bytes() });
+    return st.pos + moov.length;
+  }
+
   /** Write the finished file. Returns its size in bytes. */
   async finish(out: { write(data: Uint8Array): Promise<void> }): Promise<number> {
     // Interleave in ~0.5 s chunks so players never have to jump far between tracks.
@@ -280,7 +326,7 @@ export class Mp4Writer {
     }
     chunks.sort((a, b) => a.start - b.start || a.track.id - b.track.id);
 
-    const ftyp = box("ftyp", new Buf().str("isom").u32(512).str("isom").str("iso2").str("avc1").str("mp41").bytes());
+    const ftyp = ftypBox();
     // The index size doesn't depend on the offsets (co64 is fixed width), so build it twice.
     const draft = this.moov(chunks, new Map());
     const mdatStart = ftyp.length + draft.length;

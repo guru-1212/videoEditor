@@ -10,6 +10,7 @@ import { formatBytes, formatTime } from "@/lib/engine/formats";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
 import { ASPECT_RATIOS, frameSize, type AspectRatio, type ExportQuality, type ExportSettings, type Job } from "@/lib/engine/types";
 import { Button, cn, Field, Modal, Progress, Segmented, Select, Slider, TextInput } from "@/components/ui";
+import type { ExportTiming } from "@/lib/local/render";
 
 const PRESETS: { id: string; label: string; hint: string; s: Partial<ExportSettings> }[] = [
   { id: "reels", label: "Reels · TikTok · Shorts", hint: "9:16 · 1080p · 30 fps", s: { aspectRatio: "9:16", resolution: 1080, fps: 30, quality: "high" } },
@@ -50,9 +51,13 @@ export function ExportDialog() {
     if (!LOCAL_MODE) return;
     e.preventDefault();
     setSaved("Saving…");
+    const t0 = performance.now();
     import("@/lib/local/save")
       .then(({ saveToDevice }) => saveToDevice(key, (f) => setSaved(`Saving… ${Math.round(f * 100)}%`)))
-      .then(setSaved, (err: Error) => setSaved(`Could not save: ${err.message}`));
+      .then(
+        (msg) => setSaved(`${msg} · took ${secs((performance.now() - t0) / 1000)}`),
+        (err: Error) => setSaved(`Could not save: ${err.message}`),
+      );
   };
   /** Saves the reel, then opens the Post screen with this export chosen. */
   const postReel = async (key: string) => {
@@ -190,6 +195,7 @@ export function ExportDialog() {
               <p className="text-[11px] text-muted">
                 {String(latest.result.width)}×{String(latest.result.height)} · {String(latest.result.fps)} fps · {formatBytes(Number(latest.result.size))}
               </p>
+              {latest.result.timing ? <TimeReport t={latest.result.timing as ExportTiming} /> : null}
               <a href={fileUrl(String(latest.result.file), true)} download onClick={(e) => saveLocal(e, String(latest.result!.file))}>
                 <Button variant="primary" size="sm" className="w-full" icon={<Download size={14} />}>
                   {LOCAL_MODE && androidBridge() ? "Save to gallery" : "Download"}
@@ -230,6 +236,52 @@ export function ExportDialog() {
         </div>
       </div>
     </Modal>
+  );
+}
+
+const secs = (s: number) => (s < 10 ? `${(Math.round(s * 10) / 10).toFixed(1)} s` : s < 90 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+
+/** "Where the time went": the parts of the export and a tip for the biggest one. */
+function TimeReport({ t }: { t: ExportTiming }) {
+  const parts: { k: string; v: number }[] = [
+    { k: "Reading your videos", v: t.read },
+    { k: "Drawing effects and text", v: t.draw },
+    { k: "Video encoder", v: t.encode },
+    { k: "Sound", v: t.audio },
+    { k: "Getting ready", v: t.prepare },
+    { k: "Writing the file", v: t.write },
+  ];
+  const top = parts.reduce((a, b) => (b.v > a.v ? b : a));
+  const tips: string[] = [];
+  if (t.readyVideos > 0) tips.push(`${t.readyVideos} 4K video${t.readyVideos === 1 ? "" : "s"} read from the ready copy (faster).`);
+  if (top === parts[0] && t.bigVideos > 0)
+    tips.push(
+      `${t.bigVideos} video${t.bigVideos === 1 ? " is" : "s are"} 4K and read at full size: the ready copy isn't made yet, or the clip zooms in too far for it. Exports get faster once the copies are ready.`,
+    );
+  if (top === parts[0] && t.slowVideos > 0) tips.push(`${t.slowVideos} video${t.slowVideos === 1 ? " was" : "s were"} read the slower way (this phone can't decode ${t.slowVideos === 1 ? "it" : "them"} quickly).`);
+  if (top === parts[1]) tips.push("Effects take the most time. The person cut-out, blur and smooth slow motion are the heaviest.");
+  if (top === parts[2]) tips.push("The phone's video encoder is the limit. 30 fps (not 60) or 720p exports go faster.");
+  return (
+    <details className="rounded-lg bg-panel-2 p-2.5 text-[11px]" data-time-report>
+      <summary className="cursor-pointer font-medium">
+        Exported in {secs(t.total)} · where the time went
+      </summary>
+      <div className="mt-1.5 space-y-0.5">
+        {parts
+          .filter((p) => p.v >= 0.05)
+          .map((p) => (
+            <div key={p.k} className={cn("flex justify-between gap-3", p === top && "font-medium text-fg")}>
+              <span className={p === top ? "" : "text-muted"}>{p.k}</span>
+              <span className="tabular-nums">{secs(p.v)}</span>
+            </div>
+          ))}
+        {tips.map((x) => (
+          <p key={x} className="pt-1 text-muted">
+            {x}
+          </p>
+        ))}
+      </div>
+    </details>
   );
 }
 

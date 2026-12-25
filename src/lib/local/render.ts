@@ -16,9 +16,32 @@ import { closeVideo, decodeAudio, openVideo, seekVideo, waitEvent } from "./medi
 import { FastVideo, type FastFrame } from "./fast-video";
 import { Mp4Writer } from "./mp4";
 import { openWritable, prepareUrls, readFile, urlFor } from "./opfs";
+import { clipEnlargement, readyCopyFits } from "./ready-copy";
 
 const BITRATE_MBPS = { draft: 5, standard: 8, high: 12, max: 20 } as const;
 const AUDIO_RATE = 48000;
+
+/** Where an export's time went, in seconds (shown after the export as "Where the time went"). */
+export interface ExportTiming {
+  total: number;
+  /** Fonts, photos, the person finder. */
+  prepare: number;
+  /** Decoding the videos' frames. */
+  read: number;
+  /** Drawing each frame: effects, filters, text. */
+  draw: number;
+  /** Waiting for the phone's video encoder. */
+  encode: number;
+  /** Mixing and encoding the sound. */
+  audio: number;
+  /** Writing the MP4 and checking it plays. */
+  write: number;
+  frames: number;
+  /** Videos read from their 1440p ready copy / from a 4K-or-bigger original / the slower way. */
+  readyVideos: number;
+  bigVideos: number;
+  slowVideos: number;
+}
 
 export interface LocalRenderResult {
   file: string;
@@ -27,7 +50,9 @@ export interface LocalRenderResult {
   fps: number;
   duration: number;
   size: number;
+  timing: ExportTiming;
 }
+
 
 type Progress = (p: number, msg: string, eta: number | null) => void;
 
@@ -38,7 +63,7 @@ class Cancelled extends Error {
 }
 
 /** First H.264 profile/level the device can encode at this size. */
-async function videoConfig(width: number, height: number, fps: number, bitrate: number): Promise<VideoEncoderConfig> {
+export async function videoConfig(width: number, height: number, fps: number, bitrate: number): Promise<VideoEncoderConfig> {
   if (typeof VideoEncoder === "undefined") throw new Error("This phone's browser can't encode video (WebCodecs is missing). Update Android System WebView.");
   const codecs = ["avc1.640034", "avc1.4d0034", "avc1.42e034", "avc1.640028", "avc1.4d0028", "avc1.42e028"];
   for (const codec of codecs) {
@@ -119,6 +144,9 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     ? settings.bitrate * 1000
     : Math.round(BITRATE_MBPS[settings.quality] * 1e6 * ((W * H) / (1080 * 1920)) * Math.sqrt(fps / 30));
 
+  const tStart = performance.now();
+  const timing: ExportTiming = { total: 0, prepare: 0, read: 0, draw: 0, encode: 0, audio: 0, write: 0, frames, readyVideos: 0, bigVideos: 0, slowVideos: 0 };
+  const since = (t: number) => (performance.now() - t) / 1000;
   progress(0.01, "Preparing media", null);
   await prepareUrls(Object.values(assets).flatMap((a) => [a.files.original, a.files.preview, a.files.master]));
   await loadFonts(project);
@@ -171,13 +199,27 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
   const files = new Map<string, Promise<File | null>>();
   const slowAssets = new Set<string>();
   let fastUsed = 0;
+  // Ready copies (ready-copy.ts): the 1440p copy of a 4K video is read instead, for each clip it's sharp enough for.
+  const readyAssets = new Set<string>();
+  const bigAssets = new Set<string>();
+  const openFast = async (key: string) => {
+    if (!files.has(key)) files.set(key, readFile(key).catch(() => null));
+    const file = await files.get(key)!;
+    return file ? await FastVideo.open(file).catch(() => null) : null;
+  };
   const fastFrame = async (clip: Clip, a: Asset, srcT: number): Promise<boolean> => {
     if (slowAssets.has(a.id) || clipNeedsMask(clip)) return false;
     let fv = fast.get(clip.id);
     if (fv === undefined) {
-      if (!files.has(a.id)) files.set(a.id, readFile(a.files.original).catch(() => null));
-      const file = await files.get(a.id)!;
-      fv = file ? await FastVideo.open(file).catch(() => null) : null;
+      fv = null;
+      if (a.files.ready && a.ready && readyCopyFits(clipEnlargement(clip, a, a.ready.width, a.ready.height, W, H))) {
+        fv = await openFast(a.files.ready);
+        if (fv) readyAssets.add(a.id);
+      }
+      if (!fv) {
+        fv = await openFast(a.files.original);
+        if (Math.min(a.width ?? 0, a.height ?? 0) > 1456) bigAssets.add(a.id);
+      }
       fast.set(clip.id, fv);
       if (!fv) slowAssets.add(a.id);
     }
@@ -242,6 +284,7 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
       : undefined,
   };
 
+  timing.prepare = since(tStart);
   const vcfg = await videoConfig(W, H, fps, bitrate);
   const { cfg: acfg, kind: audioKind } = await audioConfig();
   const mux = new Mp4Writer();
@@ -273,10 +316,12 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
       if (signal.aborted) throw new Cancelled();
       if (encError) throw encError;
       const t = n / fps;
+      const tRead = performance.now();
       for (const { clip, lt } of visibleMediaAt(renderable, t)) {
         const a = clip.assetId ? assets[clip.assetId] : undefined;
         if (a?.kind === "video") await seekClip(clip, a, Math.max(0, lt));
       }
+      timing.read += since(tRead);
       for (const map of [videos, nextVideos]) {
         for (const [id, v] of map) {
           const c = project.clips.find((x) => x.id === id);
@@ -294,19 +339,25 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
           fastFrames.delete(id);
         }
       }
+      const tDraw = performance.now();
       resetSurface(target);
       renderFrame(target, renderable, t, env);
       const frame = new VideoFrame(target.canvas as HTMLCanvasElement, { timestamp: Math.round((n * 1e6) / fps), duration: Math.round(1e6 / fps) });
       venc.encode(frame, { keyFrame: n % (fps * 2) === 0 });
       frame.close();
+      timing.draw += since(tDraw);
+      const tEnc = performance.now();
       while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 5));
+      timing.encode += since(tEnc);
       if (n % 5 === 4 || n === frames - 1) {
         const frac = (n + 1) / frames;
         const elapsed = (performance.now() - t0) / 1000;
         progress(0.02 + frac * 0.88, `Rendering frame ${n + 1} of ${frames}`, frac > 0.03 ? (elapsed / frac) * (1 - frac) + 3 : null);
       }
     }
+    const tFlush = performance.now();
     await venc.flush();
+    timing.encode += since(tFlush);
     if (encError) throw encError;
   } finally {
     for (const v of videos.values()) closeVideo(v);
@@ -316,12 +367,18 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     if (venc.state !== "closed") venc.close();
     console.info(`[export] ${fastUsed} video frames read the fast way; slower way for: ${[...slowAssets].map((id) => assets[id]?.name ?? id).join(", ") || "none"}`);
   }
+  timing.readyVideos = readyAssets.size;
+  timing.bigVideos = [...bigAssets].filter((id) => !readyAssets.has(id)).length;
+  timing.slowVideos = slowAssets.size;
 
+  const tAudio = performance.now();
   progress(0.91, "Mixing audio", 3);
   const mix = await mixAudio(project, assets, total, settings.audioVolume, signal);
   progress(0.95, "Encoding audio", 2);
   await encodeAudio(mix, acfg, audioKind, mux);
 
+  timing.audio = since(tAudio);
+  const tWrite = performance.now();
   progress(0.98, "Writing the MP4", 1);
   const out = await openWritable(outKey);
   let size = 0;
@@ -345,7 +402,12 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
   if (check.videoWidth !== W || check.videoHeight !== H) throw new Error(`Export check failed: expected ${W}x${H}, got ${check.videoWidth}x${check.videoHeight}.`);
   if (!(Math.abs(duration - total) <= Math.max(0.25, 2 / fps))) throw new Error(`Export check failed: duration ${duration.toFixed(2)}s, expected ${total.toFixed(2)}s.`);
   check.removeAttribute("src");
-  return { file: outKey, width: W, height: H, fps, duration: Math.round(duration * 1000) / 1000, size };
+  timing.write = since(tWrite);
+  timing.total = since(tStart);
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  for (const k of ["total", "prepare", "read", "draw", "encode", "audio", "write"] as const) timing[k] = r1(timing[k]);
+  console.info("[export] where the time went (s):", JSON.stringify(timing));
+  return { file: outKey, width: W, height: H, fps, duration: Math.round(duration * 1000) / 1000, size, timing };
 }
 
 async function encodeAudio(mix: AudioBuffer, cfg: AudioEncoderConfig, kind: "aac" | "opus", mux: Mp4Writer) {

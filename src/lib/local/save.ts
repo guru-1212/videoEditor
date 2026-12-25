@@ -6,7 +6,8 @@
 import { androidBridge } from "./mode";
 import { readFile, prepareUrls, urlFor } from "./opfs";
 
-const CHUNK = 512 * 1024;
+// Bigger pieces mean fewer trips through the app bridge (each one has a fixed cost).
+const CHUNK = 2 * 1024 * 1024;
 
 function base64(bytes: Uint8Array): string {
   let s = "";

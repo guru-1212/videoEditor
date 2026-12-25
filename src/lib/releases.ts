@@ -18,6 +18,44 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.53",
+    title: "Faster exports of 4K videos, and a report of where the time went",
+    items: [
+      {
+        id: "53-ready-copies",
+        title: "Ready copies of 4K videos (Settings › Fast export)",
+        what: "A 4K video (from a pro camera, say) gets a 1440p copy in the phone's memory, made in the background after you add it. The export reads the copy instead of the big file, which is most of the work of exporting 4K, and a 1080p reel looks just as sharp. A clip that zooms in too far, or a 1440p export, still reads the original. Copies wait while an export runs, use about 100 MB per minute of video, and can be turned off (which deletes them) in Settings. Your original videos are never changed.",
+        test: [
+          "Add a 4K video, then open Settings › Fast export: it says “Making a ready copy…” and then “1 ready copy”.",
+          "Export a reel with that video and compare the time with an export from before the copy was ready.",
+          "Play the export: the same moments as before, upright, as sharp.",
+        ],
+        help: "fast-export",
+      },
+      {
+        id: "53-time-report",
+        title: "Where the time went (Export)",
+        what: "After an export, tap “Exported in … · where the time went” to see how long reading your videos, drawing the effects, the video encoder, the sound and writing the file each took, with a tip for the biggest one. Saving to the gallery shows how long it took too.",
+        test: ["Export any reel and open “where the time went” under the finished video.", "Tap Save to gallery: the message ends with how long it took."],
+        help: "fast-export",
+      },
+      {
+        id: "53-video-end",
+        title: "Clips that run to the end of a video export smoothly",
+        what: "When a clip reached the last second of its video, the export read that whole second again for every remaining frame, and with 4K footage two clips ending together could stop the app. The last frames are now kept and used straight away.",
+        test: ["Make a reel whose clips use the very end of a 4K video (Continue video does this) and export: it doesn't slow down or stop near the end."],
+        help: "fast-export",
+      },
+      {
+        id: "53-small-speedups",
+        title: "Quicker blur and gallery save",
+        what: "A strong Blur or Blur pulse layer is drawn at a quarter of the size and scaled up (it looks the same, for a fraction of the work), and saving to the gallery sends the video in bigger pieces.",
+        test: ["Add Effects › Blur the start and export: the blur looks as before."],
+        help: "fast-export",
+      },
+    ],
+  },
+  {
     version: "1.0.52",
     title: "AI editor: tell Claude what to change, and a Slow-mo travel template",
     items: [

@@ -352,6 +352,31 @@ function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number)
   return out;
 }
 
+/**
+ * The frame blurred by r px and zoomed by `scale` (to hide the soft border). A strong blur is drawn
+ * at a quarter of the size and scaled up: it looks the same and costs a fraction (the filter's
+ * work grows with the radius and the pixels).
+ */
+function drawBlurred(ctx: Ctx, env: RenderEnv, copy: Surface, r: number, scale: number, W: number, H: number) {
+  if (r < 8) {
+    drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale });
+    return;
+  }
+  const sm = smallSurface(env, W, H, 4);
+  const k = sm.width / W;
+  sm.ctx.save();
+  sm.ctx.clearRect(0, 0, sm.width, sm.height);
+  sm.ctx.filter = `blur(${(r * k).toFixed(2)}px)`;
+  sm.ctx.drawImage(copy.canvas, 0, 0, sm.width, sm.height);
+  sm.ctx.restore();
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(scale, scale);
+  ctx.drawImage(sm.canvas, 0, 0, sm.width, sm.height, -W / 2, -H / 2, W, H);
+  ctx.restore();
+}
+
 /** A soft glow just outside the person: the mask blurred small, coloured, drawn under the person. */
 function drawOutline(ctx: Ctx, mask: Surface, color: string, env: RenderEnv, W: number, H: number) {
   const sm = smallSurface(env, W, H, 4);
@@ -688,14 +713,14 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
     case "blurPulse": {
       const copy = snapshot(target, env);
       const r = Math.min(W, H) * 0.02 * k * decay;
-      if (r > 0.3) drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale: 1.02 });
+      if (r > 0.3) drawBlurred(ctx, env, copy, r, 1.02, W, H);
       break;
     }
     case "blur": {
       // Steady blur (no decay); the clip's fade in/out eases it on and off.
       const copy = snapshot(target, env);
       const r = Math.min(W, H) * 0.02 * k * lightEnvelope(clip, lt);
-      if (r > 0.3) drawSurface(ctx, copy, { filter: `blur(${r.toFixed(1)}px)`, scale: 1 + Math.min(0.06, (r / Math.min(W, H)) * 2) });
+      if (r > 0.3) drawBlurred(ctx, env, copy, r, 1 + Math.min(0.06, (r / Math.min(W, H)) * 2), W, H);
       break;
     }
     case "adjust": {

@@ -45,6 +45,18 @@ function trackOf(file: Blob) {
 
 const us = (sec: number) => Math.round(sec * 1e6);
 
+/**
+ * The end of a file: the decoder is told no more is coming and hands back all its last frames at
+ * once. Decoders take turns at that (it happens once per clip, so the wait is tiny), which keeps
+ * the number of big frames alive at one moment down.
+ */
+let flushing: Promise<unknown> = Promise.resolve();
+function oneFlushAtATime(flush: () => Promise<void>): Promise<void> {
+  const run = flushing.then(flush);
+  flushing = run.catch(() => undefined);
+  return run;
+}
+
 export class FastVideo {
   private decoder: VideoDecoder | null = null;
   private readonly read: ReadRange;
@@ -58,6 +70,7 @@ export class FastVideo {
   private failure: Error | null = null;
   private wake: (() => void) | null = null;
   private turned: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  private readonly ahead: number;
 
   private constructor(
     private readonly track: VideoTrack,
@@ -66,6 +79,8 @@ export class FastVideo {
   ) {
     this.read = blobReader(file);
     this.shown = track.samples.map((_, i) => i).sort((a, b) => track.samples[a].pts - track.samples[b].pts);
+    // How many frames to send the decoder ahead: fewer for 4K, where each one is big.
+    this.ahead = track.codedWidth * track.codedHeight > 2560 * 1440 ? 2 : 6;
   }
 
   /** A fast reader for this file, or null when the phone can't decode it this way. */
@@ -73,6 +88,11 @@ export class FastVideo {
     if (typeof VideoDecoder === "undefined" || typeof VideoFrame === "undefined") return null;
     const t = await trackOf(file);
     return t ? new FastVideo(t.track, t.config, file) : null;
+  }
+
+  /** When each frame is shown (source seconds), in order. */
+  get frameTimes(): number[] {
+    return this.shown.map((i) => this.track.samples[i].pts);
   }
 
   /** The frame shown at source time `t` (seconds), decoded and ready to draw. */
@@ -94,7 +114,10 @@ export class FastVideo {
     let key = want;
     while (key > 0 && !s[key].sync) key--;
     const behind = this.current && this.current.timestamp > wantUs;
-    if (!this.decoder || behind || this.next <= key || this.flushed) this.restart(key);
+    // At the end of the file the decoder has been flushed: the last frames are all waiting in
+    // `out`, so take them from there instead of decoding the whole last second again for each one.
+    const waiting = this.flushed && this.out.some((f) => f.timestamp === wantUs);
+    if (!this.decoder || behind || this.next <= key || (this.flushed && !waiting)) this.restart(key);
 
     let restarts = 0;
     for (let guard = 0; guard < 100_000; guard++) {
@@ -113,13 +136,13 @@ export class FastVideo {
         continue;
       }
       const dec = this.decoder!;
-      if (this.next < s.length && dec.decodeQueueSize < 6) {
+      if (this.next < s.length && dec.decodeQueueSize < this.ahead) {
         await this.feed(this.next++);
         continue;
       }
       if (this.next >= s.length && !this.flushed) {
         this.flushed = true;
-        await dec.flush();
+        await oneFlushAtATime(() => dec.flush());
         continue;
       }
       if (this.flushed) return this.current ? this.frame(this.current) : null;

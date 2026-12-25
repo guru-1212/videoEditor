@@ -556,7 +556,13 @@ export interface Asset {
     filmstrip?: string;
     wav?: string;
     waveform?: string;
+    /** Phone build: a 1440p copy of a bigger video, which the export reads when it's sharp enough. */
+    ready?: string;
   };
+  /** Size of the ready copy (files.ready). */
+  ready?: { width: number; height: number; bytes: number };
+  /** Why making the ready copy failed (it isn't tried again; the export reads the original). */
+  readyFailed?: string;
   filmstripFrames?: number;
   score?: AssetScore;
   highlights?: VideoHighlights;

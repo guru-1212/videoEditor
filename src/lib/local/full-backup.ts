@@ -9,6 +9,7 @@
  */
 import { buildTar, readTar } from "./backup";
 import { readJson, writeFile, writeJson } from "./opfs";
+import { READY_FILE } from "./ready-copy";
 
 export const FULL_MANIFEST = "reel-studio-everything.json";
 const FORMAT = "reel-studio-everything";
@@ -37,6 +38,8 @@ async function storedFiles(): Promise<{ name: string; data: Blob }[]> {
   const walk = async (d: Dir, path: string[]) => {
     for await (const [name, h] of d.entries()) {
       if (!SAFE_PART.test(name) || (!path.length && SKIP.has(name))) continue;
+      // Ready copies are made again from the originals after a restore: no need to carry them.
+      if (path[0] === "assets" && name === READY_FILE) continue;
       if (h.kind === "directory") await walk(h as Dir, [...path, name]);
       else out.push({ name: [...path, name].join("/"), data: await (h as FileSystemFileHandle).getFile() });
     }
