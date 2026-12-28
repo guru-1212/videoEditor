@@ -12,6 +12,7 @@ import { frameSize } from "@/lib/engine/types";
 import { browserFactory } from "@/lib/client/preview";
 import { loadSegmenter, MaskCache } from "@/lib/client/segmenter";
 import { clipNeedsMask, projectNeedsMask } from "@/lib/engine/cutout";
+import { levelTimes, quietParts, songLevel } from "@/lib/engine/duck";
 import { closeVideo, decodeAudio, openVideo, seekVideo, waitEvent } from "./media";
 import { FastVideo, type FastFrame } from "./fast-video";
 import { Mp4Writer } from "./mp4";
@@ -98,6 +99,7 @@ function trackOk(project: Project, id: string) {
 async function mixAudio(project: Project, assets: Record<string, Asset>, total: number, master: number, signal: AbortSignal): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(total * AUDIO_RATE)), AUDIO_RATE);
   const decoded = new Map<string, AudioBuffer | null>();
+  const quiet = quietParts(project.clips);
   for (const c of project.clips) {
     if (signal.aborted) throw new Cancelled();
     if (!c.assetId || !trackOk(project, c.trackId) || c.volume <= 0.001 || c.start >= total) continue;
@@ -106,11 +108,14 @@ async function mixAudio(project: Project, assets: Record<string, Asset>, total: 
     const isMusic = c.type === "audio" && a.kind === "audio";
     const isVideoSound = c.type === "media" && a.kind === "video" && a.hasAudio;
     if (!isMusic && !isVideoSound) continue;
-    if (!decoded.has(a.id)) {
-      const f = await readFile(a.files.original);
-      decoded.set(a.id, f ? await decodeAudio(f, AUDIO_RATE).catch(() => null) : null);
+    // A talk with its cleaned sound; the video's own when that file is gone.
+    const voice = isVideoSound && c.voice ? a.files.voice : undefined;
+    const from = voice ?? a.files.original;
+    if (!decoded.has(from)) {
+      const f = (await readFile(from)) ?? (voice ? await readFile(a.files.original) : null);
+      decoded.set(from, f ? await decodeAudio(f, AUDIO_RATE).catch(() => null) : null);
     }
-    const buf = decoded.get(a.id);
+    const buf = decoded.get(from);
     if (!buf) continue;
     const dur = Math.min(c.duration, total - c.start);
     const srcDur = Math.max(0.01, sourceTimeAt(c, dur) - c.sourceIn);
@@ -119,11 +124,21 @@ async function mixAudio(project: Project, assets: Record<string, Asset>, total: 
     src.playbackRate.value = c.speed;
     const g = ctx.createGain();
     const vol = c.volume * master;
-    g.gain.setValueAtTime(c.fadeIn > 0 ? 0 : vol, c.start);
-    if (c.fadeIn > 0) g.gain.linearRampToValueAtTime(vol, c.start + c.fadeIn);
-    if (c.fadeOut > 0) {
-      g.gain.setValueAtTime(vol, Math.max(c.start, c.start + dur - c.fadeOut));
-      g.gain.linearRampToValueAtTime(0, c.start + dur);
+    const turns = isMusic ? levelTimes(quiet, c.start, c.start + dur) : [];
+    if (turns.length) {
+      // The song under a clip that lowers it: its fades and that, from point to point.
+      const fade = (t: number) => Math.min(1, c.fadeIn > 0 ? (t - c.start) / c.fadeIn : 1, c.fadeOut > 0 ? (c.start + dur - t) / c.fadeOut : 1);
+      const at = (t: number) => vol * Math.max(0, fade(t)) * songLevel(quiet, t);
+      const points = [...turns, ...(c.fadeIn > 0 ? [c.start + c.fadeIn] : []), ...(c.fadeOut > 0 ? [c.start + dur - c.fadeOut] : []), c.start + dur];
+      g.gain.setValueAtTime(at(c.start), c.start);
+      for (const t of points.filter((t) => t > c.start).sort((x, y) => x - y)) g.gain.linearRampToValueAtTime(at(t), t);
+    } else {
+      g.gain.setValueAtTime(c.fadeIn > 0 ? 0 : vol, c.start);
+      if (c.fadeIn > 0) g.gain.linearRampToValueAtTime(vol, c.start + c.fadeIn);
+      if (c.fadeOut > 0) {
+        g.gain.setValueAtTime(vol, Math.max(c.start, c.start + dur - c.fadeOut));
+        g.gain.linearRampToValueAtTime(0, c.start + dur);
+      }
     }
     src.connect(g).connect(ctx.destination);
     src.start(c.start, c.sourceIn, srcDur);

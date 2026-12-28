@@ -468,10 +468,14 @@ export interface Clip {
   cutout?: CutoutSpec | null;
   /** "Ask ChatGPT" reels: which part of the format this clip is (missing = the workout, or the user's own). */
   ask?: AskPart;
+  /** Plays the cleaned sound of its video (files.voice) instead of the video's own. */
+  voice?: boolean;
+  /** While this clip plays the song is this loud (0..1; missing = as set). */
+  duck?: number;
 }
 
 /** The parts of an "Ask ChatGPT" reel that the template adds around the workout. */
-export type AskPart = "hook" | "chat" | "list" | "name" | "end";
+export type AskPart = "hook" | "chat" | "list" | "name" | "end" | "react";
 
 /** One line of the workout ChatGPT gave: "Shoulder press", "4×10". */
 export interface AskExercise {
@@ -488,15 +492,7 @@ export interface AskSetup {
   showDay: boolean;
   /** Start with a second of the hardest lift. */
   hook: boolean;
-  chat: {
-    assetId: string;
-    cut?: MediaCut;
-    frame?: MediaFrame;
-    /** Cut out the silent gaps. */
-    tight: boolean;
-    /** Where someone talks, in the video's seconds (missing = not listened to yet). */
-    talk?: [number, number][];
-  } | null;
+  chat: TalkVideo | null;
   /** ChatGPT's answer as pasted. */
   answer: string;
   listTitle: string;
@@ -504,6 +500,44 @@ export interface AskSetup {
   /** The user's own picture of the list, shown instead of the card. */
   listImage?: string | null;
   endText: string;
+  /** Set for a "Challenge" reel: one challenge instead of a list of exercises. */
+  challenge?: ChallengeSetup;
+  /** Challenge: ChatGPT's reaction to the result, at the end. */
+  react?: TalkVideo | null;
+}
+
+/** A video of someone talking with ChatGPT. */
+export interface TalkVideo {
+  assetId: string;
+  cut?: MediaCut;
+  frame?: MediaFrame;
+  /** Cut out the silent gaps. */
+  tight: boolean;
+  /** Where someone talks, in the video's seconds (missing = not listened to yet). */
+  talk?: [number, number][];
+  /** Use the cleaned sound (less noise, clearer, both voices as loud). */
+  clean?: boolean;
+}
+
+/** The words and the outcome of a "Challenge" reel. The first of the project's media is the video of the whole challenge. */
+export interface ChallengeSetup {
+  workout: string;
+  hookText: string;
+  /** "50 squats in 2 minutes". */
+  title: string;
+  /** "50 reps", "60 seconds", "100 kg". */
+  target: string;
+  time: string;
+  /** What is shown when it worked out, and when it didn't. */
+  pass: string;
+  fail: string;
+  result: "pass" | "fail";
+  /** What is counted on the video. */
+  count: "reps" | "timer" | "none";
+  /** When each rep was done, in the challenge video's seconds. */
+  taps: number[];
+  /** From here on (the video's seconds) the challenge plays uncut; missing = its last seconds. */
+  finish?: number;
 }
 
 export interface ChromaSpec {
@@ -594,6 +628,8 @@ export interface Asset {
     filmstrip?: string;
     wav?: string;
     waveform?: string;
+    /** Phone build: the cleaned sound of a talking video (see lib/local/voice). */
+    voice?: string;
     /** Phone build: a 1440p copy of a bigger video, which the export reads when it's sharp enough. */
     ready?: string;
   };

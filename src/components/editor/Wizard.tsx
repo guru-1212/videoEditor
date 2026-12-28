@@ -30,6 +30,8 @@ import { FilterPreview } from "./FilterPreview";
 import { StepBeatFx } from "./BeatFxStep";
 import { LOOKS } from "@/lib/engine/looks";
 import { rememberAsk } from "@/lib/client/ask-prefs";
+import { challengeVideo } from "@/lib/engine/challenge";
+import { StepChallenge, StepCount, StepReaction } from "./ChallengeSteps";
 import { validCut } from "@/lib/engine/cuts";
 import type { Project } from "@/lib/engine/types";
 import { StepChat, StepClips, StepList, StepSongLook } from "./AskSteps";
@@ -55,7 +57,7 @@ let straightToTimeline = false;
  */
 type StepName =
   | "Name" | "Music" | "Beats" | "Media" | "Cut" | "Order" | "Steady" | "Filter" | "Beat FX" | "Style" | "Text" | "Details" | "Words" | "Generate" | "Done"
-  | "Chat" | "List" | "Clips" | "Song & look";
+  | "Chat" | "List" | "Clips" | "Song & look" | "Challenge" | "Count" | "Reaction";
 type Step = { id: number; name: StepName };
 const STEPS: Step[] = [
   { id: 0, name: "Name" },
@@ -84,10 +86,22 @@ const ASK_STEPS: Step[] = [
   { id: 6, name: "Generate" },
   { id: 7, name: "Done" },
 ];
+/** A "Challenge" reel: the same way with its own words, the counting and the reaction. */
+const CHALLENGE_STEPS: Step[] = [
+  { id: 15, name: "Chat" },
+  { id: 19, name: "Challenge" },
+  { id: 17, name: "Clips" },
+  { id: 14, name: "Cut" },
+  { id: 20, name: "Count" },
+  { id: 21, name: "Reaction" },
+  { id: 18, name: "Song & look" },
+  { id: 6, name: "Generate" },
+  { id: 7, name: "Done" },
+];
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Pick<Project, "ask">) => (p.ask ? ASK_STEPS : STEPS);
+const flowOf = (p: Pick<Project, "ask">) => (p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const i = flow.findIndex((s) => s.id === p.wizardStep);
@@ -124,14 +138,15 @@ export function Wizard() {
             <Sparkles size={16} className="shrink-0 text-accent-2" />
             <span className="hidden shrink-0 whitespace-nowrap text-sm font-semibold sm:inline">Create your reel</span>
             {/* Wraps onto more lines instead of hiding the last steps off the edge. */}
-            <ol className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-1 gap-y-1.5" data-wizard-steps>
+            <ol className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-[3px] gap-y-1.5 sm:gap-x-1" data-wizard-steps>
               {flow.map(({ name: s }, i) => (
                 <li key={s} className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => i <= step && setStep(i)}
                     className={cn(
-                      "flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[10px] font-medium transition-colors",
+                      "flex h-6 items-center gap-1 whitespace-nowrap rounded-full text-[10px] font-medium transition-colors",
+                      i === step ? "px-2" : "px-1.5 sm:px-2",
                       i === step ? "bg-accent text-white" : i < step ? "bg-accent-soft text-accent-2 hover:bg-accent/30" : "bg-panel-3 text-faint",
                     )}
                   >
@@ -154,6 +169,9 @@ export function Wizard() {
             {cur === "Media" && <StepMedia />}
             {cur === "Chat" && <StepChat />}
             {cur === "List" && <StepList />}
+            {cur === "Challenge" && <StepChallenge />}
+            {cur === "Count" && <StepCount />}
+            {cur === "Reaction" && <StepReaction />}
             {cur === "Clips" && <StepClips />}
             {cur === "Song & look" && <StepSongLook />}
             {cur === "Cut" && <StepCut />}
@@ -211,11 +229,18 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
     hint = "Getting your clips ready…";
   }
   const chat = project.ask?.chat ? assets[project.ask.chat.assetId] : undefined;
-  if (cur === "Chat" && !project.ask?.chat) hint = "No video? The reel then starts with the list";
-  if (cur === "Chat" && chat?.status === "processing") {
+  if (cur === "Chat" && !project.ask?.chat) hint = `No video? The reel then starts with the ${project.ask?.challenge ? "challenge" : "list"}`;
+  const react = project.ask?.react ? assets[project.ask.react.assetId] : undefined;
+  if ((cur === "Chat" && chat?.status === "processing") || (cur === "Reaction" && react?.status === "processing")) {
     canNext = false;
     hint = "Getting the video ready…";
   }
+  if (cur === "Clips" && project.ask?.challenge && readyMedia > 0 && !processing && !challengeVideo(project.media, assets)) {
+    canNext = false;
+    hint = "Add the video of the challenge";
+  }
+  if (cur === "Challenge" && !project.ask?.challenge?.title.trim()) hint = "No challenge text: the reel has no card";
+  if (cur === "Count") hint = project.ask?.challenge?.result === "fail" ? "Result: failed" : "Result: passed";
   if (cur === "Cut" && videos > 1) hint = `Video ${cutAt + 1} of ${videos}`;
   if (cur === "Song & look" && !project.audioAssetId) hint = "No song: the clips change on a steady beat";
   if (step >= at("Generate")) return null;
@@ -936,7 +961,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
+          {project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">

@@ -24,6 +24,7 @@ export function VideoCutter({
   ratio,
   width,
   sound,
+  voice,
   onCut,
   onFrame,
 }: {
@@ -35,6 +36,8 @@ export function VideoCutter({
   width: number;
   /** Start with the sound on (the talk with ChatGPT). */
   sound?: boolean;
+  /** Heard instead of the video's own sound (the cleaned voice). */
+  voice?: string;
   onCut: (c: MediaCut) => void;
   onFrame: (f: MediaFrame | undefined) => void;
 }) {
@@ -43,6 +46,8 @@ export function VideoCutter({
   const video = useRef<HTMLVideoElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const src = useFileUrl(asset.files.preview ?? asset.files.original);
+  const voiceSrc = useFileUrl(voice);
+  const talk = useRef<HTMLAudioElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const [drag, setDrag] = useState<MediaCut | null>(null);
   const [move, setMove] = useState<MediaFrame | null>(null);
@@ -68,6 +73,14 @@ export function VideoCutter({
       if (!dragging.current && !v.seeking && v.readyState >= 1 && (v.currentTime >= b - 0.02 || v.currentTime < a - 0.15 || v.ended)) {
         v.currentTime = a;
         if (v.ended) void v.play().catch(() => {});
+      }
+      const s = talk.current;
+      if (s) {
+        if (v.paused || v.seeking) s.pause();
+        else {
+          if (Math.abs(s.currentTime - v.currentTime) > 0.15) s.currentTime = v.currentTime;
+          if (s.paused) void s.play().catch(() => {});
+        }
       }
       if (line.current) line.current.style.left = `${clamp(v.currentTime / D, 0, 1) * 100}%`;
     };
@@ -199,7 +212,7 @@ export function VideoCutter({
             ref={video}
             src={src || undefined}
             poster={asset.files.thumb ? fileUrl(asset.files.thumb) : undefined}
-            muted={!loud}
+            muted={!loud || !!voiceSrc}
             playsInline
             autoPlay={!sound}
             preload="auto"
@@ -209,6 +222,7 @@ export function VideoCutter({
             className="pointer-events-none absolute left-1/2 top-1/2 max-w-none object-cover"
             style={{ width: w, height: h, transform: `translate(-50%, -50%) translate(${place.x * width}px, ${place.y * height}px) scale(${place.zoom})` }}
           />
+          {voiceSrc && <audio key={voiceSrc} ref={talk} src={voiceSrc} muted={!loud} preload="auto" data-clean-voice />}
           {move && (
             <span className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
               {Array.from({ length: 9 }, (_, i) => (

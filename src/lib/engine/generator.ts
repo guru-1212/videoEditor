@@ -12,7 +12,8 @@
  * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
  * independent streams keep regenerating one aspect from disturbing the others.
  */
-import { EXERCISE_SECONDS, generateAsk, withSuggestedCuts } from "./ask";
+import { challengePlan, EXERCISE_SECONDS, generateAsk, withSuggestedCuts } from "./ask";
+import { challengeVideo, CLOSEUP_SECONDS } from "./challenge";
 import { applyFrames, cutView, suggestCut } from "./cuts";
 import { findBuildUps, type BuildUp } from "./buildups";
 import { SURE, type CamShot } from "./camera-motion";
@@ -223,7 +224,14 @@ function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, sam
  * by the same seed). The Beat FX step's preview plays exactly this part, so its hits match the reel.
  */
 export function plannedSongWindow(project: Project, assets: Record<string, Asset>, seed = project.style.seed): { start: number; end: number } {
-  if (project.ask) project = { ...project, media: askMedia(project, assets), style: { ...project.style, orderMode: "continue" } };
+  if (project.ask) {
+    project = { ...project, media: askMedia(project, assets), style: { ...project.style, orderMode: "continue" } };
+    const plan = challengePlan(project, assets);
+    if (plan) {
+      project = { ...project, media: plan.media };
+      assets = plan.assets;
+    }
+  }
   assets = cutView(project.media, assets)?.assets ?? assets;
   const a = project.analysis;
   if (!a || !project.audioAssetId) return { start: 0, end: 0 };
@@ -1981,7 +1989,10 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
 
 /** The workout's videos, each with the part that plays: the user's cut, or the suggested one. */
 function askMedia(project: Project, assets: Record<string, Asset>) {
-  return withSuggestedCuts(project.media, assets, (a) => suggestCut(a, EXERCISE_SECONDS));
+  const ch = project.ask?.challenge;
+  // The challenge itself is used whole: its last seconds matter most.
+  const whole = ch && challengeVideo(project.media, assets)?.asset.id;
+  return withSuggestedCuts(project.media, assets, (a) => (a.id === whole ? { in: 0, out: a.duration! } : suggestCut(a, ch ? CLOSEUP_SECONDS : EXERCISE_SECONDS)));
 }
 
 /** Generate with every video limited to the part picked in the Cut step (see cuts.ts), framed as the user placed it. */

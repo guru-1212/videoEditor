@@ -184,3 +184,15 @@ single Docker image in `Dockerfile` (web + worker + Python analyzer). Hugging Fa
 for Docker Spaces; GitHub Codespaces (`.devcontainer/`) works for testing, and any VM with
 Docker (e.g. Oracle Cloud Always Free, which also keeps files) for a permanent URL. Set `APP_PASSWORD` on any public URL. See the README for the exact steps.
 Running locally stays the fastest and has no limits.
+
+## ChatGPT challenge reels and clean voices (December 2026)
+
+- [x] Challenge reels (`Project.ask.challenge`, `src/lib/engine/challenge.ts`): hook, talk, card, beat
+      cuts of one long video with a rep counter, the last reps uncut with the song low, the result,
+      then ChatGPT's reaction without the song. The words come from a pasted answer
+      (`challenge-text.ts`).
+- [x] Clean voices (`src/lib/local/voice/`): less noise, clearer, both voices as loud. Saved as a
+      separate sound file; the video itself is not changed.
+- [x] `Clip.duck` (`src/lib/engine/duck.ts`): the song goes low under a clip, in the preview and in
+      both exports.
+- [ ] Try it on a phone with a real talk recorded near a gym.

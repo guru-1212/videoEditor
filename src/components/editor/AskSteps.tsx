@@ -1,18 +1,14 @@
 "use client";
-/** The steps of an "Ask ChatGPT" reel: Chat → List → Clips → Cut → Song & look (then Generate). */
-import { ArrowDown, ArrowUp, Check, Dumbbell, FolderOpen, ImagePlus, ListChecks, Loader2, MessageCircle, Music4, Plus, Star, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { hearTalk } from "@/lib/client/captions";
+/** The steps of an "Ask ChatGPT" reel: Chat → List → Clips → Cut → Song & look (then Generate). A "Challenge" reel shares some of them. */
+import { ArrowDown, ArrowUp, Check, Dumbbell, FolderOpen, ImagePlus, ListChecks, MessageCircle, Music4, Plus, Star, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { fileUrl } from "@/lib/client/api";
-import { useMediaQuery } from "@/lib/client/media-query";
 import { useEditor } from "@/lib/editor/store";
 import { LONG_CHAT } from "@/lib/engine/ask";
 import { RECIPE_PRESETS } from "@/lib/engine/beat-recipe";
-import { validCut } from "@/lib/engine/cuts";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
-import { chatLength, chatPieces } from "@/lib/engine/talk";
 import { MAX_EXERCISES, parseWorkout } from "@/lib/engine/workout-text";
-import { ASPECT_RATIOS, type AskSetup, type Asset } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type AskSetup } from "@/lib/engine/types";
 import { AssetTile } from "@/components/library/AssetTile";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, NumberInput, Segmented, Select, TextInput, Toggle } from "@/components/ui";
@@ -21,7 +17,7 @@ import { LookGrid } from "./Inspector";
 import { SONG_PARTS } from "./LeftPanel";
 import { removeFromReel } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
-import { VideoCutter } from "./VideoCutter";
+import { TalkVideoTool } from "./TalkVideoTool";
 import { Hero, Uploads } from "./WizardParts";
 
 const S = () => useEditor.getState();
@@ -32,114 +28,21 @@ const useAsk = () => useEditor((s) => s.project!.ask!);
 /* Chat                                                                */
 /* ------------------------------------------------------------------ */
 
-/** Videos being listened to, so opening the step again doesn't start a second time. */
-const listening = new Set<string>();
-
-async function listen(asset: Asset) {
-  if (listening.has(asset.id)) return;
-  listening.add(asset.id);
-  let talk: [number, number][] = [];
-  try {
-    talk = await hearTalk(asset);
-  } catch {
-    S().notify("Couldn't listen to this video, so its silent gaps stay.", "info");
-  } finally {
-    listening.delete(asset.id);
-  }
-  const chat = S().project?.ask?.chat;
-  if (chat?.assetId !== asset.id) return;
-  const first = !chat.cut && talk.length ? { in: talk[0][0], out: talk[talk.length - 1][1] } : undefined;
-  S().update(
-    (d) => {
-      const c = d.ask?.chat;
-      if (!c) return;
-      c.talk = talk;
-      if (first) c.cut = first; // from the first word to the last
-    },
-    { history: false },
-  );
-}
-
 export function StepChat() {
-  const project = useEditor((s) => s.project)!;
-  const assets = useEditor((s) => s.assets);
   const ask = useAsk();
-  const narrow = useMediaQuery("(max-width: 639px)");
-  const chat = ask.chat;
-  const asset = chat ? assets[chat.assetId] : undefined;
-  const ready = asset?.status === "ready";
-  const talk = chat?.talk;
-  useEffect(() => {
-    if (ready && !talk && asset.hasAudio !== false) void listen(asset);
-  }, [ready, talk, asset]);
-
-  const pick = async (files: File[]) => {
-    const [a] = await S().upload(files.slice(0, 1), { addToProject: false });
-    if (!a) return;
-    if (a.kind !== "video") return S().notify("The talk with ChatGPT has to be a video.", "error");
-    setAsk((x) => void (x.chat = { assetId: a.id, tight: true }));
-  };
-  const long = chat && ready ? chatLength(chatPieces(chat, asset)) : 0;
-  const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
-  const drop = (
-    <DropZone
-      onFiles={(f) => void pick(f)}
-      accept={ACCEPT.media}
-      multiple={false}
-      compact={!!asset}
-      title={asset ? "Use a different video" : "Add the ChatGPT video"}
-      hint={asset ? undefined : `${FORMATS.video.label}. Ask it to answer in one short line.`}
-    />
-  );
+  const ch = !!ask.challenge;
   return (
     <>
       <Hero
         icon={<MessageCircle size={20} />}
-        small={!!asset}
-        title="Your talk with ChatGPT"
-        text="Add the video where you ask ChatGPT for today’s workout. It opens the reel with your voices only: the song starts later, with the workout."
+        small={!!ask.chat}
+        title={ch ? "ChatGPT dares you" : "Your talk with ChatGPT"}
+        text={ch ? "Add the video where ChatGPT gives you the challenge. Only your voices are heard: the song starts later, with the challenge." : "Add the video where you ask ChatGPT for today’s workout. It opens the reel with your voices only: the song starts later, with the workout."}
       />
       <div className="space-y-4" data-ask-chat>
-        {!asset && drop}
-        <Uploads />
-        {asset && !ready && (
-          <p className="flex items-center gap-2 text-sm text-muted">
-            {asset.status === "error" ? (asset.error ?? "This video couldn’t be read.") : <><Loader2 size={15} className="animate-spin text-accent-2" /> Getting the video ready…</>}
-          </p>
-        )}
-        {chat && ready && (
-          <>
-            <VideoCutter
-              key={asset.id}
-              asset={asset}
-              cut={validCut(chat.cut, asset) ?? { in: 0, out: asset.duration ?? 0 }}
-              frame={chat.frame}
-              ratio={w / h}
-              width={Math.round((narrow ? 150 : 210) * Math.min(1.3, Math.max(1, w / h)))}
-              sound
-              onCut={(c) => setAsk((x) => void (x.chat!.cut = c))}
-              onFrame={(f) => setAsk((x) => void (x.chat!.frame = f))}
-            />
-            <div className="space-y-2.5 rounded-xl border border-line bg-panel-2 p-3 text-sm">
-              {asset.hasAudio === false ? (
-                <p className="text-warn">This video has no sound, so nobody will hear the talk. If it is a screen recording, record it again with sound.</p>
-              ) : talk ? (
-                <Toggle label="Cut out the silent gaps" checked={chat.tight} onChange={(v) => setAsk((x) => void (x.chat!.tight = v))} />
-              ) : (
-                <p className="flex items-center gap-2 text-muted">
-                  <Loader2 size={15} className="animate-spin text-accent-2" /> Finding where you talk…
-                </p>
-              )}
-              <p className="text-xs text-muted" data-chat-length>
-                In the reel: <b className="text-fg">{long.toFixed(1)} s</b>
-                {long > LONG_CHAT && <span className="text-warn"> · long for a start: about 8 s keeps people watching</span>}
-              </p>
-            </div>
-          </>
-        )}
-        {asset && drop}
+        <TalkVideoTool which="chat" title="Add the ChatGPT video" hint="Ask it to answer in one short line." long={{ over: LONG_CHAT, text: "long for a start: about 8 s keeps people watching" }} />
         <div className="grid max-w-lg gap-3 rounded-xl border border-line bg-panel-2 p-3">
-          <Toggle label="Start with 1 second of your hardest lift" checked={ask.hook} onChange={(v) => setAsk((x) => void (x.hook = v))} />
+          <Toggle label={ch ? "Start with your hardest moment" : "Start with 1 second of your hardest lift"} checked={ask.hook} onChange={(v) => setAsk((x) => void (x.hook = v))} />
           <div className="flex items-center justify-between gap-3">
             <Toggle label="Show the day" checked={ask.showDay} onChange={(v) => setAsk((x) => void (x.showDay = v))} />
             {ask.showDay && (
@@ -248,8 +151,9 @@ export function StepClips() {
   const assets = useEditor((s) => s.assets);
   const ask = useAsk();
   const items = project.media.filter((m) => assets[m.assetId]);
-  const n = ask.exercises.length;
-  const library = Object.values(assets).filter((a) => a.kind === "video" && a.status === "ready" && a.id !== ask.chat?.assetId && !project.media.some((m) => m.assetId === a.id));
+  const ch = !!ask.challenge;
+  const n = ch ? 0 : ask.exercises.length;
+  const library = Object.values(assets).filter((a) => a.kind === "video" && a.status === "ready" && a.id !== ask.chat?.assetId && a.id !== ask.react?.assetId && !project.media.some((m) => m.assetId === a.id));
   const [showLib, setShowLib] = useState(false);
   const move = (id: string, by: number) =>
     S().update((d) => {
@@ -265,9 +169,9 @@ export function StepClips() {
     });
   return (
     <>
-      <Hero icon={<Dumbbell size={20} />} title="Your gym clips" text="Add one video per exercise. Put them in the same order as the list, so each clip gets the right name." />
+      <Hero icon={<Dumbbell size={20} />} title={ch ? "Your challenge videos" : "Your gym clips"} text={ch ? "First the video of the whole challenge, start to finish. Then, if you have them, 2 or 3 close-ups: your face, the grip, the weights." : "Add one video per exercise. Put them in the same order as the list, so each clip gets the right name."} />
       <div data-ask-clips>
-        <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.media} compact={items.length > 0} title={items.length ? "Add more clips" : "Add your exercise videos"} hint={items.length ? undefined : "You can pick them all at once"} />
+        <DropZone onFiles={(f) => void S().upload(f)} accept={ACCEPT.media} compact={items.length > 0} title={ch ? (items.length ? "Add close-ups" : "Add the challenge video") : items.length ? "Add more clips" : "Add your exercise videos"} hint={items.length ? undefined : ch ? "One long video without a stop is the proof" : "You can pick them all at once"} />
         <Uploads />
         {library.length > 0 && (
           <Button variant="ghost" size="sm" className="mt-3" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>
@@ -298,13 +202,13 @@ export function StepClips() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">
-                    {i + 1}. {e?.name || "No name"}
+                    {ch ? (i === 0 ? "The whole challenge" : `Close-up ${i}`) : `${i + 1}. ${e?.name || "No name"}`}
                   </span>
                   <span className={cn("block truncate text-[11px]", a.status === "error" ? "text-bad" : "text-muted")}>
                     {a.status === "processing" ? "Getting it ready…" : a.status === "error" ? (a.error ?? "Couldn’t be read") : `${a.name}${a.duration ? ` · ${formatTime(a.duration)}` : ""}`}
                   </span>
                 </span>
-                {ask.hook && a.kind === "video" && (
+                {!ch && ask.hook && a.kind === "video" && (
                   <IconButton label="Open the reel with this lift" active={!!m.star} onClick={() => star(m.assetId)}>
                     <Star size={15} fill={m.star ? "currentColor" : "none"} />
                   </IconButton>
@@ -322,7 +226,8 @@ export function StepClips() {
             );
           })}
         </ol>
-        {ask.hook && items.length > 1 && <p className="mt-2 text-xs text-faint">Tap ☆ on the hardest lift to open the reel with it. Without a star the app picks a moment.</p>}
+        {ch && items.length > 1 && <p className="mt-2 text-xs text-faint">The first one has to be the whole challenge. Use the arrows to change the order.</p>}
+        {!ch && ask.hook && items.length > 1 && <p className="mt-2 text-xs text-faint">Tap ☆ on the hardest lift to open the reel with it. Without a star the app picks a moment.</p>}
       </div>
     </>
   );
@@ -347,7 +252,7 @@ export function StepSongLook() {
   const fxOptions = [{ value: "auto", label: "Auto" }, ...RECIPE_PRESETS.map((p) => ({ value: p.id, label: p.label })), ...(RECIPE_PRESETS.some((p) => p.id === fx) || fx === "auto" ? [] : [{ value: fx, label: "Your own" }])];
   return (
     <>
-      <Hero icon={<Music4 size={20} />} title="Song and look" text="The song starts when the workout starts. Your choices here are kept for tomorrow’s reel." />
+      <Hero icon={<Music4 size={20} />} title="Song and look" text={`The song starts when the ${project.ask?.challenge ? "challenge" : "workout"} starts. Your choices here are kept for tomorrow’s reel.`} />
       <div className="max-w-2xl space-y-6" data-ask-song>
         <div className="space-y-3">
           {song && (

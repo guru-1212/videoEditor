@@ -8,17 +8,21 @@
  * something it is made from changed. Pure.
  */
 import type { GenerateOptions, GenerateResult } from "./generator";
+import { beatTimes, challengeVideo, counterParts, endingStart, FINISH_SONG, finishOf, lastPieces, newChallenge, planChallenge, realId, resultTime } from "./challenge";
 import { frameCrop, shownRatio, validCut, validFrame } from "./cuts";
 import { hasHighlights, windowStats } from "./highlights";
 import { makeClip, TRACK_IDS } from "./project";
 import { chatPieces } from "./talk";
+import { splitClip } from "./timeline-ops";
 import { BASE_TEXT } from "./text-templates";
-import { ASPECT_RATIOS, DEFAULT_COLOR, DEFAULT_TRANSFORM, type AskPart, type AskSetup, type Asset, type Clip, type CropSpec, type LookId, type MediaCut, type MediaItem, type Project, type TextSpec } from "./types";
+import { ASPECT_RATIOS, DEFAULT_COLOR, DEFAULT_TRANSFORM, type AskPart, type AskSetup, type Asset, type Clip, type CropSpec, type LookId, type MediaCut, type MediaItem, type Project, type TalkVideo, type TextSpec } from "./types";
 
 type Core = (project: Project, assets: Record<string, Asset>, opts: GenerateOptions) => GenerateResult;
 
 export const HOOK_SECONDS = 1;
 export const END_SECONDS = 2;
+const CHALLENGE_HOOK_SECONDS = 1.5;
+const CARD_SECONDS = 2.2;
 /** A cut the app suggests for a gym clip, and uses for one that wasn't cut (seconds). */
 export const EXERCISE_SECONDS = 5;
 /** Past this the talk makes a slow start: the app says so. */
@@ -42,6 +46,9 @@ export function newAsk(day = 1): AskSetup {
     endText: "What should ChatGPT give me tomorrow?",
   };
 }
+
+/** The setup of a "Challenge" reel (see challenge.ts). */
+export const newChallengeAsk = (day = 1): AskSetup => ({ ...newAsk(day), endText: "What challenge should ChatGPT give me next?", challenge: newChallenge(), react: null });
 
 /** Where the opening ends and the song starts, on the timeline as it is now (0 without an opening). */
 export function openingEnd(clips: Clip[]): number {
@@ -134,22 +141,34 @@ function buildOpening(project: Project, ask: AskSetup, assets: Record<string, As
     t = r3(t + duration);
   };
 
-  const hook = ask.hook ? pickHook(project.media, pool) : null;
+  const ch = ask.challenge;
+  const found = ch && challengeVideo(project.media, assets);
+  let hook: ReturnType<typeof pickHook> = null;
+  if (ask.hook && ch && found) {
+    // The hardest moment is in the last reps. What happens after them isn't given away.
+    const end = finishOf(ch, found.cut);
+    hook = pickHook([{ ...found.m, cut: { in: end.from, out: end.result } }], [found.asset]);
+  } else if (ask.hook) hook = pickHook(project.media, pool);
+  const hookSeconds = ch?.hookText ? CHALLENGE_HOOK_SECONDS : HOOK_SECONDS;
   if (hook) {
     const frame = project.media.find((m) => m.assetId === hook.asset.id)?.frame;
     // The clip's own sound: the weights and the breath, before any music.
-    main("hook", hook.asset, Math.min(HOOK_SECONDS, hook.asset.duration ?? HOOK_SECONDS), { sourceIn: hook.at, volume: hook.asset.hasAudio === false ? 0 : 1, look, crop: frameOf(hook.asset, frame, ratio) });
+    main("hook", hook.asset, Math.min(hookSeconds, (hook.asset.duration ?? Infinity) - hook.at), { sourceIn: hook.at, volume: hook.asset.hasAudio === false ? 0 : 1, look, crop: frameOf(hook.asset, frame, ratio) });
   }
 
-  const chat = ask.chat && assets[ask.chat.assetId];
-  if (ask.chat && chat?.status === "ready" && chat.kind === "video") {
-    const frame = frameOf(chat, ask.chat.frame, ratio);
-    chatPieces(ask.chat, chat).forEach(([a, b], i) => {
-      // Every other piece a little closer, so a cut-out pause looks meant instead of like a jump.
-      const z = i % 2 ? 1.08 : 1;
-      const crop: CropSpec | null = frame ? { ...frame, zoom: r3(frame.zoom * z) } : z > 1 ? { id: "frame", zoom: z, x: 0, y: 0 } : null;
-      main("chat", chat, b - a, { sourceIn: a, volume: 1, crop, fadeIn: 0 });
-    });
+  const talk = talkClips("chat", ask.chat, assets, ratio, t);
+  out.push(...talk);
+  if (talk.length) t = r3(talk[talk.length - 1].start + talk[talk.length - 1].duration);
+
+  if (ch) {
+    out.push(...challengeHook(ask, ratio, Math.max(hookSeconds, 1.2), t));
+    if (ch.title.trim()) {
+      const back = found?.asset;
+      if (back) main("list", back, CARD_SECONDS, { sourceIn: found.cut.in, color: { ...DEFAULT_COLOR, brightness: -0.5 }, transform: { ...DEFAULT_TRANSFORM, scaleX: 1.15, scaleY: 1.15, blur: 26 } });
+      else t = r3(t + CARD_SECONDS);
+      out.push(...cardText(ask, r3(t - CARD_SECONDS), CARD_SECONDS, ratio));
+    }
+    return out;
   }
 
   if (ask.showDay && ask.day > 0) {
@@ -170,6 +189,91 @@ function buildOpening(project: Project, ask: AskSetup, assets: Record<string, As
     out.push(...listText(ask, start, long, ratio));
   }
   return out;
+}
+
+/** The talking parts of a video, back to back from `at`, with the voices heard. */
+function talkClips(part: "chat" | "react", video: TalkVideo | null | undefined, assets: Record<string, Asset>, ratio: number, at: number): Clip[] {
+  const a = video && assets[video.assetId];
+  if (!video || a?.status !== "ready" || a.kind !== "video") return [];
+  const frame = frameOf(a, video.frame, ratio);
+  let t = at;
+  return chatPieces(video, a).map(([from, to], i) => {
+    // Every other piece a little closer, so a cut-out pause looks meant instead of like a jump.
+    const z = i % 2 ? 1.08 : 1;
+    const crop: CropSpec | null = frame ? { ...frame, zoom: r3(frame.zoom * z) } : z > 1 ? { id: "frame", zoom: z, x: 0, y: 0 } : null;
+    const c = makeClip({ trackId: TRACK_IDS.main, type: "media", assetId: a.id, start: r3(t), duration: r3(to - from), label: a.name, gen: { seed: "ask", slot: -1 }, ask: part, sourceIn: from, volume: 1, crop, fadeIn: 0, ...(video.clean && a.files.voice ? { voice: true } : {}) });
+    t = r3(t + c.duration);
+    return c;
+  });
+}
+
+/** Words on two lines of about the same length when they are long, so they can be big. */
+export function twoLines(words: string, most = 14): string {
+  const s = words.trim();
+  if (s.length <= most) return s;
+  const gaps = [...s.matchAll(/ /g)].map((m) => m.index);
+  if (!gaps.length) return s;
+  const at = gaps.reduce((a, b) => (Math.abs(b - s.length / 2) < Math.abs(a - s.length / 2) ? b : a));
+  return `${s.slice(0, at)}\n${s.slice(at + 1)}`;
+}
+
+/** Big words that fill the frame's width. */
+function bigText(part: AskPart, start: number, long: number, y: number, words: string, ratio: number, max: number, more: Partial<TextSpec> = {}): Clip {
+  const content = twoLines(words);
+  return textClip(part, start, long, 0, y, { content, font: "Anton", weight: 400, size: fitSize(Math.max(...content.split("\n").map((l) => l.length)), 0.5, 0.84, ratio, max), uppercase: true, letterSpacing: 0.01, animation: "pop", ...more });
+}
+
+function challengeHook(ask: AskSetup, ratio: number, long: number, until: number): Clip[] {
+  const words = ask.challenge!.hookText.trim();
+  const dur = until > 0 ? Math.min(long, until) : long;
+  const out: Clip[] = [];
+  if (ask.showDay && ask.day > 0) out.push(bigText("hook", 0, dur, words ? -0.35 : -0.24, `Day ${ask.day}`, ratio, words ? 0.05 : 0.1, { color: words ? ACCENT : "#ffffff" }));
+  if (words) out.push(bigText("hook", 0, dur, -0.215, words, ratio, 0.075));
+  return out;
+}
+
+/** The challenge on a card: whose day it is, what to do, and in how much time. */
+function cardText(ask: AskSetup, start: number, long: number, ratio: number): Clip[] {
+  const ch = ask.challenge!;
+  const over = [ask.showDay && ask.day > 0 ? `Day ${ask.day}` : "", ch.workout.trim()].filter(Boolean).join(" · ") || "The challenge";
+  const under = [ch.target.trim(), ch.time.trim()].filter((s) => s && !ch.title.toLowerCase().includes(s.toLowerCase())).join("  ·  ");
+  const out = [
+    textClip("list", start, long, 0, -0.17, { content: over, size: fitSize(over.length, 0.6, 0.8, ratio, 0.036), color: ACCENT, uppercase: true, letterSpacing: 0.04, animation: "fade" }),
+    bigText("list", start + 0.1, long - 0.1, -0.02, ch.title, ratio, 0.1),
+  ];
+  if (under) out.push(textClip("list", start + 0.35, long - 0.35, 0, 0.13, { content: under, size: fitSize(under.length, 0.6, 0.8, ratio, 0.042), animation: "slideUp" }));
+  return out;
+}
+
+/** Over the challenge: what it is, the counter, and how it ended. */
+function challengeText(ask: AskSetup, main: Clip[], assetId: string, cut: MediaCut, ratio: number): Clip[] {
+  const ch = ask.challenge!;
+  if (!main.length) return [];
+  const { result } = lastPieces(main);
+  const first = main[0].start;
+  const end = main[main.length - 1].start + main[main.length - 1].duration;
+  const until = result?.start ?? end;
+  const out: Clip[] = [];
+  if (ch.title.trim() && until - first > 0.5) {
+    out.push(textClip("name", first, until - first, 0, 0.215, { content: ch.title.trim(), font: "Anton", weight: 400, size: fitSize(ch.title.trim().length, 0.5, 0.82, ratio, 0.042), uppercase: true, letterSpacing: 0.01, animation: "fade" }));
+  }
+  for (const p of counterParts(ch, main, assetId, cut)) {
+    const long = p.end - p.start;
+    out.push(textClip("name", p.start, long, 0, -0.3, { content: p.text, font: "Anton", weight: 400, size: 0.075, color: ACCENT, letterSpacing: 0.02, animation: long > 0.45 && ch.count === "reps" ? "pop" : "none" }));
+  }
+  if (result) {
+    const won = ch.result === "pass";
+    const words = (won ? ch.pass : ch.fail).trim();
+    out.push(textClip("name", result.start, result.duration, 0, -0.04, { content: won ? "Passed" : "Failed", font: "Anton", weight: 400, size: 0.12, color: won ? "#22c55e" : "#ef4444", uppercase: true, letterSpacing: 0.02, animation: "pop" }));
+    if (words) out.push(bigText("name", result.start + 0.15, result.duration - 0.15, 0.09, words, ratio, 0.05));
+  }
+  return out;
+}
+
+/** The question over the reel's last seconds. */
+function endQuestion(ask: AskSetup, from: number, end: number): Clip[] {
+  const words = ask.endText.trim();
+  return words && end - from > 0.3 ? [textClip("end", from, end - from, 0, -0.2, { content: words, size: 0.038, color: "#111111", background: "#ffffff", shadow: false, animation: "pop" })] : [];
 }
 
 function listText(ask: AskSetup, start: number, long: number, ratio: number): Clip[] {
@@ -200,11 +304,9 @@ function workoutText(ask: AskSetup, main: Clip[], pool: Asset[], ratio: number):
     out.push(textClip("name", c.start, long, 0, 0.215, { content: e.name, font: "Anton", weight: 400, size: fitSize(e.name.length, 0.5, 0.82, ratio, 0.05), uppercase: true, letterSpacing: 0.01, animation: "pop" }));
   }
   const last = main[main.length - 1];
-  const words = ask.endText.trim();
-  if (last && words) {
+  if (last) {
     const end = last.start + last.duration;
-    const from = Math.max(main[0].start, end - END_SECONDS);
-    out.push(textClip("end", from, end - from, 0, -0.2, { content: words, size: 0.038, color: "#111111", background: "#ffffff", shadow: false, animation: "pop" }));
+    out.push(...endQuestion(ask, Math.max(main[0].start, end - END_SECONDS), end));
   }
   return out;
 }
@@ -242,21 +344,27 @@ export function generateAsk(project: Project, assets: Record<string, Asset>, opt
     const [a, b] = (opts.range ?? [was, Infinity]).map((t) => t - was);
     run = { ...opts, mode: "clips", reroll, clipIds: inside.filter((c) => main(c) && !c.locked && c.start < b && c.start + c.duration > a).map((c) => c.id) };
   }
+  const ch = ask.challenge;
+  const plan = ch && run.mode === "full" ? challengePlan(project, assets) : null;
   const res = core(
-    { ...project, ask: null, clips: inside, style: { ...project.style, orderMode: "continue", onePiece: true, textTemplate: "none", title: "" } },
-    assets,
+    { ...project, ...(plan ? { media: plan.media } : {}), ask: null, clips: inside, style: { ...project.style, orderMode: "continue", onePiece: true, textTemplate: "none", title: "" } },
+    plan?.assets ?? assets,
     run,
   );
+  if (plan) res.clips = finishChallenge(res.clips.map((c) => (c.assetId ? { ...c, assetId: realId(c.assetId) } : c)), ask, plan, beatTimes(project.beats, res.generation.songStart), opts.seed, !!ask.react);
   if (run.mode === "clips") return { ...res, clips: [...aside, ...mine, ...shift(res.clips, was)] };
 
   const look = res.generation.signature.look;
-  const key = JSON.stringify([{ ...ask, answer: "", endText: "" }, project.media.map((m) => [m.assetId, m.cut, m.frame, m.star, m.selected]), project.settings.aspectRatio]);
+  // The outcome and the reps only show on the workout, which is made anew anyway.
+  const words = { ...ask, answer: "", endText: "", ...(ch ? { challenge: { ...ch, pass: "", fail: "", result: "", taps: [] } } : {}) };
+  const key = JSON.stringify([words, project.media.map((m) => [m.assetId, m.cut, m.frame, m.star, m.selected]), project.settings.aspectRatio]);
   const opening = mine.filter((c) => OPENING.includes(c.ask));
   const keep = opening.length > 0 && (opts.mode === "text" || project.generation?.askKey === key);
   // A kept opening only takes over the reel's new filter (on the hook, which shows the workout).
   const oldLook = project.generation?.signature.look;
   const intro = keep ? opening.map((c) => (c.ask === "hook" && c.type === "media" && c.look === oldLook ? { ...c, look } : c)) : buildOpening(project, ask, assets, pool, look);
   const start = openingEnd(intro);
+  const oldEnding = mine.filter((c) => c.ask === "react");
 
   let clips = shift(res.clips, start);
   const workout = clips.filter((c) => main(c) && c.type === "media").sort((a, b) => a.start - b.start);
@@ -268,6 +376,18 @@ export function generateAsk(project: Project, assets: Record<string, Asset>, opt
     }
   }
   const warnings = [...res.warnings];
+  if (ch) {
+    const found = challengeVideo(project.media, assets);
+    const end = r3(workout.reduce((e, c) => Math.max(e, c.start + c.duration), start));
+    const ending = keep ? shift(oldEnding, r3(end - (endingStart(oldEnding) ?? end))) : talkClips("react", ask.react, assets, ratio, end);
+    const over = ending.reduce((e, c) => Math.max(e, c.start + c.duration), end);
+    if (plan && !workout.some((c) => c.duck != null)) warnings.push("The song is too short for the last reps. Pick a longer song, or start it earlier.");
+    return {
+      clips: [...aside, ...intro, ...clips, ...(found ? challengeText(ask, workout, found.asset.id, found.cut, ratio) : []), ...ending, ...endQuestion(ask, Math.max(ending.length ? end : (lastPieces(workout).finish?.start ?? end), over - 2.5), ending.length ? over : (lastPieces(workout).result?.start ?? over))],
+      generation: { ...res.generation, askKey: keep && opts.mode === "text" ? project.generation?.askKey : key },
+      warnings,
+    };
+  }
   const left = pool.length - new Set(workout.map((c) => c.assetId)).size;
   if (left > 0) warnings.push(`The song is shorter than your clips: the last ${left === 1 ? "exercise doesn't" : `${left} exercises don't`} fit. Cut the clips shorter or pick a longer song.`);
   return {
@@ -277,3 +397,31 @@ export function generateAsk(project: Project, assets: Record<string, Asset>, opt
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Challenge                                                           */
+/* ------------------------------------------------------------------ */
+
+/** The challenge as the generator gets it: short pieces and the end in one go (null = no video of it). */
+export function challengePlan(project: Project, assets: Record<string, Asset>) {
+  const ch = project.ask?.challenge;
+  if (!ch) return null;
+  const song = project.audioAssetId && project.analysis ? project.analysis.duration - (project.style.songStart ?? 0) : Infinity;
+  return planChallenge(ch, project.media, assets, song);
+}
+
+/** The last piece becomes the last reps (their own sound, the song low) and the result (the song back, a flash). */
+function finishChallenge(clips: Clip[], ask: AskSetup, plan: NonNullable<ReturnType<typeof challengePlan>>, beats: number[], seed: string, reaction: boolean): Clip[] {
+  const main = clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media").sort((a, b) => a.start - b.start);
+  const last = main[main.length - 1];
+  if (!last || last.assetId !== plan.main.id || Math.abs(last.sourceIn - plan.finish.from) > 0.6) return clips;
+  const at = resultTime(last, plan.finish.result, beats);
+  const [reps, after] = splitClip(last, at);
+  const volume = plan.main.hasAudio === false ? 0 : 1;
+  const finish: Clip = { ...reps, volume, duck: FINISH_SONG };
+  const result: Clip = { ...after, volume: volume * 0.8, ...(ask.challenge!.result === "fail" ? { color: { ...after.color, saturation: -0.85 } } : {}) };
+  const out = clips
+    // Nothing flashes or shakes over the last reps: they are the real thing.
+    .filter((c) => c.id !== last.id && !((c.trackId === TRACK_IDS.fx || c.trackId === TRACK_IDS.light) && c.gen && !c.locked && c.start > finish.start + 0.05 && c.start < at - 0.01))
+    .map((c) => (reaction && c.trackId === TRACK_IDS.music && c.gen ? { ...c, fadeOut: 0.5 } : c));
+  return [...out, finish, result, makeClip({ trackId: TRACK_IDS.fx, type: "fx", start: at, duration: 0.35, fx: { kind: "flash", intensity: 1, color: "#ffffff" }, label: "flash", gen: { seed, slot: -1, energy: 1 } })];
+}

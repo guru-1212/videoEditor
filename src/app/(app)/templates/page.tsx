@@ -1,5 +1,5 @@
 "use client";
-import { Clapperboard, Flame, Gauge, MessageCircle, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createAskReel, createReel } from "@/lib/client/actions";
@@ -50,30 +50,57 @@ export default function TemplatesPage() {
       </div>
       <MyTemplates busy={busy} onUse={(id) => use(id)} />
 
-      <div className="mb-10 flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-ask-template>
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
-          <MessageCircle size={20} />
-        </span>
-        <div className="min-w-0 flex-1 basis-60">
-          <h2 className="font-semibold">Ask ChatGPT workout</h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted">For a daily series: a second of your hardest lift, your talk with ChatGPT (voices only), its workout as a list, then every exercise on the beat with its name. The song starts with the workout.</p>
+      <div className="mb-10 space-y-3">
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-ask-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <MessageCircle size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Ask ChatGPT workout</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">For a daily series: a second of your hardest lift, your talk with ChatGPT (voices only), its workout as a list, then every exercise on the beat with its name. The song starts with the workout.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "ask" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={async () => {
+              setBusy("ask");
+              try {
+                router.push(await createAskReel());
+              } catch (e) {
+                alert((e as Error).message);
+                setBusy(null);
+              }
+            }}
+          >
+            Use template
+          </Button>
         </div>
-        <Button
-          variant="primary"
-          disabled={!!busy}
-          icon={busy === "ask" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
-          onClick={async () => {
-            setBusy("ask");
-            try {
-              router.push(await createAskReel());
-            } catch (e) {
-              alert((e as Error).message);
-              setBusy(null);
-            }
-          }}
-        >
-          Use template
-        </Button>
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-challenge-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Trophy size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">ChatGPT challenge</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">ChatGPT dares you by voice, you do it in the gym. Your hardest moment, the dare with cleaned voices, the challenge on a card, doing it on the beat with a rep counter, the last reps uncut, passed or failed, and ChatGPT’s reaction.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "challenge" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={async () => {
+              setBusy("challenge");
+              try {
+                router.push(await createAskReel("challenge"));
+              } catch (e) {
+                alert((e as Error).message);
+                setBusy(null);
+              }
+            }}
+          >
+            Use template
+          </Button>
+        </div>
       </div>
 
       <div className="mb-4">

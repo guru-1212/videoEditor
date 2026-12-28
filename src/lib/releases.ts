@@ -18,6 +18,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.55",
+    title: "ChatGPT challenge reels, and clean voices",
+    items: [
+      {
+        id: "55-challenge",
+        title: "ChatGPT challenge (Home or Templates)",
+        what: "ChatGPT gives you a challenge, you do it, and people stay to see how it ends. The reel opens with your hardest moment, then the dare (voices only) and the challenge on a card. The song starts with the challenge: pieces of it on the beats, with your close-ups and a rep counter or a clock. The last reps play uncut with your own sound and the song low. Then “Passed” or “Failed” with the song back, and ChatGPT’s reaction.",
+        test: [
+          "Home › ChatGPT challenge. Add the dare, tap Copy the request, send it in the same ChatGPT chat and paste the answer: every field fills in.",
+          "Add the video of the whole challenge first, then the close-ups, and cut them.",
+          "Count: tap Start, then once for every rep. The green part is what plays uncut.",
+          "Add the reaction and a song, and tap Make reel. The counter goes up with your reps and ends on the last one.",
+        ],
+        help: "challenge",
+      },
+      {
+        id: "55-voice",
+        title: "Clean voices (ChatGPT talks)",
+        what: "The sound of your talk with ChatGPT is cleaned by itself: less background noise, a little bass, clearer words, and both voices equally loud. Works on the phone, nothing is uploaded. Loud gym music or other people talking can’t be taken out completely.",
+        test: [
+          "Add a talk in the Chat step and wait for “Cleaning the voices”.",
+          "Play it and turn “Clean the voices” off and on to hear the difference.",
+          "Export: the reel has the cleaned voices.",
+        ],
+        help: "challenge",
+      },
+    ],
+  },
+  {
     version: "1.0.54",
     title: "Ask ChatGPT workout reels, and a Cut step before the timeline",
     items: [

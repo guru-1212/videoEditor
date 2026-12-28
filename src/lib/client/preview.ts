@@ -5,6 +5,7 @@
  */
 import { SurfacePool, makeNoiseTile, type Surface, type SurfaceFactory } from "@/lib/engine/canvas";
 import type { FrameSource, RenderEnv } from "@/lib/engine/compositor";
+import { quietParts, songLevel } from "@/lib/engine/duck";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
 import { fileUrl } from "./api";
@@ -46,6 +47,13 @@ function trackAudible(project: Project, trackId: string): boolean {
   const audioTracks = project.tracks.filter((t) => t.kind === "audio");
   if (tr.kind === "audio" && audioTracks.some((t) => t.solo) && !tr.solo) return false;
   return true;
+}
+
+/** The sound file a clip plays by itself: a song, or the cleaned voice of a talking video. Null = the video's own sound. */
+function soundKey(c: Clip, a: Asset | undefined): string | null {
+  if (!a) return null;
+  if (c.type === "audio") return a.files.original;
+  return c.type === "media" && c.voice && a.files.voice ? a.files.voice : null;
 }
 
 function fadeGain(c: Clip, lt: number): number {
@@ -241,7 +249,8 @@ export class PreviewMedia {
       const a = this.assets[c.assetId];
       const want = sourceTimeAt(c, Math.max(0, lt));
       const speed = Math.max(0.0625, Math.min(16, valueAt(c, "speed", Math.max(0, lt)) * this.rate));
-      const audible = trackAudible(project, c.trackId) && !!a?.hasAudio && c.volume > 0.001;
+      // The cleaned voice plays from its own file (below); the video's sound stays off then.
+      const audible = trackAudible(project, c.trackId) && !!a?.hasAudio && c.volume > 0.001 && !soundKey(c, a);
       el.muted = !audible;
       if (audible) el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * this.masterVolume));
       if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
@@ -252,17 +261,18 @@ export class PreviewMedia {
       if (el.paused) void el.play().catch(() => {});
     }
 
+    const quiet = quietParts(project.clips);
     for (const c of project.clips) {
-      if (c.type !== "audio" || !c.assetId) continue;
-      const a = this.assets[c.assetId];
-      if (!a) continue;
+      const a = c.assetId ? this.assets[c.assetId] : undefined;
+      const key = soundKey(c, a);
+      if (!a || !key) continue;
       const lt = t - c.start;
       const active = playing && lt >= 0 && lt < c.duration && trackAudible(project, c.trackId) && c.volume > 0.001;
       let slot = this.audios.get(c.id);
       if (!slot && (active || (lt > -LOOKAHEAD && lt < c.duration))) {
         const el = new Audio();
         el.preload = "auto";
-        el.src = fileUrl(a.files.original);
+        el.src = fileUrl(key);
         slot = { el, assetId: a.id, lastUsed: now };
         this.audios.set(c.id, slot);
       }
@@ -274,7 +284,7 @@ export class PreviewMedia {
         continue;
       }
       const want = sourceTimeAt(c, lt);
-      el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * this.masterVolume));
+      el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * (c.type === "audio" ? songLevel(quiet, t) : 1) * this.masterVolume));
       const speed = Math.max(0.0625, Math.min(16, c.speed * this.rate));
       if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
       // The playback clock follows the music (see masterTime), so a gap here means a scrub or a
@@ -294,7 +304,7 @@ export class PreviewMedia {
    */
   masterTime(project: Project, t: number, tolerance = 1): number | null {
     for (const c of project.clips) {
-      if (c.type !== "audio" || !c.assetId) continue;
+      if (!c.assetId || !soundKey(c, this.assets[c.assetId])) continue;
       if (t < c.start || t >= c.start + c.duration) continue;
       if (!trackAudible(project, c.trackId) || c.volume <= 0.001) continue;
       if (c.keyframes.speed?.length || c.speed <= 0) continue;

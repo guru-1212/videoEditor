@@ -3,14 +3,14 @@ import { applyStyleChoice } from "@/lib/engine/styles";
 import type { AskSetup, StyleId, StyleSettings } from "@/lib/engine/types";
 import { editorHref } from "@/lib/local/mode";
 import { api } from "./api";
-import { nextAsk, useAskPrefs } from "./ask-prefs";
+import { askPrefs, nextAsk, type AskKind } from "./ask-prefs";
 import { usePrefs } from "./prefs";
 
-/** Create an "Ask ChatGPT" reel (the next day of the series, with the last reel's song and look) and return its URL. */
-export async function createAskReel(): Promise<string> {
-  const ask = nextAsk();
-  const last = useAskPrefs.getState();
-  return createReel({ name: `Ask ChatGPT · Day ${ask.day}`, styleId: "oneTake", ask, style: { songPart: "best", ...last.style }, songId: last.songId });
+/** Create an "Ask ChatGPT" or "Challenge" reel (the next day of the series, with the last reel's song and look) and return its URL. */
+export async function createAskReel(kind: AskKind = "ask"): Promise<string> {
+  const ask = nextAsk(kind);
+  const last = askPrefs(kind);
+  return createReel({ name: `${kind === "challenge" ? "Challenge" : "Ask ChatGPT"} · Day ${ask.day}`, styleId: "oneTake", ask, style: { songPart: "best", ...last.style }, songId: last.songId });
 }
 
 /** Create a project from the user's defaults (optionally with a style) and return the editor URL. */

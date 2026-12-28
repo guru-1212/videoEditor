@@ -245,12 +245,12 @@ const decoded = new Map<string, Promise<Float32Array>>();
  * An asset's sound as 16 kHz mono. `voice`: the singing made clearer against the music (the
  * bass and drums turned down, the voice's range a little louder).
  */
-function audioOf(asset: Asset, voice = false): Promise<Float32Array> {
+function audioOf(asset: Asset, voice = false, from = asset.files.original): Promise<Float32Array> {
   const k = `${asset.id}${voice ? ":voice" : ""}`;
   let p = decoded.get(k);
   if (p) return p;
   p = (async () => {
-    const res = await fetch(fileUrl(asset.files.original));
+    const res = await fetch(fileUrl(from));
     if (!res.ok) throw new Error(`Couldn't read ${asset.name}`);
     const bytes = await res.arrayBuffer();
     const tmp = new OfflineAudioContext(1, 1, RATE);
@@ -281,7 +281,8 @@ function audioOf(asset: Asset, voice = false): Promise<Float32Array> {
 
 /** Where someone talks in a video, in its own seconds. Needs no speech model: it only listens for loudness. */
 export async function hearTalk(asset: Asset): Promise<[number, number][]> {
-  const samples = await audioOf(asset);
+  // With the room's noise gone the pauses are easier to hear.
+  const samples = await audioOf(asset, false, asset.files.voice ?? asset.files.original);
   decoded.delete(asset.id); // not kept: a minute of talk is 4 MB of samples
   return talkParts(samples, RATE);
 }

@@ -5,6 +5,7 @@ import { fileUrl } from "@/lib/client/api";
 import { useMediaQuery } from "@/lib/client/media-query";
 import { useEditor } from "@/lib/editor/store";
 import { EXERCISE_SECONDS } from "@/lib/engine/ask";
+import { challengeVideo, CLOSEUP_SECONDS } from "@/lib/engine/challenge";
 import { suggestCut, validCut } from "@/lib/engine/cuts";
 import { ASPECT_RATIOS, type Asset, type MediaItem, type Project } from "@/lib/engine/types";
 import { Button, cn } from "@/components/ui";
@@ -35,7 +36,13 @@ export function StepCut() {
       const m = d.media.find((x) => x.assetId === id);
       if (m) fn(m);
     });
-  const text = ask
+  const ch = ask?.challenge;
+  const main = ch ? challengeVideo(project.media, assets)?.asset.id : undefined;
+  const isMain = !!main && cur?.asset.id === main;
+  const best = ch ? CLOSEUP_SECONDS : EXERCISE_SECONDS;
+  const text = isMain
+    ? "Start at the first rep. End about 2 seconds after the last one, so the result fits. The reel shows the best parts of it."
+    : ask
     ? "Pick the part that plays. The app starts you on the best seconds; the end can move a little to land on a beat."
     : "Pick the part of each video to use, or leave it whole and tap Next. Only that part goes to the timeline.";
   if (!cur)
@@ -47,9 +54,10 @@ export function StepCut() {
     );
   const { m, asset } = cur;
   const whole = { in: 0, out: asset.duration ?? 0 };
-  const cut = m.cut ? (validCut(m.cut, asset) ?? whole) : ask ? suggestCut(asset, EXERCISE_SECONDS) : whole;
+  const cut = m.cut ? (validCut(m.cut, asset) ?? whole) : ask && !isMain ? suggestCut(asset, best) : whole;
   const place = project.media.indexOf(m);
-  const name = ask?.exercises[place]?.name || asset.name;
+  const nameOf = (i: number, a: Asset) => (ch ? (a.id === main ? "The whole challenge" : `Close-up ${i}`) : ask?.exercises[i]?.name || a.name);
+  const name = nameOf(place, asset);
   return (
     <>
       <Hero icon={<Scissors size={20} />} title={`Cut: ${name}`} text={text} small />
@@ -62,7 +70,7 @@ export function StepCut() {
                 type="button"
                 role="tab"
                 aria-selected={i === at}
-                aria-label={ask?.exercises[project.media.indexOf(x)]?.name || a.name}
+                aria-label={nameOf(project.media.indexOf(x), a)}
                 onClick={() => useCutAt.setState({ at: i })}
                 className={cn("relative h-11 w-9 shrink-0 sm:h-14 sm:w-11 overflow-hidden rounded-md bg-panel-3 ring-2", i === at ? "ring-accent" : "ring-transparent opacity-70")}
               >
@@ -85,9 +93,11 @@ export function StepCut() {
           onFrame={(f) => set(asset.id, (x) => void (x.frame = f))}
         />
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" icon={<Sparkles size={13} />} onClick={() => set(asset.id, (x) => void (x.cut = suggestCut(asset, EXERCISE_SECONDS)))}>
-            Best {EXERCISE_SECONDS} seconds
-          </Button>
+          {!isMain && (
+            <Button size="sm" variant="ghost" icon={<Sparkles size={13} />} onClick={() => set(asset.id, (x) => void (x.cut = suggestCut(asset, best)))}>
+              Best {best} seconds
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => set(asset.id, (x) => void (x.cut = ask ? whole : undefined))}>
             Whole video
           </Button>

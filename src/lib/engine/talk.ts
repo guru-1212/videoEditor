@@ -1,5 +1,5 @@
 /** Where someone talks in a recording, so the silent gaps of the chat can be cut out. Pure. */
-import type { AskSetup, Asset } from "./types";
+import type { Asset, TalkVideo } from "./types";
 import { validCut } from "./cuts";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -55,7 +55,7 @@ export function talkParts(samples: Float32Array, rate: number): [number, number]
 }
 
 /** The pieces of the chat video that play: the part the user picked, without its silent gaps. */
-export function chatPieces(chat: NonNullable<AskSetup["chat"]>, asset: Asset): [number, number][] {
+export function chatPieces(chat: TalkVideo, asset: Asset): [number, number][] {
   const cut = validCut(chat.cut, asset) ?? { in: 0, out: asset.duration ?? 0 };
   const whole: [number, number][] = [[cut.in, cut.out]];
   if (!chat.tight || !chat.talk?.length) return whole;

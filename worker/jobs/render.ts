@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeNoiseTile, resetSurface, SurfacePool, type Surface, type SurfaceFactory } from "../../src/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "../../src/lib/engine/compositor";
+import { levelTimes, quietParts, songLevel } from "../../src/lib/engine/duck";
 import { FONT_FILES } from "../../src/lib/engine/fonts";
 import { sourceTimeAt } from "../../src/lib/engine/keyframes";
 import type { Asset, Clip, ExportSettings, Project } from "../../src/lib/engine/types";
@@ -196,6 +197,7 @@ export function buildAudioGraph(
     return true;
   };
   const sources: { clip: Clip; file: string }[] = [];
+  const quiet = quietParts(project.clips);
   for (const c of project.clips) {
     if (!c.assetId || !trackOk(c.trackId) || c.volume <= 0.001 || c.start >= total) continue;
     const a = assets[c.assetId];
@@ -218,6 +220,19 @@ export function buildAudioGraph(
       "aresample=48000",
       `volume=${(clip.volume * masterVolume).toFixed(4)}`,
     ];
+    // The song under a clip that lowers it (the same curve as songLevel in duck.ts, by its corner points).
+    if (clip.type === "audio") {
+      const points = [0, ...levelTimes(quiet, clip.start, clip.start + dur).map((t) => t - clip.start), dur];
+      if (points.length > 2) {
+        const level = (t: number) => songLevel(quiet, clip.start + t);
+        const curve = points.slice(1).reduceRight((rest, b, k) => {
+          const a = points[k];
+          const slope = b > a ? (level(b) - level(a)) / (b - a) : 0;
+          return `if(lt(t,${b.toFixed(4)}),${level(a).toFixed(4)}+(${slope.toFixed(5)})*(t-${a.toFixed(4)}),${rest})`;
+        }, level(dur).toFixed(4));
+        f.push(`volume='${curve}':eval=frame`);
+      }
+    }
     if (clip.fadeIn > 0) f.push(`afade=t=in:st=0:d=${clip.fadeIn.toFixed(3)}`);
     if (clip.fadeOut > 0) f.push(`afade=t=out:st=${Math.max(0, dur - clip.fadeOut).toFixed(3)}:d=${clip.fadeOut.toFixed(3)}`);
     const delay = Math.round(clip.start * 1000);

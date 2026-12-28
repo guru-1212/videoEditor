@@ -264,6 +264,8 @@ function ClipPanel({ clip }: { clip: Clip }) {
           ) : (
             <p className="text-[11px] text-faint">This video has no sound.</p>
           )}
+          {asset?.files.voice && <Toggle label="Cleaned voice" checked={!!clip.voice} onChange={(v) => patchClip(clip.id, (c) => void (c.voice = v))} />}
+          {clip.duck != null && <ClipSlider label="Song under this clip" value={clip.duck} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} defaultValue={0.28} onChange={(v) => patchClip(clip.id, (c) => void (c.duck = r3(v)))} />}
           <p className="text-[11px] text-faint">Fine-tune any speed edit below by keyframing “Speed” in the Transform tab.</p>
         </Section>
       )}

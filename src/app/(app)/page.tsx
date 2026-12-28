@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, AudioLines, Download, FolderOpen, ImagePlus, MessageCircle, Music4, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, AudioLines, Download, FolderOpen, ImagePlus, MessageCircle, Trophy, Music4, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -22,10 +22,10 @@ export default function Dashboard() {
   const { projects, error, rename, duplicate, remove } = useProjects();
   const [busy, setBusy] = useState<string | null>(null);
 
-  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask") => {
+  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask" | "challenge") => {
     setBusy(styleId ?? "new");
     try {
-      router.push(styleId === "ask" ? await createAskReel() : await createReel({ styleId }));
+      router.push(styleId === "ask" || styleId === "challenge" ? await createAskReel(styleId) : await createReel({ styleId }));
     } catch (e) {
       alert((e as Error).message);
       setBusy(null);
@@ -124,6 +124,15 @@ export default function Dashboard() {
           >
             {busy === "ask" ? <Spinner className="h-3 w-3" /> : <MessageCircle size={14} className="text-accent-2" />}
             Ask ChatGPT workout
+          </button>
+          <button
+            onClick={() => start("challenge")}
+            disabled={!!busy}
+            data-start-challenge
+            className="flex items-center gap-2 rounded-full border border-accent bg-accent-soft px-3.5 py-1.5 text-sm text-fg transition-colors hover:bg-accent/30 disabled:opacity-50"
+          >
+            {busy === "challenge" ? <Spinner className="h-3 w-3" /> : <Trophy size={14} className="text-accent-2" />}
+            ChatGPT challenge
           </button>
           {TEMPLATE_IDS.map((id) => (
             <button
