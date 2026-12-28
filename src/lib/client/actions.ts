@@ -1,20 +1,33 @@
 "use client";
 import { applyStyleChoice } from "@/lib/engine/styles";
-import type { StyleId } from "@/lib/engine/types";
+import type { AskSetup, StyleId, StyleSettings } from "@/lib/engine/types";
 import { editorHref } from "@/lib/local/mode";
 import { api } from "./api";
+import { nextAsk, useAskPrefs } from "./ask-prefs";
 import { usePrefs } from "./prefs";
 
+/** Create an "Ask ChatGPT" reel (the next day of the series, with the last reel's song and look) and return its URL. */
+export async function createAskReel(): Promise<string> {
+  const ask = nextAsk();
+  const last = useAskPrefs.getState();
+  return createReel({ name: `Ask ChatGPT · Day ${ask.day}`, styleId: "oneTake", ask, style: { songPart: "best", ...last.style }, songId: last.songId });
+}
+
 /** Create a project from the user's defaults (optionally with a style) and return the editor URL. */
-export async function createReel(opts: { name?: string; styleId?: StyleId | "auto"; textTemplate?: string } = {}): Promise<string> {
+export async function createReel(opts: { name?: string; styleId?: StyleId | "auto"; textTemplate?: string; ask?: AskSetup; style?: Partial<StyleSettings>; songId?: string | null } = {}): Promise<string> {
   const p = await api.createProject(opts.name);
   const prefs = usePrefs.getState();
   // The template's own text template (and, for the user's own templates, a copy of the template).
   const style = { ...p.style, reelLength: prefs.reelLength };
   applyStyleChoice(style, opts.styleId ?? prefs.styleId);
   if (opts.textTemplate) style.textTemplate = opts.textTemplate;
+  Object.assign(style, opts.style);
+  // The last song, when it is still in the library (its beats are found when the reel opens).
+  const song = opts.songId ? (await api.listAssets([opts.songId]).catch(() => [])).find((a) => a.id === opts.songId && a.kind === "audio") : undefined;
   await api.saveProject({
     ...p,
+    ...(opts.ask ? { ask: opts.ask } : {}),
+    ...(song ? { audioAssetId: song.id } : {}),
     settings: {
       ...p.settings,
       aspectRatio: prefs.aspectRatio,

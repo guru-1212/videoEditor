@@ -99,6 +99,8 @@ export function projectAssetIds(p: Project): string[] {
   const ids = new Set<string>();
   for (const m of p.media) ids.add(m.assetId);
   if (p.audioAssetId) ids.add(p.audioAssetId);
+  if (p.ask?.chat) ids.add(p.ask.chat.assetId);
+  if (p.ask?.listImage) ids.add(p.ask.listImage);
   for (const c of p.clips) if (c.assetId) ids.add(c.assetId);
   for (const v of p.versions ?? []) for (const c of v.clips) if (c.assetId) ids.add(c.assetId);
   return [...ids].filter((id) => SAFE_ID.test(id));

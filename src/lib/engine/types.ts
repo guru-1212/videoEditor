@@ -466,6 +466,44 @@ export interface Clip {
   caption?: boolean;
   /** Person cut-out on a photo/video: what happens to the background, and a glow around the person. */
   cutout?: CutoutSpec | null;
+  /** "Ask ChatGPT" reels: which part of the format this clip is (missing = the workout, or the user's own). */
+  ask?: AskPart;
+}
+
+/** The parts of an "Ask ChatGPT" reel that the template adds around the workout. */
+export type AskPart = "hook" | "chat" | "list" | "name" | "end";
+
+/** One line of the workout ChatGPT gave: "Shoulder press", "4×10". */
+export interface AskExercise {
+  name: string;
+  detail: string;
+}
+
+/**
+ * "Ask ChatGPT" reel: a talk with ChatGPT, the workout it gave as a card, then the workout on the
+ * song's beats. The workout's videos are the project's media, one per exercise, in list order.
+ */
+export interface AskSetup {
+  day: number;
+  showDay: boolean;
+  /** Start with a second of the hardest lift. */
+  hook: boolean;
+  chat: {
+    assetId: string;
+    cut?: MediaCut;
+    frame?: MediaFrame;
+    /** Cut out the silent gaps. */
+    tight: boolean;
+    /** Where someone talks, in the video's seconds (missing = not listened to yet). */
+    talk?: [number, number][];
+  } | null;
+  /** ChatGPT's answer as pasted. */
+  answer: string;
+  listTitle: string;
+  exercises: AskExercise[];
+  /** The user's own picture of the list, shown instead of the card. */
+  listImage?: string | null;
+  endText: string;
 }
 
 export interface ChromaSpec {
@@ -739,6 +777,8 @@ export interface StyleSettings {
   lyrics?: LyricsStyle;
   /** Beat effects chosen by the user (the Beat FX step); missing or null = the style adds its own. */
   beatRecipe?: BeatRecipe | null;
+  /** With "Continue video": each video plays in one piece (no cuts inside it) and changes on a strong beat. */
+  onePiece?: boolean;
 }
 
 /** What a group of beats gets in a beat recipe: one effect, a random mix of effects, or nothing. */
@@ -867,9 +907,27 @@ export interface MediaItem {
   uses?: number;
   /** Star: used 3 times and put on the strongest moments (the drop). */
   star?: boolean;
+  /** The part of the video the user picked in the Cut step: only this part is used (missing = all of it). */
+  cut?: MediaCut;
+  /** How the user placed the picture in the frame in the Cut step (missing = centred, as it is). */
+  frame?: MediaFrame;
 }
 
-export type CropId = "closeUp" | "left" | "right" | "top" | "bottom";
+/** A part of a video, in its own seconds. */
+export interface MediaCut {
+  in: number;
+  out: number;
+}
+
+/** Zoom (1 = just fills the frame) and shift in frame widths / heights. */
+export interface MediaFrame {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** "frame": the user's own placing, from the Cut step. */
+export type CropId = "closeUp" | "left" | "right" | "top" | "bottom" | "frame";
 
 export interface CropSpec {
   id: CropId;
@@ -893,6 +951,8 @@ export interface GenerationInfo {
   cuts: number;
   /** The cut setting the edit was made with (see StyleSettings.cutEvery). */
   cutEvery?: CutEvery;
+  /** "Ask ChatGPT" reels: what the opening was made from, so making the workout again keeps an opening edited by hand. */
+  askKey?: string;
 }
 
 export type ExportQuality = "draft" | "standard" | "high" | "max";
@@ -947,6 +1007,8 @@ export interface Project {
   style: StyleSettings;
   /** The song's words (missing until found). */
   lyrics?: SongLyrics | null;
+  /** Set for an "Ask ChatGPT" reel. */
+  ask?: AskSetup | null;
   generation: GenerationInfo | null;
   exportSettings: ExportSettings;
   versions: ProjectVersion[];

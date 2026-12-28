@@ -8,6 +8,7 @@
  */
 import { sourceSpan, sourceTimeAt } from "@/lib/engine/keyframes";
 import { spreadWords, type HeardWord } from "@/lib/engine/captions";
+import { talkParts } from "@/lib/engine/talk";
 import type { Asset, Clip } from "@/lib/engine/types";
 import { fileUrl } from "./api";
 
@@ -276,6 +277,13 @@ function audioOf(asset: Asset, voice = false): Promise<Float32Array> {
   p.catch(() => decoded.delete(k));
   decoded.set(k, p);
   return p;
+}
+
+/** Where someone talks in a video, in its own seconds. Needs no speech model: it only listens for loudness. */
+export async function hearTalk(asset: Asset): Promise<[number, number][]> {
+  const samples = await audioOf(asset);
+  decoded.delete(asset.id); // not kept: a minute of talk is 4 MB of samples
+  return talkParts(samples, RATE);
 }
 
 /** Timeline time of a source time inside a clip (speed ramps included). */

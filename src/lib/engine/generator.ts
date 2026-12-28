@@ -12,6 +12,8 @@
  * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
  * independent streams keep regenerating one aspect from disturbing the others.
  */
+import { EXERCISE_SECONDS, generateAsk, withSuggestedCuts } from "./ask";
+import { applyFrames, cutView, suggestCut } from "./cuts";
 import { findBuildUps, type BuildUp } from "./buildups";
 import { SURE, type CamShot } from "./camera-motion";
 import { CROP_IDS, CROPS, cropSpec } from "./crops";
@@ -221,6 +223,8 @@ function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, sam
  * by the same seed). The Beat FX step's preview plays exactly this part, so its hits match the reel.
  */
 export function plannedSongWindow(project: Project, assets: Record<string, Asset>, seed = project.style.seed): { start: number; end: number } {
+  if (project.ask) project = { ...project, media: askMedia(project, assets), style: { ...project.style, orderMode: "continue" } };
+  assets = cutView(project.media, assets)?.assets ?? assets;
   const a = project.analysis;
   if (!a || !project.audioAssetId) return { start: 0, end: 0 };
   const values = a.energy.values;
@@ -877,7 +881,9 @@ export function planContinueGap(ctx: Ctx, a: number, b: number, rng: Rng, st: Co
       const after = beats.find((t) => t > pos + 0.3 && t <= b);
       end = before.length ? before[before.length - 1] : (after ?? target);
     }
-    const sub = planCuts(ctx, pos, end, rng);
+    const whole = !!ctx.project.style.onePiece;
+    if (whole && end < b) end = strongEnd(ctx, pos, target) ?? end;
+    const sub = whole ? [pos, end] : planCuts(ctx, pos, end, rng);
     for (let i = 0; i < sub.length - 1; i++) {
       const len = sub[i + 1] - sub[i];
       const into = st.done + (sub[i] - pos); // reel seconds into this video's share
@@ -888,13 +894,23 @@ export function planContinueGap(ctx: Ctx, a: number, b: number, rng: Rng, st: Co
     }
     st.done += end - pos;
     // Done with this video (a few tenths left over are dropped rather than a sliver later).
-    if (end < b - 1e-3 || st.done >= share - 0.35) {
+    if (whole || end < b - 1e-3 || st.done >= share - 0.35) {
       st.item++;
       st.done = 0;
     }
     pos = end;
   }
   return { cuts, media, timings };
+}
+
+/**
+ * Where a video that plays in one piece ends: a downbeat (else the strongest beat) in the last
+ * 0.6 s of its footage, so the next one comes in on a hit and hardly any of the cut is lost.
+ */
+function strongEnd(ctx: Pick<Ctx, "beats">, pos: number, target: number): number | null {
+  const near = ctx.beats.filter((x) => x.t > pos + 0.5 && x.t >= target - 0.6 && x.t <= target + 0.05);
+  const rank = (x: TBeat) => (x.downbeat ? 1 : 0) + x.strength;
+  return near.length ? near.reduce((a, c) => (rank(c) >= rank(a) ? c : a)).t : null;
 }
 
 /** Cut points (and, for one-take styles, the media) for a stretch of the main track. */
@@ -1958,6 +1974,27 @@ function musicClip(ctx: Ctx): Clip | null {
 const isGenerated = (c: Clip) => !!c.gen;
 
 export function generateReel(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
+  if (!project.ask) return generateCut(project, assets, opts);
+  const p = { ...project, media: askMedia(project, assets) };
+  return generateAsk(p, assets, opts, mediaPool(p, assets), generateCut);
+}
+
+/** The workout's videos, each with the part that plays: the user's cut, or the suggested one. */
+function askMedia(project: Project, assets: Record<string, Asset>) {
+  return withSuggestedCuts(project.media, assets, (a) => suggestCut(a, EXERCISE_SECONDS));
+}
+
+/** Generate with every video limited to the part picked in the Cut step (see cuts.ts), framed as the user placed it. */
+function generateCut(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
+  const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
+  const had = new Set(project.clips.map((c) => c.id));
+  const view = cutView(project.media, assets);
+  const res = view ? generateCore({ ...project, clips: view.enter(project.clips) }, view.assets, opts) : generateCore(project, assets, opts);
+  const clips = view ? view.leave(res.clips) : res.clips;
+  return { ...res, clips: applyFrames(clips, project.media, assets, w / h, had) };
+}
+
+function generateCore(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
   videoCursor.clear();
   usedRanges.clear();
   // Text only: keep the style the reel was made with, so template text lands on the same reveal.
@@ -1981,7 +2018,7 @@ export function generateReel(project: Project, assets: Record<string, Asset>, op
     const newMain: Clip[] = [];
     let slotOffset = 0;
     // "Continue video" runs through every gap in turn, each video from where it stopped.
-    const cont = ctx.project.style.orderMode === "continue" && !ctx.style.continuous ? continueState() : null;
+    const cont = ctx.project.style.orderMode === "continue" && (!ctx.style.continuous || ctx.project.style.onePiece) ? continueState() : null;
     gaps.forEach(([a, b], gi) => {
       const plan: { cuts: number[]; media?: Asset[]; timings?: { sourceIn: number; speed: number }[] } = cont
         ? planContinueGap(ctx, a, b, rng.fork(`cuts${gi}`), cont)

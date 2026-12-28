@@ -8,13 +8,15 @@
  *
  * Pure: takes and returns clip lists, like timeline-ops.ts.
  */
+import { openingEnd } from "./ask";
+import { validCut } from "./cuts";
 import { firstDrop } from "./generator";
 import { sourceTimeAt } from "./keyframes";
 import { TRACK_IDS, uid } from "./project";
 import { beatPosition } from "./reference";
 import { applySpeedEdit } from "./speed";
 import { localBeats, normalizeTransitions, refitKeyframes, songPlacements, sortByStart, trimEnd, trimStart } from "./timeline-ops";
-import type { Asset, Clip, AnalysisSection } from "./types";
+import type { Asset, Clip, AnalysisSection, MediaItem } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const end = (c: Clip) => c.start + c.duration;
@@ -37,6 +39,10 @@ export interface RefitOptions {
    * it still does after the edit (it starts in the video where that piece now ends).
    */
   continueVideo?: boolean;
+  /** Where the part the user picked in the Cut step ends, by asset: filling up the reel stops there. */
+  cutEnds?: Map<string, number>;
+  /** "Ask ChatGPT" reels: the opening before the song ends here (0 = no opening). */
+  opening?: number;
 }
 
 /** Everything the re-fit needs from a project: beats with their strength, and the song's sections. */
@@ -48,6 +54,8 @@ export function refitContext(
     generation: { songStart: number } | null;
     analysis: { sections: (Pick<AnalysisSection, "start"> & Partial<AnalysisSection>)[] } | null;
     style?: { orderMode?: string };
+    media?: MediaItem[];
+    ask?: unknown;
   },
   assets: Record<string, Asset>,
 ): RefitOptions {
@@ -58,7 +66,21 @@ export function refitContext(
     .map((x) => x.t)
     .filter((t) => t > 0.5);
   const drop = firstDrop({ sections: (project.analysis?.sections ?? []) as AnalysisSection[] });
-  return { beats: strong.map((b) => b.t), assets, strong, anchors, drop: drop == null ? null : r3(drop + offset), continueVideo: project.style?.orderMode === "continue" };
+  const cutEnds = new Map<string, number>();
+  for (const m of project.media ?? []) {
+    const cut = validCut(m.cut, assets[m.assetId]);
+    if (cut) cutEnds.set(m.assetId, cut.out);
+  }
+  return {
+    beats: strong.map((b) => b.t),
+    assets,
+    strong,
+    anchors,
+    drop: drop == null ? null : r3(drop + offset),
+    continueVideo: project.style?.orderMode === "continue",
+    cutEnds,
+    opening: project.ask ? openingEnd(project.clips) : 0,
+  };
 }
 
 /**
@@ -229,7 +251,7 @@ function fillToSong(laid: Clip[], clips: Clip[], o: RefitOptions): void {
   let last = laid[laid.length - 1];
   if (!last || last.locked || !last.assetId) return;
   const asset = o.assets[last.assetId];
-  const V = asset?.kind === "video" ? (asset.duration ?? 0) : 0;
+  const V = asset?.kind === "video" ? (o.cutEnds?.get(last.assetId) ?? asset.duration ?? 0) : 0;
   const same = laid.filter((c) => c.assetId === last.assetId && !c.keyframes.speed?.length).map((c) => c.duration).sort((a, b) => a - b);
   const typical = same.length ? same[Math.floor(same.length / 2)] : last.duration;
   for (let guard = 0; guard < 400; guard++) {
@@ -295,6 +317,46 @@ function fitMusic(m: Clip, newEnd: number, assets: Record<string, Asset>): Clip 
 
 const mainRow = (clips: Clip[]) => sortByStart(clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media"));
 
+/**
+ * The opening of an "Ask ChatGPT" reel has no beats: its clips sit back to back as long as they
+ * are, and everything after the edited clip (the rest of the opening, the song, the workout and
+ * its effects) moves by the same time, so the workout stays on the beats.
+ */
+function relayOpening(clips: Clip[], order: Clip[], opening: number): Clip[] {
+  const before = mainRow(clips).filter((c) => c.start < opening - 0.02);
+  const laid = new Map<string, Clip>();
+  let t = 0;
+  for (const c of order) {
+    laid.set(c.id, { ...c, start: r3(t) });
+    t = r3(t + c.duration);
+  }
+  const by = r3(t - opening);
+  const out: Clip[] = [];
+  for (const c of clips) {
+    if (before.includes(c)) {
+      const l = laid.get(c.id);
+      if (l) out.push(l);
+      continue;
+    }
+    if (c.start >= opening - 0.02) {
+      out.push(by ? { ...c, start: r3(c.start + by) } : c);
+      continue;
+    }
+    // Text on the opening goes with the clip under it, and leaves with it.
+    const host = before.find((m) => c.start >= m.start - 0.02 && c.start < end(m) - 0.02);
+    const now = host && laid.get(host.id);
+    if (host && !now) continue;
+    out.push(host && now ? { ...c, start: r3(Math.max(0, c.start + now.start - host.start)) } : c);
+  }
+  return normalizeTransitions(out);
+}
+
+/** The opening's main-row clips when `c` is one of them, else null. */
+function openingOf(clips: Clip[], c: Clip | undefined, o: RefitOptions): Clip[] | null {
+  if (!o.opening || !c || c.start >= o.opening - 0.02) return null;
+  return mainRow(clips).filter((x) => x.start < o.opening! - 0.02);
+}
+
 /** Delete main-row clips; the later ones move up onto the beats. Other clips are deleted as they are. */
 export function deleteAndRefit(clips: Clip[], ids: string[], o: RefitOptions): Clip[] {
   const before = mainRow(clips);
@@ -302,6 +364,16 @@ export function deleteAndRefit(clips: Clip[], ids: string[], o: RefitOptions): C
   const first = before.find((c) => gone.has(c.id));
   const rest = clips.filter((c) => !(gone.has(c.id) && !(c.trackId === TRACK_IDS.main && c.type === "media")));
   if (!first) return rest;
+  const opening = openingOf(rest, first, o);
+  if (opening) {
+    const left = relayOpening(rest, opening.filter((c) => !gone.has(c.id)), o.opening!);
+    const later = ids.filter((id) => before.some((c) => c.id === id && !opening.includes(c)));
+    if (!later.length) return left;
+    // Clips of the workout deleted together with some of the opening: those go in a second step, on the beats.
+    const by = openingEnd(left) - o.opening!;
+    const at = (t: number) => r3(t + by);
+    return deleteAndRefit(left, later, { ...o, opening: 0, beats: o.beats.map(at), strong: o.strong?.map((b) => ({ ...b, t: at(b.t) })), anchors: o.anchors?.map(at), drop: o.drop == null ? o.drop : at(o.drop) });
+  }
   return refitMain(rest, before, before.filter((c) => !gone.has(c.id)), first.start, o);
 }
 
@@ -310,6 +382,14 @@ export function moveAndRefit(clips: Clip[], ids: string[], index: number, o: Ref
   const before = mainRow(clips);
   const moving = before.filter((c) => ids.includes(c.id) && !c.locked);
   if (!moving.length) return clips;
+  const opening = openingOf(clips, moving[0], o);
+  if (opening) {
+    // Inside the opening the order can change; the opening and the workout don't mix.
+    const rest = opening.filter((c) => !moving.includes(c));
+    if (moving.some((c) => !opening.includes(c)) || index > rest.length) return clips;
+    return relayOpening(clips, [...rest.slice(0, index), ...moving, ...rest.slice(index)], o.opening!);
+  }
+  if (o.opening) index = Math.max(index, before.filter((c) => c.start < o.opening! - 0.02).length);
   const others = before.filter((c) => !moving.includes(c));
   const at = Math.max(0, Math.min(others.length, index));
   const order = [...others.slice(0, at), ...moving, ...others.slice(at)];
@@ -331,6 +411,8 @@ export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t
   if (edge === "start" ? t >= end(c) - MIN : t <= c.start + MIN) return clips;
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
   const cut = edge === "start" ? { ...trimStart(c, t, asset), start: c.start } : trimEnd(c, t, asset);
+  const opening = openingOf(clips, c, o);
+  if (opening) return relayOpening(clips, opening.map((x) => (x.id === id ? cut : x)), o.opening!);
   // A trimmed start is footage cut away on purpose: that clip doesn't go back to where the one before it stopped.
   return refitMain(clips, before, before.map((x) => (x.id === id ? cut : x)), c.start, o, edge === "start" ? [id] : []);
 }
@@ -359,6 +441,7 @@ export function slowAndStretch(clips: Clip[], ids: string[], mode: SlowLength, o
   const before = mainRow(clips);
   const targets = before.filter((c) => ids.includes(c.id) && !c.locked && !c.stretched);
   if (!targets.length) return { error: before.some((c) => ids.includes(c.id) && c.stretched) ? "This clip is already longer" : "Select an unlocked video clip on the main row" };
+  if (openingOf(clips, targets[0], o)) return { error: "Slow motion that makes a clip longer works on the workout, not on the opening" };
   const from = targets[0].start;
   const first = before.indexOf(targets[0]);
   const onBeats = o.beats.length > 1;

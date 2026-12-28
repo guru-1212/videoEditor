@@ -8,6 +8,7 @@ import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
+import { timelineEnd } from "@/lib/engine/timeline-ops";
 import { shakeLabel, steadyOn } from "@/lib/engine/stabilize";
 import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength, type StyleSettings } from "@/lib/engine/types";
@@ -28,6 +29,12 @@ import { LookGrid } from "./Inspector";
 import { FilterPreview } from "./FilterPreview";
 import { StepBeatFx } from "./BeatFxStep";
 import { LOOKS } from "@/lib/engine/looks";
+import { rememberAsk } from "@/lib/client/ask-prefs";
+import { validCut } from "@/lib/engine/cuts";
+import type { Project } from "@/lib/engine/types";
+import { StepChat, StepClips, StepList, StepSongLook } from "./AskSteps";
+import { cuttable, StepCut, useCutAt } from "./CutStep";
+import { Hero } from "./WizardParts";
 
 /** What "Continue video" does (media order). */
 const CONTINUE_HINT = "Each video plays from start to end, cut on the beats, then the next one (in the Media order). The reel is as long as your videos.";
@@ -44,13 +51,18 @@ let straightToTimeline = false;
 /**
  * Steps in order. `id` is what a project saves as `wizardStep`: ids stay fixed so saved projects
  * reopen on the same step ("Text" came later, so it has id 8; "Words", the song's words, id 9;
- * "Order", how the videos play, id 11; "Filter", the colour look, id 12).
+ * "Order", how the videos play, id 11; "Filter", the colour look, id 12; "Cut", id 14).
  */
-const STEPS = [
+type StepName =
+  | "Name" | "Music" | "Beats" | "Media" | "Cut" | "Order" | "Steady" | "Filter" | "Beat FX" | "Style" | "Text" | "Details" | "Words" | "Generate" | "Done"
+  | "Chat" | "List" | "Clips" | "Song & look";
+type Step = { id: number; name: StepName };
+const STEPS: Step[] = [
   { id: 0, name: "Name" },
   { id: 1, name: "Music" },
   { id: 2, name: "Beats" },
   { id: 3, name: "Media" },
+  { id: 14, name: "Cut" },
   { id: 11, name: "Order" },
   { id: 10, name: "Steady" },
   { id: 12, name: "Filter" },
@@ -61,16 +73,41 @@ const STEPS = [
   { id: 9, name: "Words" },
   { id: 6, name: "Generate" },
   { id: 7, name: "Done" },
-] as const;
-type StepName = (typeof STEPS)[number]["name"];
-const at = (name: StepName) => STEPS.findIndex((s) => s.name === name);
+];
+/** An "Ask ChatGPT" reel has its own, shorter way. */
+const ASK_STEPS: Step[] = [
+  { id: 15, name: "Chat" },
+  { id: 16, name: "List" },
+  { id: 17, name: "Clips" },
+  { id: 14, name: "Cut" },
+  { id: 18, name: "Song & look" },
+  { id: 6, name: "Generate" },
+  { id: 7, name: "Done" },
+];
+/** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
+const SONG_LOOK_IDS = [1, 2, 12, 13];
+
+const flowOf = (p: Pick<Project, "ask">) => (p.ask ? ASK_STEPS : STEPS);
+function stepOf(p: Project): number {
+  const flow = flowOf(p);
+  const i = flow.findIndex((s) => s.id === p.wizardStep);
+  if (i < 0 && p.ask && SONG_LOOK_IDS.includes(p.wizardStep)) return flow.findIndex((s) => s.name === "Song & look");
+  return Math.max(0, i);
+}
+const indexIn = (p: Pick<Project, "ask">) => (name: StepName) => flowOf(p).findIndex((s) => s.name === name);
 
 export function Wizard() {
   const open = useEditor((s) => s.wizardOpen);
   const project = useEditor((s) => s.project)!;
-  const step = Math.max(0, STEPS.findIndex((s) => s.id === project.wizardStep));
-  const cur = STEPS[step].name;
-  const setStep = (n: number) => S().update((d) => void (d.wizardStep = STEPS[Math.max(0, Math.min(STEPS.length - 1, n))].id), { history: false });
+  const flow = flowOf(project);
+  const at = indexIn(project);
+  const step = stepOf(project);
+  const cur = flow[step].name;
+  const setStep = (n: number) => {
+    const to = flow[Math.max(0, Math.min(flow.length - 1, n))];
+    if (to.name === "Cut" && cur !== "Cut") useCutAt.setState({ at: 0 });
+    S().update((d) => void (d.wizardStep = to.id), { history: false });
+  };
   const close = () => S().set({ wizardOpen: false });
 
   return (
@@ -79,7 +116,7 @@ export function Wizard() {
         <D.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md" />
         <D.Content
           onKeyDown={(e) => e.stopPropagation()}
-          className="fixed left-1/2 top-1/2 z-50 flex h-[min(720px,92dvh)] w-[min(880px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line-2 bg-panel shadow-2xl outline-none"
+          className="fixed left-1/2 top-1/2 z-50 flex h-[94dvh] w-[min(880px,95vw)] sm:h-[min(720px,92dvh)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line-2 bg-panel shadow-2xl outline-none"
         >
           <D.Title className="sr-only">Guided setup</D.Title>
           <D.Description className="sr-only">Create your reel step by step</D.Description>
@@ -88,7 +125,7 @@ export function Wizard() {
             <span className="hidden shrink-0 whitespace-nowrap text-sm font-semibold sm:inline">Create your reel</span>
             {/* Wraps onto more lines instead of hiding the last steps off the edge. */}
             <ol className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-1 gap-y-1.5" data-wizard-steps>
-              {STEPS.map(({ name: s }, i) => (
+              {flow.map(({ name: s }, i) => (
                 <li key={s} className="flex items-center gap-1">
                   <button
                     type="button"
@@ -102,7 +139,7 @@ export function Wizard() {
                     {/* On a phone only the current step shows its name (the others are numbers). */}
                     <span className={i === step ? "inline" : "hidden md:inline"}>{s}</span>
                   </button>
-                  {i < STEPS.length - 1 && <span className={cn("hidden h-px w-2 sm:block", i < step ? "bg-accent/60" : "bg-line-2")} />}
+                  {i < flow.length - 1 && <span className={cn("hidden h-px w-2 sm:block", i < step ? "bg-accent/60" : "bg-line-2")} />}
                 </li>
               ))}
             </ol>
@@ -115,6 +152,11 @@ export function Wizard() {
             {cur === "Music" && <StepMusic onSkip={() => setStep(at("Media"))} />}
             {cur === "Beats" && <StepBeats />}
             {cur === "Media" && <StepMedia />}
+            {cur === "Chat" && <StepChat />}
+            {cur === "List" && <StepList />}
+            {cur === "Clips" && <StepClips />}
+            {cur === "Song & look" && <StepSongLook />}
+            {cur === "Cut" && <StepCut />}
             {cur === "Order" && <StepOrder />}
             {cur === "Steady" && <StepSteady />}
             {cur === "Filter" && <StepFilter />}
@@ -126,6 +168,7 @@ export function Wizard() {
             {cur === "Generate" && (
               <StepGenerate
                 onDone={() => {
+                  if (S().project?.ask) rememberAsk(S().project!);
                   setStep(at("Done"));
                   if (straightToTimeline) {
                     straightToTimeline = false;
@@ -148,22 +191,41 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   const assets = useEditor((s) => s.assets);
   const readyMedia = project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
   const processing = project.media.some((m) => assets[m.assetId]?.status === "processing");
-  const cur = STEPS[step].name;
+  const at = indexIn(project);
+  const cur = flowOf(project)[step].name;
+  const videos = cuttable(project, assets).length;
+  const cutAt = Math.min(useCutAt((s) => s.at), Math.max(0, videos - 1));
   let canNext = true;
   let hint = "";
   if (cur === "Beats" && project.audioAssetId && project.analysisStatus === "pending") {
     canNext = false;
     hint = "Analysing the music…";
   }
-  if (cur === "Media" && readyMedia === 0) {
+  if ((cur === "Media" || cur === "Clips") && readyMedia === 0) {
     canNext = false;
-    hint = processing ? "Processing your files…" : "Add at least one photo or video";
+    hint = processing ? "Processing your files…" : cur === "Clips" ? "Add at least one clip" : "Add at least one photo or video";
   }
+  if (cur === "Clips" && readyMedia > 0 && processing) {
+    // Cut comes next: every clip has to be there for it.
+    canNext = false;
+    hint = "Getting your clips ready…";
+  }
+  const chat = project.ask?.chat ? assets[project.ask.chat.assetId] : undefined;
+  if (cur === "Chat" && !project.ask?.chat) hint = "No video? The reel then starts with the list";
+  if (cur === "Chat" && chat?.status === "processing") {
+    canNext = false;
+    hint = "Getting the video ready…";
+  }
+  if (cur === "Cut" && videos > 1) hint = `Video ${cutAt + 1} of ${videos}`;
+  if (cur === "Song & look" && !project.audioAssetId) hint = "No song: the clips change on a steady beat";
   if (step >= at("Generate")) return null;
   const next = () => {
     if (cur === "Music" && !project.audioAssetId) return setStep(at("Media"));
     // No song: no words to put on the reel.
     if (cur === "Details" && !project.audioAssetId) return setStep(at("Generate"));
+    // Photos only: nothing to cut.
+    if (cur === "Media" && !videos) return setStep(at("Order"));
+    if (cur === "Cut" && cutAt < videos - 1) return useCutAt.setState({ at: cutAt + 1 });
     setStep(step + 1);
   };
   const skipWords = () => {
@@ -171,9 +233,12 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
     setStep(at("Generate"));
   };
   return (
-    <div className="flex items-center gap-3 border-t border-line px-6 py-3">
+    <div className="flex items-center gap-1 border-t border-line px-3 py-3 sm:gap-3 sm:px-6">
       {step > 0 ? (
-        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => setStep(cur === "Media" && !project.audioAssetId ? at("Music") : step - 1)}>
+        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => {
+            if (cur === "Cut" && cutAt > 0) return useCutAt.setState({ at: cutAt - 1 });
+            setStep(cur === "Media" && !project.audioAssetId ? at("Music") : cur === "Order" && !videos ? at("Media") : step - 1);
+          }}>
           Back
         </Button>
       ) : (
@@ -181,7 +246,13 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
           Skip — I’ll edit manually
         </Button>
       )}
-      <span className="ml-auto text-xs text-muted">{hint}</span>
+      {/* Cut: a phone has no room for it beside three buttons, and the numbered pictures above say the same. */}
+      <span className="ml-auto min-w-0 text-xs text-muted">{cur === "Cut" ? <span className="hidden sm:inline">{hint}</span> : hint}</span>
+      {cur === "Cut" && cutAt < videos - 1 && (
+        <Button variant="ghost" onClick={() => setStep(step + 1)} data-wizard-skip-cut>
+          Skip the rest
+        </Button>
+      )}
       {cur === "Words" && (
         <Button variant="ghost" onClick={skipWords} data-wizard-skip-words>
           Skip
@@ -216,18 +287,8 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
         </Button>
       )}
       <Button variant="primary" disabled={!canNext} onClick={next}>
-        {cur === "Words" || (cur === "Details" && !project.audioAssetId) ? "Generate" : "Next"} <ArrowRight size={15} />
+        {cur === "Song & look" ? "Make reel" : cur === "Words" || (cur === "Details" && !project.audioAssetId) ? "Generate" : cur === "Cut" && cutAt < videos - 1 ? "Next video" : "Next"} <ArrowRight size={15} />
       </Button>
-    </div>
-  );
-}
-
-function Hero({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) {
-  return (
-    <div className="mb-6">
-      <div className="mb-3 grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent-2">{icon}</div>
-      <h2 className="text-xl font-bold tracking-tight">{title}</h2>
-      <p className="mt-1 max-w-xl text-sm text-muted">{text}</p>
     </div>
   );
 }
@@ -337,9 +398,15 @@ function StepOrder() {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
   const mode = project.style.orderMode;
-  const videos = project.media.map((m) => assets[m.assetId]).filter((a) => a?.kind === "video" && a.status === "ready");
-  const longest = Math.max(0, ...videos.map((a) => a!.duration ?? 0));
-  const total = videos.reduce((s, a) => s + (a!.duration ?? 0), 0);
+  // As long as the part picked in the Cut step.
+  const lengths = project.media.flatMap((m) => {
+    const a = assets[m.assetId];
+    if (a?.kind !== "video" || a.status !== "ready") return [];
+    const cut = validCut(m.cut, a);
+    return [cut ? cut.out - cut.in : (a.duration ?? 0)];
+  });
+  const longest = Math.max(0, ...lengths);
+  const total = lengths.reduce((s, d) => s + d, 0);
   const long = longest >= LONG_VIDEO;
   useEffect(() => {
     if (!long || autoPicked.has(project.id)) return;
@@ -830,7 +897,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
       {failed ? (
         <>
           <p className="text-sm text-bad">Generation failed — see the message in the corner. Check that media finished processing.</p>
-          <Button onClick={() => S().update((d) => void (d.wizardStep = STEPS[at("Media")].id), { history: false })}>Back to media</Button>
+          <Button onClick={() => S().update((d) => void (d.wizardStep = d.ask ? 17 : 3), { history: false })}>Back to media</Button>
         </>
       ) : project.analysisStatus === "pending" ? (
         <>
@@ -862,14 +929,14 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
 function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void }) {
   const project = useEditor((s) => s.project)!;
   const gen = project.generation;
-  const shots = project.clips.filter((c) => c.type === "media").length;
+  const shots = project.clips.filter((c) => c.type === "media" && (!project.ask || !c.ask)).length;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-5 py-6 text-center">
       <PartyPopper size={40} className="text-beat" />
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {shots} shots · {gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
+          {project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">

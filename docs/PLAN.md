@@ -166,6 +166,17 @@ Browser (Next.js + React)                  Local server (same machine / one cont
   - Measuring: cuts locked to the beat grid, a steady picture/sound lag taken out, a beat heard
     at half speed doubled (`fitBeatGrid`), and each cut found to the frame after the fast pass
 
+## Ask ChatGPT reels and the Cut step (December 2026)
+
+- [x] Cut step: a part and a framing per video (`MediaItem.cut` / `.frame`, `src/lib/engine/cuts.ts`).
+      The generator is given each cut video as if the file were only that part, so all styles and
+      media orders stay inside it
+- [x] "Ask ChatGPT" reels (`Project.ask`, `src/lib/engine/ask.ts`): hook, talk, list, then an
+      ordinary generated reel moved to after them, with its song. Edits on the opening move the song
+      and the workout along (`relayOpening` in `refit.ts`)
+- [x] ChatGPT's answer read into exercises (`workout-text.ts`), silent gaps found by loudness (`talk.ts`)
+- [ ] Tried on a phone with real videos
+
 ## Free deployment note
 
 Vercel's free tier cannot run FFmpeg/Python jobs or keep uploaded files. The free path is the

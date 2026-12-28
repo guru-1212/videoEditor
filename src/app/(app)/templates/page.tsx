@@ -1,8 +1,8 @@
 "use client";
-import { Clapperboard, Flame, Gauge, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gauge, MessageCircle, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createReel } from "@/lib/client/actions";
+import { createAskReel, createReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
@@ -49,6 +49,32 @@ export default function TemplatesPage() {
         </Button>
       </div>
       <MyTemplates busy={busy} onUse={(id) => use(id)} />
+
+      <div className="mb-10 flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-ask-template>
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+          <MessageCircle size={20} />
+        </span>
+        <div className="min-w-0 flex-1 basis-60">
+          <h2 className="font-semibold">Ask ChatGPT workout</h2>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted">For a daily series: a second of your hardest lift, your talk with ChatGPT (voices only), its workout as a list, then every exercise on the beat with its name. The song starts with the workout.</p>
+        </div>
+        <Button
+          variant="primary"
+          disabled={!!busy}
+          icon={busy === "ask" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+          onClick={async () => {
+            setBusy("ask");
+            try {
+              router.push(await createAskReel());
+            } catch (e) {
+              alert((e as Error).message);
+              setBusy(null);
+            }
+          }}
+        >
+          Use template
+        </Button>
+      </div>
 
       <div className="mb-4">
         <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">

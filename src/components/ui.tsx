@@ -230,6 +230,7 @@ export function NumberInput({
   suffix,
   className,
   decimals = 2,
+  label,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -239,6 +240,8 @@ export function NumberInput({
   suffix?: string;
   className?: string;
   decimals?: number;
+  /** Its name for screen readers, when no visible label belongs to it. */
+  label?: string;
 }) {
   const [text, setText] = useState(value.toFixed(decimals));
   const focused = useRef(false);
@@ -257,6 +260,7 @@ export function NumberInput({
       <input
         value={text}
         inputMode="decimal"
+        aria-label={label}
         onFocus={() => (focused.current = true)}
         onBlur={(e) => {
           focused.current = false;

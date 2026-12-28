@@ -11,9 +11,11 @@ export const CROPS: Record<CropId, { label: string; zoom: number; x: number; y: 
   right: { label: "Right part", zoom: 1.4, x: -0.13, y: 0 },
   top: { label: "Top part", zoom: 1.4, x: 0, y: 0.13 },
   bottom: { label: "Bottom part", zoom: 1.4, x: 0, y: -0.13 },
+  frame: { label: "My frame", zoom: 1, x: 0, y: 0 },
 };
 
-export const CROP_IDS = Object.keys(CROPS) as CropId[];
+/** The ready-made parts ("frame" is the user's own, from the Cut step). */
+export const CROP_IDS = (Object.keys(CROPS) as CropId[]).filter((id) => id !== "frame");
 
 export function cropSpec(id: CropId): CropSpec {
   const c = CROPS[id];

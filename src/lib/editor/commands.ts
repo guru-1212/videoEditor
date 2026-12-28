@@ -30,6 +30,7 @@ import {
   randomizeTransitions,
   replaceMedia,
   setTransition,
+  songPlacements,
   songTimeAt,
   splitAt,
   swapContent,
@@ -1043,7 +1044,7 @@ export const cmd = {
     if (!p) return;
     const r = range ?? (() => {
       const sec = p.analysis?.sections;
-      const offset = p.generation?.songStart ?? 0;
+      const offset = -songPlacements(p)[0].offset;
       const s = sec?.find((x) => time + offset >= x.start && time + offset < x.end);
       return s ? ([s.start - offset, s.end - offset] as [number, number]) : null;
     })();

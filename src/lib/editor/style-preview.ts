@@ -31,6 +31,7 @@ export function buildStylePreview(project: Project, assets: Record<string, Asset
     ...project,
     clips: [],
     generation: null,
+    ask: null, // the style shows on the workout, not on the talk before it
     style: { ...project.style, presetId: styleId, reelLength, ...(songFrom != null ? { songStart: songFrom } : {}) },
   };
   try {

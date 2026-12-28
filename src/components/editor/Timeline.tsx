@@ -37,7 +37,7 @@ import { useEditor } from "@/lib/editor/store";
 import { keyframeTimes } from "@/lib/engine/keyframes";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { TRACK_IDS } from "@/lib/engine/project";
-import { baseBeatId, moveClip, snap, snapPoints, songTimeAt, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
+import { baseBeatId, moveClip, snap, snapPoints, songPlacements, songTimeAt, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, BeatInstrument, Clip, Project, Track } from "@/lib/engine/types";
 import { BEAT_GROUPS, levelTier } from "@/lib/engine/beat-fill";
@@ -878,20 +878,22 @@ function BeatLane({
   const energy = project.analysis?.energy;
   const status = project.analysisStatus;
   const lane = useRef<HTMLDivElement>(null);
+  // Nothing of the song is drawn before its clip starts (like its beats), e.g. under the talk that opens an "Ask ChatGPT" reel.
+  const from = Math.max(0, songPlacements(project)[0].lo);
 
   // Energy curve (song time → timeline).
   const energyPath = useMemo(() => {
     if (!energy?.values.length) return "";
     const hop = energy.hop;
     const pts: string[] = [];
-    const t0 = Math.max(0, range[0] - songOffset);
+    const t0 = Math.max(0, Math.max(from, range[0]) - songOffset);
     const t1 = range[1] - songOffset;
     const i0 = Math.max(0, Math.floor(t0 / hop));
     const i1 = Math.min(energy.values.length - 1, Math.ceil(t1 / hop));
     const step = Math.max(1, Math.floor(1 / (hop * zoom) * 2));
     for (let i = i0; i <= i1; i += step) pts.push(`${((i * hop + songOffset) * zoom).toFixed(1)},${(BEAT_H - 2 - energy.values[i] * (BEAT_H - 12)).toFixed(1)}`);
     return pts.length > 1 ? `M${pts.join("L")}` : "";
-  }, [energy, range, songOffset, zoom]);
+  }, [energy, range, songOffset, zoom, from]);
 
   return (
     <div
@@ -906,14 +908,15 @@ function BeatLane({
       {status === "error" && <div className="absolute inset-0 flex items-center px-3 text-[11px] text-bad">Beat analysis failed — see Music panel</div>}
       {status === "none" && !project.audioAssetId && <div className="absolute inset-0 flex items-center px-3 text-[11px] text-faint">Add music to see beats</div>}
       {sections.map((s, i) => {
-        const a = s.start + songOffset;
+        const a = Math.max(from, s.start + songOffset);
         const b = s.end + songOffset;
-        if (b < range[0] || a > range[1]) return null;
+        if (b <= from || b < range[0] || a > range[1]) return null;
         return (
           <Tip key={i} label={`${s.label} · click to select for “Regenerate section”`}>
             <button
               type="button"
-              onClick={() => onSection(Math.max(0, a), b)}
+              data-section={s.label}
+              onClick={() => onSection(a, b)}
               className="absolute top-0 h-[7px] overflow-hidden rounded-b-sm opacity-80 transition-opacity hover:opacity-100"
               style={{ left: a * zoom + 1, width: Math.max(2, (b - a) * zoom - 2), background: SECTION_COLORS[s.label] ?? "#555" }}
             >
@@ -923,18 +926,18 @@ function BeatLane({
         );
       })}
       {sections.map((s, i) => {
-        const a = s.start + songOffset;
+        const a = Math.max(from, s.start + songOffset);
         if ((s.end + songOffset) * zoom - a * zoom < 40 || a > range[1]) return null;
         return (
-          <span key={`l${i}`} className="pointer-events-none absolute top-[8px] text-[9px] font-semibold uppercase tracking-wide" style={{ left: Math.max(0, a) * zoom + 4, color: SECTION_COLORS[s.label] ?? "#888" }}>
+          <span key={`l${i}`} className="pointer-events-none absolute top-[8px] text-[9px] font-semibold uppercase tracking-wide" style={{ left: a * zoom + 4, color: SECTION_COLORS[s.label] ?? "#888" }}>
             {s.label}
           </span>
         );
       })}
       {buildUps.map((b, i) => {
-        const a = b.start + songOffset;
+        const a = Math.max(from, b.start + songOffset);
         const e = b.end + songOffset;
-        if (e < range[0] || a > range[1]) return null;
+        if (e <= from || e < range[0] || a > range[1]) return null;
         return (
           <Tip key={`bu${i}`} label={`Build-up (${b.kind === "roll" ? "drum roll" : "rising"}) · tap to shake + zoom this part until the drop`}>
             <button
@@ -942,13 +945,13 @@ function BeatLane({
               data-buildup={i}
               onClick={(ev) => {
                 ev.stopPropagation();
-                cmd.addBuildUp(Math.max(0, a), e);
+                cmd.addBuildUp(a, e);
                 useEditor.getState().notify("Shake + zoom added over this build-up, with a punch on the drop. Undo removes it.", "ok");
               }}
               className="absolute bottom-0 top-[7px] rounded-sm border-2 border-[#fb923c] opacity-80 hover:opacity-100"
               style={{
-                left: Math.max(0, a) * zoom,
-                width: Math.max(4, (e - Math.max(0, a)) * zoom),
+                left: a * zoom,
+                width: Math.max(4, (e - a) * zoom),
                 // Stripes, so it does not look like the orange "drop" section bar above it.
                 background: "repeating-linear-gradient(135deg, rgba(251,146,60,0.45) 0 5px, rgba(251,146,60,0.08) 5px 10px)",
               }}

@@ -18,6 +18,36 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.54",
+    title: "Ask ChatGPT workout reels, and a Cut step before the timeline",
+    items: [
+      {
+        id: "54-ask",
+        title: "Ask ChatGPT workout (Home or Templates)",
+        what: "A template for a daily series. Add the video where you ask ChatGPT for a workout, paste its answer, and add one clip per exercise. The reel opens with a second of your hardest lift and the day, then your talk with voices only and without silent gaps, then the workout as a list. The song starts with the workout: each exercise plays in one piece with its name on it and changes on a strong beat. The next reel takes over your song, filter and effects, and counts the day up.",
+        test: [
+          "Home › Ask ChatGPT workout. Add the talk: “In the reel” shows how long it plays without its gaps.",
+          "Paste ChatGPT’s answer and check the names and sets.",
+          "Add one clip per exercise, cut them, pick a song and tap Make reel.",
+          "Play it: no song during the talk, and the song starts with the first exercise.",
+          "Start another one: the day is one higher and the song is already there.",
+        ],
+        help: "ask-chatgpt",
+      },
+      {
+        id: "54-cut",
+        title: "Cut step (guided setup, after Media)",
+        what: "Your videos open one after the other. Drag the yellow ends to pick the part that plays, and drag, pinch or zoom the picture to place yourself in the frame. Only that part goes to the timeline, in every style. The video itself is never changed.",
+        test: [
+          "New reel › add videos › Next: the Cut step opens. Pick a part and zoom in on yourself.",
+          "Generate: every clip shows only the part you picked, framed as you placed it.",
+          "Open the guided setup again and change the cut: the new part is used.",
+        ],
+        help: "cut-step",
+      },
+    ],
+  },
+  {
     version: "1.0.53",
     title: "Faster exports of 4K videos, and a report of where the time went",
     items: [

@@ -316,6 +316,8 @@ export const useEditor = create<Editor>()((set, get) => {
             }, { history: false });
           });
         }
+        // A song taken over from the last reel: find its beats now.
+        if (project.audioAssetId && project.analysisStatus === "none" && byId[project.audioAssetId]) void get().analyze();
         const processing = assets.filter((a) => a.status === "processing").map((a) => a.id);
         if (processing.length) void get().refreshAssets(processing);
         api.jobs({ projectId: id, type: "render" }).then((jobs) => {
