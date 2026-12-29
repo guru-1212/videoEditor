@@ -6,6 +6,7 @@ import { useIsMobile } from "@/lib/client/media-query";
 import { usePrefs } from "@/lib/client/prefs";
 import { installUnloadSave, useEditor, type MobilePanel } from "@/lib/editor/store";
 import { Button, cn, Spinner, TipProvider } from "@/components/ui";
+import { ClipToolBar, ClipToolSheet } from "./ClipTools";
 import { ExportDialog } from "./ExportDialog";
 import { Inspector } from "./Inspector";
 import { LeftPanel } from "./LeftPanel";
@@ -184,6 +185,8 @@ function MobileEditor() {
   const panelH = usePrefs((s) => s.mobilePanelH);
   const panel = useEditor((s) => s.mobilePanel);
   const selCount = useEditor((s) => s.selection.length);
+  // Like other phone editors: tapping a clip swaps the tabs for that clip's tools.
+  const tools = panel === "timeline" && selCount > 0;
   return (
     <div className="flex h-full flex-col">
       <TopBar />
@@ -194,13 +197,15 @@ function MobileEditor() {
       </div>
       <div className="flex shrink-0 flex-col border-t border-line" style={{ height: `${panelH}dvh` }}>
         <PanelHandle />
-        <div className="min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1">
           {panel === "timeline" && <Timeline />}
+          {tools && <ClipToolSheet />}
           {panel === "media" && <LeftPanel />}
           {panel === "edit" && <Inspector />}
         </div>
         <nav className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
-          {MOBILE_TABS.map(({ value, label, icon: Icon }) => (
+          {tools && <ClipToolBar />}
+          {!tools && MOBILE_TABS.map(({ value, label, icon: Icon }) => (
             <button
               key={value}
               type="button"

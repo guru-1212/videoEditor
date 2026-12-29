@@ -3,7 +3,7 @@
  * which keeps undo/redo trivial and makes everything unit-testable.
  */
 import { buildMotionKeyframes } from "./motion";
-import { kfId, scaleKeyframes, sliceKeyframes, sourceTimeAt, sourceSpan, withSpeedOf } from "./keyframes";
+import { kfId, scaleKeyframes, sliceKeyframes, sourceTimeAt, sourceSpan, valueAt, withSpeedOf } from "./keyframes";
 import { uid } from "./project";
 import { Rng } from "./random";
 import { TRANSITIONS } from "./transitions";
@@ -126,9 +126,11 @@ export function moveClip(clips: Clip[], id: string, newStart: number, newTrackId
 export function trimStart(c: Clip, t: number, asset?: Asset): Clip {
   let newStart = Math.min(t, end(c) - MIN_CLIP);
   let delta = newStart - c.start;
+  // How fast the footage runs at the clip's start (a speed edit has its own curve).
+  const rate = c.keyframes.speed?.length ? Math.max(0.05, valueAt(c, "speed", 0)) : c.speed;
   if (c.type === "media" || c.type === "audio") {
     // Cannot reveal source before 0.
-    const minDelta = -c.sourceIn / Math.max(0.01, c.speed);
+    const minDelta = -c.sourceIn / Math.max(0.01, rate);
     if (delta < minDelta && (asset?.kind === "video" || c.type === "audio")) {
       delta = minDelta;
       newStart = c.start + delta;
@@ -140,13 +142,17 @@ export function trimStart(c: Clip, t: number, asset?: Asset): Clip {
   for (const [p, list] of Object.entries(c.keyframes) as [AnimProp, NonNullable<KeyframeMap[AnimProp]>][]) {
     shifted[p] = list.map((k) => ({ ...k, t: r3(k.t - delta) }));
   }
-  return {
+  const next: Clip = {
     ...c,
     start: r3(newStart),
     duration: r3(c.duration - delta),
-    sourceIn: r3(Math.max(0, c.sourceIn + delta * c.speed)),
-    keyframes: c.motion ? c.keyframes : shifted,
+    // The picture now at the new start was already playing there, whatever the speed curve.
+    sourceIn: r3(Math.max(0, delta > 0 ? sourceTimeAt(c, delta) : c.sourceIn + delta * rate)),
+    keyframes: shifted,
   };
+  // A motion preset spans the new length; the speed curve stays where it was in the footage.
+  if (c.motion) next.keyframes = withSpeedOf(refitKeyframes(next, next.duration), shifted);
+  return next;
 }
 
 /** Trim the end edge to `t`. */
@@ -162,6 +168,22 @@ export function trimEnd(c: Clip, t: number, asset?: Asset): Clip {
   const next = { ...c, duration: r3(dur) };
   if (c.motion) next.keyframes = refitKeyframes(next, c.duration);
   return next;
+}
+
+/**
+ * How far a photo, video or sound may be stretched on its row before it would lie over the clip
+ * next to it. Clips that already overlap it don't count.
+ */
+export function trimRoom(clips: Clip[], c: Clip): { from: number; to: number } {
+  let from = 0;
+  let to = Infinity;
+  if (c.type !== "media" && c.type !== "audio") return { from, to };
+  for (const x of clips) {
+    if (x.id === c.id || x.trackId !== c.trackId) continue;
+    if (end(x) <= c.start + 1e-3) from = Math.max(from, end(x));
+    else if (x.start >= end(c) - 1e-3) to = Math.min(to, x.start);
+  }
+  return { from, to };
 }
 
 export function splitClip(c: Clip, t: number): [Clip, Clip] {

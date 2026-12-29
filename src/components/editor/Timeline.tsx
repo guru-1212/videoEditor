@@ -12,6 +12,7 @@ import {
   Headphones,
   Lock,
   LockOpen,
+  Magnet,
   Maximize2,
   MoreHorizontal,
   Music2,
@@ -30,14 +31,14 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileUrl } from "@/lib/client/api";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
-import { keyframeTimes } from "@/lib/engine/keyframes";
+import { keyframeTimes, sourceTimeAt } from "@/lib/engine/keyframes";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { TRACK_IDS } from "@/lib/engine/project";
-import { baseBeatId, moveClip, snap, snapPoints, songPlacements, songTimeAt, swapContent, timelineBeats, timelineEnd, trimEnd, trimStart, type TimelineBeat } from "@/lib/engine/timeline-ops";
+import { baseBeatId, moveClip, snap, snapPoints, songPlacements, songTimeAt, swapContent, timelineBeats, timelineEnd, type TimelineBeat } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, BeatInstrument, Clip, Project, Track } from "@/lib/engine/types";
 import { BEAT_GROUPS, levelTier } from "@/lib/engine/beat-fill";
@@ -56,6 +57,12 @@ const BEAT_H = 30;
 /** Height of a row made small (empty rows are small until something is put on them). */
 const SMALL_H = 16;
 
+type DragPoint = { clientX: number; clientY: number; altKey: boolean };
+/** Dragging within this many px of the timeline's left or right edge scrolls it, up to this fast (px per second). */
+const EDGE_PX = 44;
+const EDGE_SPEED = 700;
+const isMainMedia = (c: Clip) => c.trackId === TRACK_IDS.main && c.type === "media";
+
 /** Tracks in the user's own row order (track ids in `order` first, the rest after, as they were). */
 export function orderTracks(tracks: Track[], order: string[]): Track[] {
   const rank = (t: Track, i: number) => {
@@ -66,6 +73,15 @@ export function orderTracks(tracks: Track[], order: string[]): Track[] {
     .map((t, i) => ({ t, r: rank(t, i) }))
     .sort((a, b) => a.r - b.r)
     .map((x) => x.t);
+}
+/** Put row `id` where row `over` is now (hidden empty rows keep their place too). */
+function putRowAt(tracks: Track[], id: string, over: string) {
+  const p = usePrefs.getState();
+  const ids = orderTracks(tracks, p.trackOrder).map((t) => t.id);
+  const to = ids.indexOf(over);
+  ids.splice(ids.indexOf(id), 1);
+  ids.splice(to, 0, id);
+  p.set({ trackOrder: ids });
 }
 const TRACK_H: Record<string, number> = { [TRACK_IDS.text]: 30, [TRACK_IDS.fx]: 28, [TRACK_IDS.light]: 28, [TRACK_IDS.grade]: 24, [TRACK_IDS.overlay]: 40, [TRACK_IDS.main]: 58, [TRACK_IDS.music]: 44, [TRACK_IDS.audio2]: 34 };
 const trackH = (id: string) => TRACK_H[id] ?? 36;
@@ -97,10 +113,11 @@ const CLIP_STYLE: Record<string, { bg: string; border: string }> = {
 };
 
 type Drag =
-  | { kind: "move"; ids: string[]; primary: string; x0: number; y0: number; starts: Record<string, number>; dt: number; trackId: string | null; moved: boolean; alt: boolean; swapTarget: string | null }
-  | { kind: "trim"; id: string; edge: "start" | "end"; x0: number; orig: Clip; edgeT: number }
+  | { kind: "move"; ids: string[]; primary: string; x0: number; y0: number; scroll0: number; starts: Record<string, number>; dt: number; trackId: string | null; moved: boolean; alt: boolean; swapTarget: string | null }
+  /** Dragging an edge of `id` (and of the other selected clips): `from` is the reel before the drag, `line0` the playhead then. */
+  | { kind: "trim"; id: string; ids: string[]; edge: "start" | "end"; x0: number; scroll0: number; from: Clip[]; line0: number; by: number }
   | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; cx0: number; cy0: number; cx1: number; cy1: number; additive: boolean; base: string[] }
-  | { kind: "beat"; id: string; x0: number; t0: number; t: number; moved: boolean }
+  | { kind: "beat"; id: string; x0: number; scroll0: number; t0: number; t: number; moved: boolean }
   | { kind: "scrub" }
   | { kind: "row"; id: string; overId: string | null };
 
@@ -243,19 +260,24 @@ export function Timeline() {
   const trackOrder = usePrefs((s) => s.trackOrder);
   const rowSize = usePrefs((s) => s.rowSize);
   const usedTracks = useMemo(() => new Set(project.clips.map((c) => c.trackId)), [project.clips]);
+  // Phones: rows with nothing on them stay hidden, so the clips get the room.
+  const hideEmpty = usePrefs((s) => !s.showEmptyRows) && isMobile;
+  const emptyRow = useCallback((id: string) => id !== TRACK_IDS.main && !usedTracks.has(id) && rowSize[id] !== "big", [usedTracks, rowSize]);
+  const empties = project.tracks.filter((t) => emptyRow(t.id)).length;
   // Rows from the top; the beats and the time row (with the blue line's handle) sit under them,
   // at the bottom, so a finger dragging the time never covers the clips.
   const rows = useMemo(() => {
     const out: { track: Track; y: number; h: number; small: boolean }[] = [];
     let y = 0;
     for (const t of orderTracks(project.tracks, trackOrder)) {
+      if (hideEmpty && emptyRow(t.id)) continue;
       const small = (rowSize[t.id] ?? (usedTracks.has(t.id) ? "big" : "small")) === "small";
       const h = small ? SMALL_H : trackH(t.id);
       out.push({ track: t, y, h, small });
       y += h;
     }
     return out;
-  }, [project.tracks, trackOrder, rowSize, usedTracks]);
+  }, [project.tracks, trackOrder, rowSize, usedTracks, hideEmpty, emptyRow]);
   const tracksH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
   const plan = useMemo(() => beatPlan(project, assets), [project, assets]);
 
@@ -296,19 +318,30 @@ export function Timeline() {
   );
 
   /* -------------------------- drag handling -------------------------- */
+  /** Where the finger or mouse is, so the drag goes on while the timeline scrolls under it. */
+  const pointer = useRef<DragPoint>({ clientX: 0, clientY: 0, altKey: false });
+  /** Where the drag began: only a move towards an edge scrolls, not a grab that starts near one. */
+  const pressX = useRef(0);
+  const grab = (e: React.PointerEvent) => {
+    pointer.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
+    pressX.current = e.clientX;
+  };
+  const moveRef = useRef<(e: DragPoint) => void>(() => {});
   useEffect(() => {
     if (!drag) return;
-    const onMove = (e: PointerEvent) => {
+    const onMove = (e: DragPoint) => {
       const d = dragRef.current;
       if (!d) return;
+      pointer.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
       const st = useEditor.getState();
+      /** Seconds the finger moved along the reel, counting what the timeline scrolled meanwhile. */
+      const moved = (x0: number, scroll0: number) => (e.clientX - x0 + (scroller.current?.scrollLeft ?? scroll0) - scroll0) / zoom;
       if (d.kind === "scrub") return st.setTime(timeAt(e.clientX));
       if (d.kind === "move") {
         const p = st.project!;
         const prim = p.clips.find((c) => c.id === d.primary)!;
-        let dt = (e.clientX - d.x0) / zoom;
-        const moved = d.moved || Math.abs(e.clientX - d.x0) > 3 || Math.abs(e.clientY - d.y0) > 3;
-        if (!moved) return;
+        let dt = moved(d.x0, d.scroll0);
+        if (!d.moved && Math.abs(e.clientX - d.x0) <= 3 && Math.abs(e.clientY - d.y0) <= 3) return;
         const exclude = new Set(d.ids);
         const s0 = d.starts[prim.id];
         const sStart = snapT(s0 + dt, exclude);
@@ -332,13 +365,27 @@ export function Timeline() {
         }
         setDrag({ ...d, dt, trackId, moved: true, alt: e.altKey, swapTarget });
       } else if (d.kind === "trim") {
-        const raw = d.orig[d.edge === "start" ? "start" : "start"] + (d.edge === "start" ? 0 : d.orig.duration) + (e.clientX - d.x0) / zoom;
-        setDrag({ ...d, edgeT: snapT(raw, new Set([d.id])) });
+        const orig = d.from.find((c) => c.id === d.id)!;
+        const edge0 = d.edge === "start" ? orig.start : orig.start + orig.duration;
+        let by = moved(d.x0, d.scroll0);
+        // On the main row the cut itself finds its beat (see trimClips); other rows snap here, not
+        // to the playhead, which follows the edge.
+        if (snapping && !isMainMedia(orig)) {
+          const pts = snapPoints({ beats: beats.map((b) => b.t), clips: d.from, playhead: d.line0, excludeIds: new Set(d.ids), useBeats: true, useClips: true });
+          by = snap(edge0 + by, pts, 8 / zoom).t - edge0;
+        }
+        if (Math.abs(by - d.by) < 1e-4) return;
+        cmd.trimTo(d.from, d.ids, d.edge, by);
+        // The preview shows the picture at the edge: the clip's new first or last frame.
+        const now = useEditor.getState().project!.clips.find((c) => c.id === d.id);
+        if (now) st.setTime(d.edge === "start" ? now.start : Math.max(now.start, now.start + now.duration - 1 / 30));
+        setDrag({ ...d, by });
       } else if (d.kind === "marquee") {
         const cr = content.current!.getBoundingClientRect();
         setDrag({ ...d, x1: e.clientX, y1: e.clientY, cx1: e.clientX - cr.left, cy1: e.clientY - cr.top });
-        const t0 = timeAt(Math.min(d.x0, e.clientX));
-        const t1 = timeAt(Math.max(d.x0, e.clientX));
+        const from = Math.max(0, (d.cx0 - HEADER_W) / zoom);
+        const t0 = Math.min(from, timeAt(e.clientX));
+        const t1 = Math.max(from, timeAt(e.clientX));
         const r = content.current!.getBoundingClientRect();
         const y0 = Math.min(d.y0, e.clientY) - r.top;
         const y1 = Math.max(d.y0, e.clientY) - r.top;
@@ -346,7 +393,7 @@ export function Timeline() {
         const ids = st.project!.clips.filter((c) => tracksHit.includes(c.trackId) && c.start < t1 && c.start + c.duration > t0).map((c) => c.id);
         st.set({ selection: d.additive ? [...new Set([...d.base, ...ids])] : ids });
       } else if (d.kind === "beat") {
-        const t = Math.max(0, d.t0 + (e.clientX - d.x0) / zoom);
+        const t = Math.max(0, d.t0 + moved(d.x0, d.scroll0));
         setDrag({ ...d, t, moved: true });
       } else if (d.kind === "row") {
         const row = rowAt(e.clientY);
@@ -361,11 +408,7 @@ export function Timeline() {
       if (d.kind === "move" && d.moved) dragMoved.current = true;
       if (d.kind === "row") {
         if (d.overId && d.overId !== d.id) {
-          const ids = rows.map((r) => r.track.id);
-          const to = ids.indexOf(d.overId);
-          ids.splice(ids.indexOf(d.id), 1);
-          ids.splice(to, 0, d.id);
-          usePrefs.getState().set({ trackOrder: ids });
+          putRowAt(st.project!.tracks, d.id, d.overId);
         }
         return;
       }
@@ -377,7 +420,7 @@ export function Timeline() {
         if (Math.abs(d.dt) < 1e-4 && !d.trackId) return;
         // Main row: the drop picks a new place in the order; the clips stay back to back on the beats.
         const p = st.project!;
-        const isMain = (id: string) => p.clips.some((c) => c.id === id && c.trackId === TRACK_IDS.main && c.type === "media");
+        const isMain = (id: string) => p.clips.some((c) => c.id === id && isMainMedia(c));
         if (!d.trackId && d.ids.every(isMain)) {
           const prim = p.clips.find((c) => c.id === d.primary)!;
           const centre = d.starts[prim.id] + d.dt + prim.duration / 2;
@@ -393,15 +436,8 @@ export function Timeline() {
           return out;
         });
       } else if (d.kind === "trim") {
-        if (d.orig.trackId === TRACK_IDS.main && d.orig.type === "media") {
-          // Main row: the clip keeps its place and the clips after it follow, on the beats.
-          if (Math.abs(d.edgeT - (d.edge === "start" ? d.orig.start : d.orig.start + d.orig.duration)) > 1e-3) cmd.trimMainEdge(d.id, d.edge, d.edgeT);
-          return;
-        }
-        const asset = d.orig.assetId ? st.assets[d.orig.assetId] : undefined;
-        st.setClips((clips) =>
-          clips.map((c) => (c.id === d.id ? (d.edge === "start" ? trimStart(c, d.edgeT, asset) : trimEnd(c, d.edgeT, asset)) : c)),
-        );
+        dragMoved.current = true;
+        cmd.endTrim(d.from, d.ids, d.edge);
       } else if (d.kind === "beat" && d.moved) {
         const songT = songTimeAt(st.project!, d.t);
         st.update((p) => {
@@ -415,7 +451,11 @@ export function Timeline() {
         });
       }
     };
-    const onCancel = () => setDrag(null);
+    const onCancel = () => {
+      if (dragRef.current?.kind === "trim") useEditor.getState().cancelTx();
+      setDrag(null);
+    };
+    moveRef.current = onMove;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
@@ -424,7 +464,32 @@ export function Timeline() {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
     };
-  }, [drag, zoom, rows, snapT, timeAt, rowAt, songOffset]);
+  }, [drag, zoom, rows, snapT, snapping, beats, timeAt, rowAt, songOffset, HEADER_W]);
+
+  /* Held near the left or right edge, a drag scrolls the timeline: the nearer, the faster. */
+  const scrolls = drag != null && drag.kind !== "row" && (drag.kind !== "move" || drag.moved);
+  useEffect(() => {
+    if (!scrolls) return;
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const el = scroller.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const x = pointer.current.clientX;
+        const near = (d: number) => Math.min(1, Math.max(0, 1 - d / EDGE_PX));
+        const towards = x - pressX.current;
+        const speed = towards > 8 ? near(r.right - x) : towards < -8 ? -near(x - r.left - HEADER_W) : 0;
+        const was = el.scrollLeft;
+        if (speed) el.scrollLeft = was + speed * EDGE_SPEED * Math.min(0.15, (now - last) / 1000);
+        if (el.scrollLeft !== was) moveRef.current(pointer.current);
+      }
+      last = now;
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [scrolls, HEADER_W]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -550,6 +615,8 @@ export function Timeline() {
     }
     const track = project.tracks.find((t) => t.id === clip.trackId);
     if (clip.locked || track?.locked) return;
+    grab(e);
+    const scroll0 = scroller.current?.scrollLeft ?? 0;
     if (mode === "move") {
       const ids = sel.filter((id) => {
         const c = project.clips.find((x) => x.id === id);
@@ -557,9 +624,14 @@ export function Timeline() {
       });
       const starts: Record<string, number> = {};
       for (const id of ids) starts[id] = project.clips.find((c) => c.id === id)!.start;
-      setDrag({ kind: "move", ids, primary: clip.id, x0: e.clientX, y0: e.clientY, starts, dt: 0, trackId: null, moved: false, alt: e.altKey, swapTarget: null });
+      setDrag({ kind: "move", ids, primary: clip.id, x0: e.clientX, y0: e.clientY, scroll0, starts, dt: 0, trackId: null, moved: false, alt: e.altKey, swapTarget: null });
     } else {
-      setDrag({ kind: "trim", id: clip.id, edge: mode, x0: e.clientX, orig: clip, edgeT: mode === "start" ? clip.start : clip.start + clip.duration });
+      const locked = new Set(project.tracks.filter((t) => t.locked).map((t) => t.id));
+      // Several clips selected: the same edge of each one moves along.
+      const ids = project.clips.filter((c) => sel.includes(c.id) && !c.locked && !locked.has(c.trackId)).map((c) => c.id);
+      st.setPlaying(false);
+      st.begin();
+      setDrag({ kind: "trim", id: clip.id, ids, edge: mode, x0: e.clientX, scroll0, from: project.clips, line0: st.time, by: 0 });
     }
   };
 
@@ -574,6 +646,7 @@ export function Timeline() {
     const cr = content.current!.getBoundingClientRect();
     const cx = e.clientX - cr.left;
     const cy = e.clientY - cr.top;
+    grab(e);
     setDrag({ kind: "marquee", x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, cx0: cx, cy0: cy, cx1: cx, cy1: cy, additive, base: st.selection });
   };
 
@@ -581,10 +654,15 @@ export function Timeline() {
     if ((e.nativeEvent as PointerEvent).pointerType === "touch" && e.target === e.currentTarget && !multiRef.current) useEditor.getState().set({ selection: [], selectedBeats: [] });
   };
 
+  const startScrub = (e: React.PointerEvent) => {
+    grab(e);
+    setDrag({ kind: "scrub" });
+  };
+
   const onRulerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     useEditor.getState().setTime(timeAt(e.clientX));
-    setDrag({ kind: "scrub" });
+    startScrub(e);
   };
 
   /* -------------------------- drop from media bin -------------------------- */
@@ -628,20 +706,26 @@ export function Timeline() {
   const marquee =
     drag?.kind === "marquee" ? { left: Math.min(drag.cx0, drag.cx1), top: Math.min(drag.cy0, drag.cy1), width: Math.abs(drag.cx1 - drag.cx0), height: Math.abs(drag.cy1 - drag.cy0) } : null;
 
+  const trimmed = drag?.kind === "trim" ? project.clips.find((c) => c.id === drag.id) : undefined;
+  const standing = drag?.kind === "trim" && drag.edge === "start" && drag.by && trimmed && isMainMedia(trimmed) ? new Map(drag.from.map((c) => [c.id, c])) : null;
   const displayClip = (c: Clip): Clip => {
     if (!drag) return c;
     if (drag.kind === "move" && drag.ids.includes(c.id) && drag.moved && !drag.swapTarget) return { ...c, start: drag.starts[c.id] + drag.dt, trackId: drag.trackId ?? c.trackId };
-    if (drag.kind === "trim" && drag.id === c.id) {
-      const asset = c.assetId ? assets[c.assetId] : undefined;
-      return drag.edge === "start" ? trimStart(c, drag.edgeT, asset) : trimEnd(c, drag.edgeT, asset);
-    }
-    return c;
+    // A main-row clip's start edge stays under the finger and everything else stands still until it
+    // is let go; then the clip and the ones after it move up.
+    const was = standing?.get(c.id);
+    if (drag.kind !== "trim" || !was) return c;
+    return drag.ids.includes(c.id) ? { ...c, start: was.start + was.duration - c.duration } : was;
   };
+  /** Clips being dragged stay drawn even when scrolled out of view, so the finger keeps hold of them. */
+  const held = new Set(drag?.kind === "move" || drag?.kind === "trim" ? drag.ids : []);
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-line bg-panel">
-      <Toolbar viewport={viewport} rippleDelete={rippleDelete} />
+      {isMobile ? <PhoneToolbar viewport={viewport} rippleDelete={rippleDelete} /> : <Toolbar viewport={viewport} rippleDelete={rippleDelete} />}
       {isMobile && selection.length > 0 && <SelectionBar multi={multi} setMulti={setMulti} openMenu={(x, y) => setMenu({ x, y, clipId: selection[0] })} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      {drag?.kind === "trim" && trimmed && <TrimBadge clip={trimmed} before={drag.from.find((c) => c.id === drag.id)!} count={drag.ids.length} />}
       <div
         ref={scroller}
         className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto"
@@ -682,26 +766,22 @@ export function Timeline() {
                 onGrip={() => setDrag({ kind: "row", id: track.id, overId: track.id })}
                 onSelectRow={() => selectRow(track.id)}
                 onMove={(dir) => {
-                  const ids = rows.map((r) => r.track.id);
-                  const i = ids.indexOf(track.id);
-                  const j = i + dir;
-                  if (j < 0 || j >= ids.length) return;
-                  [ids[i], ids[j]] = [ids[j], ids[i]];
-                  usePrefs.getState().set({ trackOrder: ids });
+                  const next = rows[rows.findIndex((r) => r.track.id === track.id) + dir];
+                  if (next) putRowAt(project.tracks, track.id, next.track.id);
                 }}
               />
               <div
-                className={cn("relative flex-1 border-b border-line/70", track.id === TRACK_IDS.main ? "bg-[#ffffff05]" : "", dropHint?.trackId === track.id && "bg-accent/10")}
+                className={cn("relative isolate flex-1 border-b border-line/70", track.id === TRACK_IDS.main ? "bg-[#ffffff05]" : "", dropHint?.trackId === track.id && "bg-accent/10")}
                 onPointerDown={onLaneDown}
                 onClick={onLaneClick}
                 onDoubleClick={(e) => track.kind === "text" && (useEditor.getState().setTime(timeAt(e.clientX)), cmd.addText())}
               >
                 {(byTrack.get(track.id) ?? [])
                   .map(displayClip)
-                  .filter((c) => c.start <= visibleRange[1] && c.start + c.duration >= visibleRange[0])
+                  .filter((c) => held.has(c.id) || (c.start <= visibleRange[1] && c.start + c.duration >= visibleRange[0]))
                   .map((c) => (
+                    <Fragment key={c.id}>
                     <ClipView
-                      key={c.id}
                       clip={c}
                       asset={c.assetId ? assets[c.assetId] : undefined}
                       zoom={zoom}
@@ -723,13 +803,28 @@ export function Timeline() {
                         setMenu({ x: e.clientX, y: e.clientY, clipId: c.id });
                       }}
                     />
+                    {sel.has(c.id) && !multi && !c.locked && !track.locked && <TrimHandles clip={c} zoom={zoom} h={h} next={sel.size > 1 ? selectedNextTo(byTrack.get(track.id) ?? [], c, sel) : NO_NEXT} onDown={startClipDrag} />}
+                    </Fragment>
                   ))}
+                {track.id === TRACK_IDS.main && !small && !drag && !multi && <CutButtons clips={byTrack.get(track.id) ?? []} zoom={zoom} h={h} range={visibleRange} skip={isMobile ? sel : NONE} phone={isMobile} />}
                 {drag?.kind === "move" && drag.trackId === track.id && <div className="pointer-events-none absolute inset-0 bg-accent/10 ring-1 ring-inset ring-accent/40" />}
                 {dropHint?.trackId === track.id && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent" style={{ left: dropHint.t * zoom }} />}
               </div>
             </div>
           ))}
 
+          {isMobile && empties > 0 && (
+            <div className="flex shrink-0 border-b border-line/70">
+              <button
+                type="button"
+                data-empty-rows={hideEmpty ? "hidden" : "shown"}
+                onClick={() => usePrefs.getState().set({ showEmptyRows: hideEmpty })}
+                className="sticky left-0 px-2 py-1 text-[10px] text-faint"
+              >
+                {hideEmpty ? `Show ${empties} empty row${empties > 1 ? "s" : ""}` : "Hide empty rows"}
+              </button>
+            </div>
+          )}
           <div className="flex-1" />
           {/* Beat lane */}
           <div data-beat-row className="sticky z-20 flex shrink-0 bg-panel" style={{ height: BEAT_H, bottom: rulerH }}>
@@ -763,7 +858,8 @@ export function Timeline() {
                 const additive = e.shiftKey || e.ctrlKey || e.metaKey;
                 const id = baseBeatId(b.id);
                 st.set({ selectedBeats: additive ? [...new Set([...st.selectedBeats, id])] : [id], selection: [] });
-                setDrag({ kind: "beat", id: b.id, x0: e.clientX, t0: b.t, t: b.t, moved: false });
+                grab(e);
+                setDrag({ kind: "beat", id: b.id, x0: e.clientX, scroll0: scroller.current?.scrollLeft ?? 0, t0: b.t, t: b.t, moved: false });
               }}
               onAdd={(t) => {
                 const songT = songTimeAt(project, t);
@@ -789,13 +885,14 @@ export function Timeline() {
             <div className="relative flex-1 cursor-col-resize touch-none border-t border-line bg-panel-2" onPointerDown={onRulerDown}>
               <Ruler zoom={zoom} major={major} minor={minor} from={visibleRange[0]} to={Math.min(visibleRange[1], contentW / zoom)} big={isMobile} />
               {range && <div className="absolute inset-y-0 bg-accent/20 ring-1 ring-inset ring-accent/60" style={{ left: range[0] * zoom, width: (range[1] - range[0]) * zoom }} />}
-              <PlayheadHandle zoom={zoom} big={isMobile} onDown={() => setDrag({ kind: "scrub" })} />
+              <PlayheadHandle zoom={zoom} big={isMobile} onDown={startScrub} />
             </div>
           </div>
 
           {marquee && <div className="pointer-events-none absolute z-30 border border-accent bg-accent/10" style={marquee} />}
           <Playhead zoom={zoom} />
         </div>
+      </div>
       </div>
       {menu && <ClipMenu x={menu.x} y={menu.y} clipId={menu.clipId} onClose={() => setMenu(null)} onSelectRow={selectRow} />}
     </div>
@@ -832,7 +929,7 @@ function Playhead({ zoom }: { zoom: number }) {
 }
 
 /** Handle of the blue line, pointing up from the bottom time row: drag it to move through the reel. */
-function PlayheadHandle({ zoom, onDown, big = false }: { zoom: number; onDown: () => void; big?: boolean }) {
+function PlayheadHandle({ zoom, onDown, big = false }: { zoom: number; onDown: (e: React.PointerEvent) => void; big?: boolean }) {
   const time = useEditor((s) => s.time);
   return (
     <div
@@ -844,7 +941,7 @@ function PlayheadHandle({ zoom, onDown, big = false }: { zoom: number; onDown: (
       style={{ left: time * zoom }}
       onPointerDown={(e) => {
         e.stopPropagation();
-        onDown();
+        onDown(e);
       }}
     />
   );
@@ -1204,7 +1301,7 @@ const ClipView = memo(function ClipView({
         useEditor.getState().set({ inspectorTab: clip.type === "media" ? "transform" : "clip" });
       }}
     >
-      {clip.type === "media" && asset && h > 34 && <Thumbs asset={asset} />}
+      {clip.type === "media" && asset && h > 34 && <Thumbs asset={asset} clip={clip} zoom={zoom} h={h - 8} />}
       {clip.type === "audio" && asset?.files.waveform && <Waveform asset={asset} clip={clip} zoom={zoom} h={h - 8} />}
       <div className="relative flex h-full items-start gap-1 px-1.5 pt-0.5">
         {clip.locked && <Lock size={9} className="mt-[2px] shrink-0 text-beat" />}
@@ -1237,16 +1334,158 @@ const ClipView = memo(function ClipView({
       ))}
       {editable && !multi && (
         <>
-          <div className={cn("absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40", selected && "pointer-coarse:w-3.5 pointer-coarse:bg-white/30")} onPointerDown={(e) => onDown(e, clip, "start")} />
-          <div className={cn("absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40", selected && "pointer-coarse:w-3.5 pointer-coarse:bg-white/30")} onPointerDown={(e) => onDown(e, clip, "end")} />
+          <div className={cn("absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40 pointer-coarse:hidden")} onPointerDown={(e) => onDown(e, clip, "start")} />
+          <div className={cn("absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40 pointer-coarse:hidden")} onPointerDown={(e) => onDown(e, clip, "end")} />
         </>
       )}
     </div>
   );
 });
 
-function Thumbs({ asset }: { asset: Asset }) {
-  const src = asset.kind === "video" && asset.files.filmstrip ? asset.files.filmstrip : asset.files.thumb;
+const NONE = new Set<string>();
+
+/** How far a finger's trim handle reaches outside and inside the clip's edge (px). */
+const HANDLE_OUT = 18;
+const HANDLE_IN = 10;
+
+const NO_NEXT = { left: false, right: false };
+/** Is the clip right before / after `c` on its row selected too? */
+function selectedNextTo(row: Clip[], c: Clip, sel: Set<string>) {
+  const touches = (a: Clip, b: Clip) => Math.abs(a.start + a.duration - b.start) < 0.05;
+  return { left: row.some((x) => sel.has(x.id) && x.id !== c.id && touches(x, c)), right: row.some((x) => sel.has(x.id) && x.id !== c.id && touches(c, x)) };
+}
+
+/** Finger-sized trim handles on both edges of a selected clip. A mouse uses the clip's own edges. */
+function TrimHandles({ clip, zoom, h, next, onDown }: { clip: Clip; zoom: number; h: number; next: { left: boolean; right: boolean }; onDown: (e: React.PointerEvent, c: Clip, mode: "start" | "end") => void }) {
+  const x = clip.start * zoom;
+  const right = x + Math.max(3, clip.duration * zoom);
+  // At the very start of the reel there is no room outside the clip; beside another selected clip
+  // each keeps its handle on its own side.
+  const inside = x < HANDLE_OUT || next.left;
+  const grip = (
+    <span className="flex h-full w-3.5 items-center justify-center rounded-[4px] bg-white shadow-md">
+      <span className="h-4 w-[2px] rounded-full bg-black/50" />
+    </span>
+  );
+  const box = "absolute top-[2px] z-20 hidden cursor-ew-resize touch-none pointer-coarse:flex";
+  const size = { width: HANDLE_OUT + HANDLE_IN, height: h - 4 };
+  return (
+    <>
+      <div data-trim-handle="start" aria-label="Drag to trim the start" className={cn(box, inside ? "justify-start" : "justify-end pr-[10px]")} style={{ ...size, left: inside ? Math.max(0, x) : x - HANDLE_OUT }} onPointerDown={(e) => onDown(e, clip, "start")}>
+        {grip}
+      </div>
+      <div data-trim-handle="end" aria-label="Drag to trim the end" className={cn(box, next.right ? "justify-end" : "justify-start pl-[10px]")} style={{ ...size, left: right - (next.right ? size.width : HANDLE_IN) }} onPointerDown={(e) => onDown(e, clip, "end")}>
+        {grip}
+      </div>
+    </>
+  );
+}
+
+/** While an edge is dragged: how long the clip is now, and how much was cut or added. */
+function TrimBadge({ clip, before, count }: { clip: Clip; before: Clip; count: number }) {
+  const by = clip.duration - before.duration;
+  return (
+    <div data-trim-badge className="pointer-events-none absolute left-1/2 top-1 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-white px-3 py-1 text-[13px] font-semibold tabular-nums text-black shadow-lg">
+      {clip.duration.toFixed(2)} s{" "}
+      <span className={by < 0 ? "text-red-600" : "text-green-700"}>
+        {by < 0 ? "−" : "+"}
+        {Math.abs(by).toFixed(2)}
+      </span>
+      {count > 1 && <span className="font-normal text-black/60"> · {count} clips</span>}
+    </div>
+  );
+}
+
+/** A small button on every cut of the main row: + adds a transition there, or opens the one it has. */
+function CutButtons({ clips, zoom, h, range, skip, phone }: { clips: Clip[]; zoom: number; h: number; range: [number, number]; skip: Set<string>; phone: boolean }) {
+  const row = clips.filter((c) => c.type === "media").sort((a, b) => a.start - b.start);
+  return (
+    <>
+      {row.map((c, i) => {
+        const prev = row[i - 1];
+        if (!prev || Math.abs(prev.start + prev.duration - c.start) > 0.05 || c.start < range[0] || c.start > range[1]) return null;
+        // Too narrow for a button, or the selected clip's trim handle is there.
+        if (Math.min(prev.duration, c.duration) * zoom < 40 || skip.has(c.id) || skip.has(prev.id)) return null;
+        const tr = c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn : null;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            data-cut-add={c.id}
+            aria-label={tr ? `Change the transition here: ${TRANSITIONS[tr.type].label}` : "Add a transition here"}
+            title={tr ? `Transition: ${TRANSITIONS[tr.type].label}` : "Add a transition"}
+            className="absolute z-20 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center"
+            style={{ left: c.start * zoom, top: h / 2 }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              useEditor.getState().select([c.id]);
+              useEditor.getState().set(phone ? { tool: "transition" } : { inspectorTab: "transition" });
+            }}
+          >
+            <span className={cn("grid h-5 w-5 place-items-center rounded-md shadow-md", tr ? "bg-accent text-white" : "bg-white text-black")}>{tr ? <ArrowLeftRight size={12} /> : <Plus size={13} strokeWidth={2.5} />}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+const strips = new Map<string, Promise<HTMLImageElement | null>>();
+function loadStrip(key: string) {
+  let p = strips.get(key);
+  if (!p) {
+    p = new Promise((done) => {
+      const img = new Image();
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = fileUrl(key);
+    });
+    strips.set(key, p);
+  }
+  return p;
+}
+
+/** The clip's own part of its video in small pictures, following its trims and speed. */
+function Filmstrip({ asset, clip, zoom, h }: { asset: Asset; clip: Clip; zoom: number; h: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const src = asset.files.filmstrip!;
+  useEffect(() => {
+    let alive = true;
+    void loadStrip(src).then((i) => alive && setImg(i));
+    return () => {
+      alive = false;
+    };
+  }, [src]);
+  const { sourceIn, speed, keyframes, duration } = clip;
+  const w = Math.max(2, Math.round(duration * zoom));
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !img || !asset.duration) return;
+    const n = asset.filmstripFrames ?? 10;
+    const fw = img.naturalWidth / n;
+    const tile = Math.max(8, (h * fw) / img.naturalHeight);
+    const scale = Math.min(2, window.devicePixelRatio || 1, 16000 / w);
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    const g = c.getContext("2d")!;
+    g.scale(c.width / w, c.height / h);
+    const shown: number[] = [];
+    for (let x = 0; x < w; x += tile) {
+      const t = sourceTimeAt({ sourceIn, speed, keyframes, duration }, Math.min(duration, (x + tile / 2) / zoom));
+      const i = Math.max(0, Math.min(n - 1, Math.round((t / asset.duration) * n)));
+      shown.push(i);
+      g.drawImage(img, i * fw, 0, fw, img.naturalHeight, x, 0, tile, h);
+    }
+    c.dataset.strip = shown.join(",");
+  }, [img, asset.duration, asset.filmstripFrames, w, h, zoom, sourceIn, speed, keyframes, duration]);
+  return <canvas ref={ref} data-strip="" className="pointer-events-none absolute inset-0 h-full w-full opacity-70" />;
+}
+
+function Thumbs({ asset, clip, zoom, h }: { asset: Asset; clip: Clip; zoom: number; h: number }) {
+  if (asset.kind === "video" && asset.files.filmstrip && asset.duration) return <Filmstrip asset={asset} clip={clip} zoom={zoom} h={h} />;
+  const src = asset.files.thumb;
   if (!src) return null;
   return (
     <div
@@ -1351,18 +1590,91 @@ function SelectionBar({ multi, setMulti, openMenu }: { multi: boolean; setMulti:
           <X size={13} />
         </button>
       </div>
-      {multi && <p className="text-[10px] text-faint">Tap clips to add or remove them. Open Edit to change all selected clips at once.</p>}
+      {multi && <p className="text-[10px] text-faint">Tap clips to add or remove them. The tools below change all of them. Tap Done to drag or trim them together.</p>}
+    </div>
+  );
+}
+
+/** Beat snap switch: on, cuts land on the beats; off, clips end exactly where they are let go. */
+function SnapButton() {
+  const snapping = useEditor((s) => s.snapping);
+  return (
+    <button
+      type="button"
+      data-snap={snapping ? "on" : "off"}
+      aria-pressed={snapping}
+      title={snapping ? "Beat snap is on: cuts land on the beats" : "Beat snap is off: clips end exactly where you let go"}
+      onClick={() => cmd.setSnapping(!snapping)}
+      className={cn("flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium", snapping ? "border-beat/60 bg-beat/15 text-beat" : "border-line text-muted")}
+    >
+      <Magnet size={14} /> Snap {snapping ? "on" : "off"}
+    </button>
+  );
+}
+
+function ZoomControls({ viewport }: { viewport: number }) {
+  const HEADER_W = useHeaderW();
+  const zoom = useEditor((s) => s.zoom);
+  return (
+    <div className="ml-auto flex min-w-0 items-center gap-1.5">
+      <input
+        type="range"
+        min={Math.log(8)}
+        max={Math.log(600)}
+        step={0.01}
+        value={Math.log(zoom)}
+        aria-label="Timeline zoom"
+        onChange={(e) => useEditor.getState().set({ zoom: Math.exp(Number(e.target.value)) })}
+        className="w-20 min-w-0 shrink sm:w-28"
+      />
+      <IconButton label="Zoom to fit" onClick={() => cmd.fitZoom(viewport - HEADER_W)}>
+        <Maximize2 size={14} />
+      </IconButton>
+    </div>
+  );
+}
+
+/** Phone: only what works without a selected clip, in one row that fits. The rest is in the bottom bar and ⋯. */
+function PhoneToolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: boolean }) {
+  const range = useEditor((s) => s.range);
+  return (
+    <div data-phone-toolbar className="flex items-center gap-1 border-b border-line px-2 py-1">
+      <SnapButton />
+      <IconButton label="Split at the white line" onClick={cmd.splitAtPlayhead}>
+        <Scissors size={15} />
+      </IconButton>
+      <IconButton label="Trim start here: cut away the part before the white line" onClick={() => cmd.trimMainAtPlayhead("start")} data-trim-here="start">
+        <ArrowRightToLine size={15} />
+      </IconButton>
+      <IconButton label="Trim end here: cut away the part after the white line" onClick={() => cmd.trimMainAtPlayhead("end")} data-trim-here="end">
+        <ArrowLeftToLine size={15} />
+      </IconButton>
+      <ZoomControls viewport={viewport} />
+      <Menu
+        align="end"
+        trigger={
+          <button type="button" aria-label="More timeline tools" data-timeline-more className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted">
+            <MoreHorizontal size={16} />
+          </button>
+        }
+        items={[
+          { label: "Add text here", icon: <Type size={14} />, onSelect: () => cmd.addText() },
+          { label: "Add a flash here", icon: <Zap size={14} />, onSelect: () => cmd.addBeatFx("flash") },
+          { label: "Add a beat here", icon: <Plus size={14} />, onSelect: () => cmd.addBeatAtPlayhead() },
+          { label: range ? "Regenerate the selected section" : "Regenerate this section", icon: <Shuffle size={14} />, onSelect: () => cmd.regenerateRange() },
+          { label: rippleDelete ? "Close gaps on other rows: on" : "Close gaps on other rows: off", icon: <ChevronsDownUp size={14} />, onSelect: () => useEditor.getState().set({ rippleDelete: !rippleDelete }) },
+        ]}
+      />
     </div>
   );
 }
 
 function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: boolean }) {
-  const HEADER_W = useHeaderW();
-  const zoom = useEditor((s) => s.zoom);
   const hasSel = useEditor((s) => s.selection.length > 0);
   const range = useEditor((s) => s.range);
   return (
     <div className="flex items-center gap-1 overflow-x-auto border-b border-line px-2 py-1">
+      <SnapButton />
       <IconButton label="Split at playhead (S)" onClick={cmd.splitAtPlayhead}>
         <Scissors size={15} />
       </IconButton>
@@ -1406,21 +1718,7 @@ function Toolbar({ viewport, rippleDelete }: { viewport: number; rippleDelete: b
         Close gaps on other rows
       </label>
       <p className="ml-3 hidden text-[10px] text-faint xl:block">Drag a main clip to a new place · edges to trim · Alt-drag onto a clip to swap · drop media onto a clip to replace · double-click beat lane to add a beat</p>
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <input
-          type="range"
-          min={Math.log(8)}
-          max={Math.log(600)}
-          step={0.01}
-          value={Math.log(zoom)}
-          aria-label="Timeline zoom"
-          onChange={(e) => useEditor.getState().set({ zoom: Math.exp(Number(e.target.value)) })}
-          className="w-20 sm:w-28"
-        />
-        <IconButton label="Zoom to fit" onClick={() => cmd.fitZoom(viewport - HEADER_W)}>
-          <Maximize2 size={14} />
-        </IconButton>
-      </div>
+      <ZoomControls viewport={viewport} />
     </div>
   );
 }

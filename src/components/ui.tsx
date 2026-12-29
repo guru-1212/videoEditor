@@ -162,6 +162,9 @@ export function Slider({
         disabled={disabled}
         onPointerDown={onStart}
         onPointerUp={onEnd}
+        // A finger that turns into a scroll cancels the drag: close its undo step too.
+        onPointerCancel={onEnd}
+        aria-label={typeof label === "string" ? label : undefined}
         onKeyDown={(e) => e.stopPropagation()}
         onChange={(e) => onChange(Number(e.target.value))}
         className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line-2"
@@ -177,11 +180,14 @@ export function Select<T extends string | number>({
   onChange,
   className,
   disabled,
+  mixed,
   "aria-label": ariaLabel,
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
+  /** It stands for several things with different values: shows "Different", so any value can be picked for all. */
+  mixed?: boolean;
   className?: string;
   disabled?: boolean;
   "aria-label"?: string;
@@ -189,7 +195,7 @@ export function Select<T extends string | number>({
   return (
     <select
       aria-label={ariaLabel}
-      value={String(value)}
+      value={mixed ? "" : String(value)}
       disabled={disabled}
       onChange={(e) => {
         const o = options.find((x) => String(x.value) === e.target.value);
@@ -201,6 +207,11 @@ export function Select<T extends string | number>({
         className,
       )}
     >
+      {mixed && (
+        <option value="" disabled>
+          Different
+        </option>
+      )}
       {options.map((o) => (
         <option key={String(o.value)} value={String(o.value)}>
           {o.label}
@@ -231,6 +242,7 @@ export function NumberInput({
   className,
   decimals = 2,
   label,
+  mixed = false,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -242,12 +254,15 @@ export function NumberInput({
   decimals?: number;
   /** Its name for screen readers, when no visible label belongs to it. */
   label?: string;
+  /** It stands for several things with different values: empty until a number is typed for all. */
+  mixed?: boolean;
 }) {
-  const [text, setText] = useState(value.toFixed(decimals));
+  const shown = mixed ? "" : Number(value.toFixed(decimals)).toString();
+  const [text, setText] = useState(shown);
   const focused = useRef(false);
   useEffect(() => {
-    if (!focused.current) setText(Number(value.toFixed(decimals)).toString());
-  }, [value, decimals]);
+    if (!focused.current) setText(shown);
+  }, [shown]);
   const commit = (raw: string) => {
     let v = Number(raw);
     if (!Number.isFinite(v)) return setText(String(value));
@@ -261,10 +276,13 @@ export function NumberInput({
         value={text}
         inputMode="decimal"
         aria-label={label}
+        placeholder={mixed ? "different" : undefined}
         onFocus={() => (focused.current = true)}
         onBlur={(e) => {
           focused.current = false;
-          commit(e.target.value);
+          // Only looked at, not changed: leave the value as it is.
+          if (e.target.value.trim() && e.target.value !== shown) commit(e.target.value);
+          else setText(shown);
         }}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -272,7 +290,7 @@ export function NumberInput({
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
-            const v = Number(text) + (e.key === "ArrowUp" ? step : -step) * (e.shiftKey ? 10 : 1);
+            const v = Number(text || value) + (e.key === "ArrowUp" ? step : -step) * (e.shiftKey ? 10 : 1);
             setText(v.toFixed(decimals));
             commit(String(v));
           }

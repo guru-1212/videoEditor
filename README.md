@@ -59,13 +59,15 @@ Touch gestures in the timeline:
 | Gesture | Does |
 | --- | --- |
 | Tap a clip | Select it |
-| Drag a selected clip | Move it (snaps to beats) |
-| Drag the edge of a selected clip | Trim |
+| Drag a selected clip | Move it (snaps to beats while **Snap** is on); at the screen's edge the timeline scrolls |
+| Drag the white edge of a selected clip | Trim: the preview and the length follow the finger |
 | Swipe | Scroll the timeline |
 | Pinch | Zoom the timeline |
 | **+** on a media tile | Add it at the playhead |
 
-Split, duplicate, delete, lock and the other clip actions are in the toolbar above the timeline.
+Tapping a clip shows its tools in the bar at the bottom (split, trim, speed, volume, filter, position…). Long-press to select several clips: every tool then changes all of them.
+
+`npm run build:mobile && node scripts/e2e-timeline.mjs` tries all of this with a real browser and touch.
 
 Rendering happens on the computer or server running the app; the phone only downloads the finished MP4.
 

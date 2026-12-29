@@ -27,6 +27,7 @@ import {
   duplicateClips,
   localBeats,
   moveClip,
+  normalizeTransitions,
   randomizeTransitions,
   replaceMedia,
   setTransition,
@@ -39,9 +40,11 @@ import {
   trackClips,
   baseBeatId,
 } from "@/lib/engine/timeline-ops";
-import { deleteAndRefit, moveAndRefit, refitContext, slowAndStretch, trimAndRefit, type SlowLength } from "@/lib/engine/refit";
+import { familyOf, pasteSettings } from "@/lib/engine/clip-settings";
+import { deleteAndRefit, moveAndRefit, refitContext, setLengths, slowAndStretch, trimClips, type RefitOptions, type SlowLength } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
+import { usePrefs } from "@/lib/client/prefs";
 import { useEditor } from "./store";
 
 /** Set by Stop while the song's words are being found. */
@@ -83,23 +86,22 @@ export function editableSelection(): Clip[] {
   return project.clips.filter((c) => selection.includes(c.id) && !c.locked && !trackLocked(project, c.trackId));
 }
 
-/** Beats and media for re-fitting the main row after an edit. */
-function refitOptions() {
-  const { project, assets } = S();
-  return project ? refitContext(project, assets) : { beats: [], assets };
+/** Beats and media for re-fitting the main row after an edit; with beat snap off, clips keep their exact lengths. */
+function refitOptions(clips?: Clip[]): RefitOptions {
+  const { project, assets, snapping } = S();
+  if (!project) return { beats: [], assets };
+  return { ...refitContext(clips ? { ...project, clips } : project, assets), exact: !snapping };
 }
 
 /**
- * Trim a main-row clip and re-fit the rest: the later clips move up onto the beats (the music and
- * the beat effects stay where they are). In "Continue video" the next pieces of the same video
- * play on from the new cut, and the user is told so (the trimmed part isn't lost).
+ * After a trim in "Continue video": the next pieces of the same video play on from the new cut,
+ * and the user is told so (the trimmed part isn't lost).
  */
-function trimMain(id: string, edge: "start" | "end", t: number) {
-  const was = new Map(S().project?.clips.map((c) => [c.id, c.sourceIn]) ?? []);
-  S().setClips((clips) => trimAndRefit(clips, id, edge, t, refitOptions()));
+function tellContinued(before: Clip[], ids: string[], edge: "start" | "end") {
   const p = S().project;
   if (p?.style.orderMode !== "continue") return;
-  const moved = p.clips.some((c) => c.id !== id && c.trackId === TRACK_IDS.main && was.has(c.id) && Math.abs((was.get(c.id) ?? 0) - c.sourceIn) > 1e-3);
+  const was = new Map(before.map((c) => [c.id, c.sourceIn]));
+  const moved = p.clips.some((c) => !ids.includes(c.id) && c.trackId === TRACK_IDS.main && was.has(c.id) && Math.abs((was.get(c.id) ?? 0) - c.sourceIn) > 1e-3);
   if (moved) S().notify(edge === "end" ? "Continue video: the next clip now plays on from where this one ends, so no part of the video is skipped" : "Continue video: the next clips play on from this clip’s new end");
 }
 
@@ -149,22 +151,86 @@ export const cmd = {
   },
 
   /**
-   * Cut the main-row clip under the playhead there and drop the part before ("start") or after
-   * ("end") it. No need to select it; the clips after it move up onto the beats.
+   * Cut away the part before ("start") or after ("end") the playhead: of the selected clips it is
+   * in, else of the main-row clip there. On the main row the clips after it move up.
    */
   trimMainAtPlayhead(edge: "start" | "end") {
     const { project, time } = S();
     if (!project) return;
-    const c = project.clips.find((x) => x.trackId === TRACK_IDS.main && x.type === "media" && time > x.start + 0.15 && time < x.start + x.duration - 0.15);
-    if (!c) return S().notify("Move the white line inside a clip on the main row (not right on its edge)");
-    if (c.locked || trackLocked(project, c.trackId)) return S().notify("That clip is locked");
-    trimMain(c.id, edge, time);
-    S().setTime(c.start + (edge === "start" ? 0 : Math.max(0, time - c.start)));
+    const inside = (x: Clip) => time > x.start + 0.15 && time < x.start + x.duration - 0.15;
+    const picked = editableSelection().filter(inside);
+    const under = project.clips.find((x) => x.trackId === TRACK_IDS.main && x.type === "media" && inside(x));
+    const cut = picked.length ? picked : under ? [under] : [];
+    if (!cut.length) return S().notify("Move the white line inside the clip first (not right on its edge)");
+    if (cut.every((c) => c.locked || trackLocked(project, c.trackId))) return S().notify("That clip is locked");
+    S().setClips((clips) => cut.reduce((all, c) => trimClips(all, [c.id], edge, time - (edge === "start" ? c.start : c.start + c.duration), refitOptions), clips));
+    tellContinued(project.clips, cut.map((c) => c.id), edge);
+    const lead = S().project?.clips.find((c) => c.id === cut[0].id);
+    if (lead) S().setTime(edge === "start" ? lead.start : Math.min(time, lead.start + lead.duration - 0.03));
   },
 
-  /** Dragging a main-row clip's edge: the clips after it follow onto the beats. */
-  trimMainEdge(id: string, edge: "start" | "end", t: number) {
-    trimMain(id, edge, t);
+  /**
+   * While an edge is dragged: these clips trimmed by `by` seconds from how they were (`from`).
+   * Call begin() first and endTrim() when the finger lifts, so the whole drag is one undo step.
+   */
+  trimTo(from: Clip[], ids: string[], edge: "start" | "end", by: number) {
+    S().setClips(() => (Math.abs(by) < 1e-3 ? from : trimClips(from, ids, edge, by, refitOptions)));
+  },
+
+  endTrim(from: Clip[], ids: string[], edge: "start" | "end") {
+    S().commit();
+    tellContinued(from, ids, edge);
+  },
+
+  /** Give each of these clips the same length. */
+  setLength(ids: string[], seconds: number) {
+    S().setClips((clips) => setLengths(clips, ids, seconds, refitOptions));
+  },
+
+  /** Beat snap: on, cuts land on the beats; off, clips end exactly where you let go. Remembered. */
+  setSnapping(on: boolean) {
+    S().set({ snapping: on });
+    usePrefs.getState().set({ snapping: on });
+    S().notify(on ? "Beat snap on: cuts land on the beats" : "Beat snap off: clips end exactly where you let go");
+  },
+
+  /** Remember a clip's settings (look, effects, motion, sound…) to paste them on others. */
+  copySettings() {
+    const { project, selection } = S();
+    const c = project?.clips.find((x) => selection.includes(x.id));
+    if (!c) return S().notify("Tap a clip first");
+    S().set({ copied: structuredClone(c) });
+    S().notify("Settings copied. Select other clips and tap Paste style.", "ok");
+  },
+
+  pasteSettings() {
+    const { project, copied, assets, selection } = S();
+    if (!project || !copied) return S().notify("Copy a clip’s style first");
+    const ids = new Set(project.clips.filter((c) => selection.includes(c.id) && c.id !== copied.id && familyOf(c) === familyOf(copied)).map((c) => c.id));
+    if (!ids.size) return S().notify("Select other clips of the same kind to paste on");
+    const beats = timelineBeats(project).map((b) => b.t);
+    const sound = !!(copied.assetId && assets[copied.assetId]?.hasAudio);
+    S().setClips((clips) => normalizeTransitions(clips.map((c) => (ids.has(c.id) ? pasteSettings(copied, c, localBeats(beats, c), sound) : c))));
+    S().notify(`Style pasted on ${ids.size} clip${ids.size > 1 ? "s" : ""}`, "ok");
+  },
+
+  /** Lift main-row clips onto the Overlay row, over the picture that then plays there. */
+  toOverlay() {
+    const p = S().project;
+    if (!p) return;
+    const up = editableSelection().filter((c) => c.trackId === TRACK_IDS.main && c.type === "media");
+    if (!up.length) return S().notify("Select a clip on the main row first");
+    if (trackLocked(p, TRACK_IDS.overlay)) return S().notify("The Overlay row is locked");
+    const ids = up.map((c) => c.id);
+    if (trackClips(p.clips, TRACK_IDS.main).every((c) => ids.includes(c.id))) return S().notify("Keep at least one clip on the main row");
+    S().setClips((clips) => {
+      let out = deleteAndRefit(clips, ids, refitOptions());
+      const over = timelineEnd(trackClips(out, TRACK_IDS.main));
+      // Smaller than the frame, so the main picture shows around it; never past the main row's end.
+      for (const c of up) out = moveClip([...out, { ...c, trackId: TRACK_IDS.overlay, transitionIn: null, transform: { ...c.transform, scaleX: c.transform.scaleX * 0.5, scaleY: c.transform.scaleY * 0.5 }, motion: null, keyframes: withSpeedOf({}, c.keyframes) }], c.id, Math.max(0, Math.min(c.start, over - c.duration)));
+      return out;
+    });
+    S().select(ids);
   },
 
   /** Delete and let the neighbour fill the hole: later cuts stay on their beats. */
@@ -226,8 +292,8 @@ export const cmd = {
     S().select([other.id]);
   },
 
-  replaceMediaOf(clipId: string, asset: Asset) {
-    S().setClips((clips) => replaceMedia(clips, clipId, asset));
+  replaceMediaOf(clipId: string | string[], asset: Asset) {
+    S().setClips((clips) => [clipId].flat().reduce((all, id) => replaceMedia(all, id, asset), clips));
   },
 
   setTransition(type: TransitionType, ids?: string[], duration?: number) {

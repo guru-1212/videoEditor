@@ -16,7 +16,7 @@ import { sourceTimeAt } from "./keyframes";
 import { TRACK_IDS, uid } from "./project";
 import { beatPosition } from "./reference";
 import { applySpeedEdit } from "./speed";
-import { localBeats, normalizeTransitions, refitKeyframes, songPlacements, sortByStart, trimEnd, trimStart } from "./timeline-ops";
+import { localBeats, normalizeTransitions, refitKeyframes, songPlacements, sortByStart, trimEnd, trimRoom, trimStart } from "./timeline-ops";
 import type { Asset, Clip, AnalysisSection, MediaItem } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -35,6 +35,10 @@ export interface RefitOptions {
   drop?: number | null;
   /** A fixed end for a clip starting at `start`, instead of the usual beat snapping. */
   endOf?: (c: Clip, start: number) => number | undefined;
+  /** Beat snap is off: every clip keeps exactly the length it has. */
+  exact?: boolean;
+  /** The clip whose edge the user is dragging: it lands on the beat nearest to the finger, not on a stronger one further away. */
+  nearestFor?: string;
   /**
    * Media order "Continue video": a clip that played on from the piece of the same video before
    * it still does after the edit (it starts in the video where that piece now ends).
@@ -123,9 +127,15 @@ function footageLeft(c: Clip, asset: Asset | undefined, dur: number): boolean {
 function snappedEnd(c: Clip, start: number, want: number, o: RefitOptions): number {
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
   const raw = start + Math.max(MIN, want);
+  if (o.exact) return r3(raw);
   const period = beatGap(o.beats, raw);
   const info = o.strong?.length ? o.strong : null;
   const ok = (t: number) => t > start + MIN && footageLeft(c, asset, t - start);
+  if (o.nearestFor === c.id) {
+    const by = (b: number) => Math.abs(b - raw);
+    const nearest = o.beats.reduce<number | null>((m, b) => (ok(b) && by(b) <= period && (m == null || by(b) < by(m)) ? b : m), null);
+    if (nearest != null) return nearest;
+  }
   const reach = info ? Math.min(period * 1.1, Math.max(0.12, want * 0.5)) : Math.min(period * 0.55, Math.max(0.12, want * 0.45));
   if (info) {
     const lands = (o.anchors ?? []).filter((a) => ok(a) && Math.abs(a - raw) <= Math.max(reach, period * 2) && a - start >= want * 0.5);
@@ -440,6 +450,15 @@ export function moveAndRefit(clips: Clip[], ids: string[], index: number, o: Ref
 }
 
 /**
+ * A main-row clip with its start edge moved to `t`, back at its own place. The first clip of the
+ * reel can show more of its video too, though there is no time before it on the timeline.
+ */
+function cutStart(c: Clip, t: number, asset: Asset | undefined): Clip {
+  const away = 1000;
+  return { ...trimStart({ ...c, start: c.start + away }, t + away, asset), start: c.start };
+}
+
+/**
  * Move a main-row clip's start or end edge to `t` (`t` inside the clip cuts that part away; past
  * the edge shows more of the video). The clip keeps its place and everything after it moves up
  * (or along) onto the beats. In "Continue video" the next pieces of the same video play on from
@@ -450,7 +469,7 @@ export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t
     const c = row.find((x) => x.id === id);
     if (!c || c.locked || (edge === "start" ? t >= end(c) - MIN : t <= c.start + MIN)) return null;
     const asset = c.assetId ? o.assets[c.assetId] : undefined;
-    return row.map((x) => (x.id !== id ? x : edge === "start" ? { ...trimStart(c, t, asset), start: c.start } : trimEnd(c, t, asset)));
+    return row.map((x) => (x.id !== id ? x : edge === "start" ? cutStart(c, t, asset) : trimEnd(c, t, asset)));
   });
   if (split) return split;
   const before = mainRow(clips);
@@ -458,11 +477,57 @@ export function trimAndRefit(clips: Clip[], id: string, edge: "start" | "end", t
   if (!c || c.locked) return clips;
   if (edge === "start" ? t >= end(c) - MIN : t <= c.start + MIN) return clips;
   const asset = c.assetId ? o.assets[c.assetId] : undefined;
-  const cut = edge === "start" ? { ...trimStart(c, t, asset), start: c.start } : trimEnd(c, t, asset);
+  const cut = edge === "start" ? cutStart(c, t, asset) : trimEnd(c, t, asset);
   const opening = openingOf(clips, c, o);
   if (opening) return relayOpening(clips, opening.map((x) => (x.id === id ? cut : x)), o.opening!);
   // A trimmed start is footage cut away on purpose: that clip doesn't go back to where the one before it stopped.
   return refitMain(clips, before, before.map((x) => (x.id === id ? cut : x)), c.start, o, edge === "start" ? [id] : []);
+}
+
+/** Drag the start or end edge of a clip that is not on the main row: it stops at the clip next to it. */
+function trimFree(clips: Clip[], c: Clip, edge: "start" | "end", t: number, asset: Asset | undefined): Clip[] {
+  const room = trimRoom(clips, c);
+  const cut = edge === "start" ? trimStart(c, Math.max(room.from, t), asset) : trimEnd(c, Math.min(room.to, t), asset);
+  return normalizeTransitions(clips.map((x) => (x.id === c.id ? cut : x)));
+}
+
+const onMainRow = (c: Clip) => c.trackId === TRACK_IDS.main && c.type === "media";
+
+/**
+ * Move the start or end edge of these clips by `by` seconds each. Main-row clips are re-fitted
+ * (see trimAndRefit), the others stop at their neighbours. `context` gives the beats for a clip
+ * list: each clip is trimmed in the reel the ones before it left behind.
+ */
+export function trimClips(clips: Clip[], ids: string[], edge: "start" | "end", by: number, context: (clips: Clip[]) => RefitOptions): Clip[] {
+  let out = clips;
+  for (const { id } of sortByStart(clips.filter((c) => ids.includes(c.id) && !c.locked))) {
+    const c = out.find((x) => x.id === id);
+    if (!c) continue;
+    const o = context(out);
+    const t = (edge === "start" ? c.start : end(c)) + by;
+    if (!onMainRow(c)) out = trimFree(out, c, edge, t, c.assetId ? o.assets[c.assetId] : undefined);
+    // Past the shortest length the edge stops, instead of jumping back.
+    else out = trimAndRefit(out, id, edge, edge === "start" ? Math.min(t, end(c) - MIN - 0.01) : Math.max(t, c.start + MIN + 0.01), { ...o, nearestFor: id });
+  }
+  return out;
+}
+
+/** Give each of these clips this length. Main-row clips are re-fitted; the others stop at their neighbours. */
+export function setLengths(clips: Clip[], ids: string[], seconds: number, context: (clips: Clip[]) => RefitOptions): Clip[] {
+  let out = clips;
+  for (const { id } of sortByStart(clips.filter((c) => ids.includes(c.id) && !c.locked))) {
+    const c = out.find((x) => x.id === id);
+    if (!c) continue;
+    if (onMainRow(c)) {
+      out = trimClips(out, [id], "end", c.start + seconds - end(c), context);
+      continue;
+    }
+    const asset = c.assetId ? context(out).assets[c.assetId] : undefined;
+    const next = { ...c, duration: trimEnd(c, Math.min(trimRoom(out, c).to, c.start + seconds), asset).duration };
+    next.keyframes = refitKeyframes(next, c.duration);
+    out = out.map((x) => (x.id === id ? next : x));
+  }
+  return normalizeTransitions(out);
 }
 
 /* ------------------------------------------------------------------ */

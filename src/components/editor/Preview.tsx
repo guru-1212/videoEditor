@@ -540,7 +540,7 @@ function Transport({
         <IconButton label="Loop playback" active={loop} onClick={() => st().set({ loop: !loop })}>
           <Repeat size={15} />
         </IconButton>
-        <IconButton label="Snap to beats" className="hidden sm:inline-flex" active={snapping} onClick={() => st().set({ snapping: !st().snapping })}>
+        <IconButton label="Snap to beats" className="hidden sm:inline-flex" active={snapping} onClick={() => cmd.setSnapping(!st().snapping)}>
           <Magnet size={15} />
         </IconButton>
         <IconButton label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(!muted)}>

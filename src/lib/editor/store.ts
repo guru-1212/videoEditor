@@ -21,6 +21,30 @@ export type SaveState = "saved" | "dirty" | "saving" | "error";
 /** Which panel fills the lower half of the editor on phones. */
 export type MobilePanel = "timeline" | "media" | "edit";
 export type LeftTab = "media" | "music" | "styles" | "transitions" | "effects" | "text" | "versions";
+/** The phone tool whose settings are open over the timeline (see components/editor/ClipTools.tsx). */
+export type ClipTool =
+  | "trim"
+  | "speed"
+  | "volume"
+  | "filter"
+  | "adjust"
+  | "fx"
+  | "motion"
+  | "transition"
+  | "crop"
+  | "rotate"
+  | "position"
+  | "bg"
+  | "blur"
+  | "opacity"
+  | "cutout"
+  | "chroma"
+  | "steady"
+  | "text"
+  | "textStyle"
+  | "textMotion"
+  | "follow"
+  | "effect";
 export type InspectorTab = "clip" | "transform" | "animation" | "effects" | "fx" | "transition" | "audio" | "project";
 
 export interface Upload {
@@ -74,6 +98,10 @@ interface EditorState {
   /** Version ids of the last "compare styles" batch, shown in the variant switcher. */
   variants: string[];
   inspectorTab: InspectorTab;
+  /** Open tool of the phone's bottom bar, or null. */
+  tool: ClipTool | null;
+  /** The clip whose settings were copied, to paste on others. */
+  copied: Clip | null;
   /** Waiting for a tap on the preview: the point a text/sticker should follow (motion tracking). */
   picking: { kind: "follow"; clipId: string } | null;
   /** Motion tracking under way (0..1), or null. */
@@ -180,6 +208,8 @@ const initial: EditorState = {
   mobilePanel: "timeline",
   variants: [],
   inspectorTab: "clip",
+  tool: null,
+  copied: null,
   picking: null,
   tracking: null,
   captioning: null,

@@ -6,7 +6,7 @@ import { Button, cn } from "@/components/ui";
 export function Notices() {
   const notices = useEditor((s) => s.notices);
   return (
-    <div className="pointer-events-none fixed bottom-4 left-1/2 z-[95] flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="pointer-events-none fixed bottom-4 max-md:bottom-[calc(68px+env(safe-area-inset-bottom))] left-1/2 z-[95] flex -translate-x-1/2 flex-col items-center gap-2">
       {notices.map((n) => (
         <div
           key={n.id}

@@ -136,12 +136,9 @@ function MediaTab() {
   const items = project.media.map((m) => ({ ...m, asset: assets[m.assetId] })).filter((m) => m.asset);
   const selectedCount = items.filter((m) => m.selected).length;
   const used = useMemo(() => new Set(project.clips.map((c) => c.assetId)), [project.clips]);
-  // A single selected photo/video clip can have its content swapped by tapping a tile (no drag needed on touch).
-  const replaceTarget = useEditor((s) => {
-    if (s.selection.length !== 1) return null;
-    const c = s.project?.clips.find((x) => x.id === s.selection[0]);
-    return c && c.type === "media" && !c.locked ? c.id : null;
-  });
+  // Selected photo/video clips can have their content swapped by tapping a tile (no drag needed on touch).
+  const selection = useEditor((s) => s.selection);
+  const replaceTargets = project.clips.filter((c) => selection.includes(c.id) && c.type === "media" && !c.locked).map((c) => c.id);
 
   return (
     <>
@@ -220,13 +217,13 @@ function MediaTab() {
                         <Plus size={11} />
                       </button>
                     )}
-                    {m.asset!.status === "ready" && replaceTarget && (
+                    {m.asset!.status === "ready" && replaceTargets.length > 0 && (
                       <button
                         aria-label="Replace selected clip with this"
                         title="Replace the selected clip with this (keeps its beat slot)"
                         onClick={(e) => {
                           e.stopPropagation();
-                          cmd.replaceMediaOf(replaceTarget, m.asset!);
+                          cmd.replaceMediaOf(replaceTargets, m.asset!);
                         }}
                         className="rounded bg-black/70 p-0.5 text-white hover:bg-accent pointer-coarse:p-1.5"
                       >

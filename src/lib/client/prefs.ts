@@ -21,6 +21,8 @@ export interface Prefs {
   trackOrder: string[];
   /** Rows the user made small or big; others are small only while empty. */
   rowSize: Record<string, "small" | "big">;
+  /** Phone timeline: show the rows with nothing on them too. */
+  showEmptyRows: boolean;
   /** Phone editor: height of the panel under the preview (% of the screen), and the size to go back to. */
   mobilePanelH: number;
   mobilePanelOpenH: number;
@@ -48,6 +50,7 @@ export const usePrefs = create<Prefs>()(
       autoplayMyTemplates: true,
       trackOrder: [],
       rowSize: {},
+      showEmptyRows: false,
       mobilePanelH: 44,
       mobilePanelOpenH: 44,
       askUses: true,

@@ -246,7 +246,7 @@ export async function runTool(ctx: AiContext, name: string, input: Input): Promi
         const at = asNum(input.at, "at");
         const edge = input.edge === "start" ? "start" : "end";
         if (at <= c.start + 0.1 || at >= c.start + c.duration - 0.1) return { content: `at must be inside the clip (${c.start.toFixed(2)}–${(c.start + c.duration).toFixed(2)} s).`, error: true };
-        if (c.trackId === TRACK_IDS.main && c.type === "media") return edit(() => cmd.trimMainEdge(c.id, edge, at), "Trimmed; the next clips moved up onto the beats.");
+        if (c.trackId === TRACK_IDS.main && c.type === "media") return edit(() => cmd.trimTo(S().project!.clips, [c.id], edge, at - (edge === "start" ? c.start : c.start + c.duration)), "Trimmed; the next clips moved up onto the beats.");
         return edit(
           () =>
             S().update((d) => {

@@ -89,7 +89,8 @@ export async function probeAsset(asset: Asset, update: Update, signal: AbortSign
       await writeFile(next.files.thumb, await toBlob(thumb.c));
 
       update(0.2, "Creating filmstrip");
-      const frames = 10;
+      // One picture a second (10–24), so the timeline shows where a trimmed clip really starts.
+      const frames = Math.min(24, Math.max(10, Math.ceil(duration)));
       const fh = 96;
       const fw = Math.max(2, Math.round((fh * w) / h / 2) * 2);
       const strip = canvas(fw * frames, fh);

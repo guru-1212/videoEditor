@@ -18,6 +18,42 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.56",
+    title: "A better timeline: exact trims, tools at the bottom, and everything on many clips",
+    items: [
+      {
+        id: "56-trim",
+        title: "Trim exactly where you want",
+        what: "The white edges of a clip are bigger, and while you drag one you see the picture at the edge, the clip’s length, and the other clips moving. Snap on: the cut lands on the beat nearest to your finger. Snap off: it stops exactly where you let go. Slow-motion clips start at the right picture, overlay clips no longer slide over each other, and the timeline scrolls when you drag to the edge of the screen.",
+        test: [
+          "Tap a clip and drag its right edge: the length shows at the top and the preview shows the last picture.",
+          "Tap Snap to turn it off and trim again: it stops where you let go.",
+          "Drag the left edge: the small pictures and the preview start from there.",
+          "Hold a clip and drag it to the edge of the screen: the timeline scrolls.",
+        ],
+        help: "beat-snap",
+      },
+      {
+        id: "56-tools",
+        title: "Tools at the bottom",
+        what: "Tap a clip and its tools appear at the bottom: Split, Trim, Delete, Speed, Volume, Filter, Adjust, FX, Motion, Transition, Crop, Rotate, Position, BG, Blur, Opacity, Cut-out and more. Each one opens a small panel, so you keep seeing the video. The + between two clips adds a transition, and rows with nothing on them are hidden.",
+        test: ["Tap a clip and swipe the bar at the bottom.", "Tap Opacity and move the slider, then ✓.", "Tap ‹, then the + between two clips, and pick a transition."],
+        help: "clip-tools",
+      },
+      {
+        id: "56-many",
+        title: "Every setting on many clips",
+        what: "Select several clips and every tool and every tab in Edit works on all of them: volume, speed, length, filter, colours, effects, motion, crop, position, rotation, opacity, blur, cut-out, text style, lights and fades. “Different” shows when the clips have different values. Copy style and Paste style take one clip’s settings to others.",
+        test: [
+          "Long-press a clip, tap two more, then tap Volume and move the slider: all three change.",
+          "Tap Done, then drag the edge of one: all of them are trimmed by the same time.",
+          "Tap one clip › Copy style. Select others › Paste style.",
+        ],
+        help: "select-many",
+      },
+    ],
+  },
+  {
     version: "1.0.55",
     title: "ChatGPT challenge reels, and clean voices",
     items: [
