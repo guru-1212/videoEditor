@@ -44,12 +44,12 @@ export function StepCut() {
     ? "Start at the first rep. End about 2 seconds after the last one, so the result fits. The reel shows the best parts of it."
     : ask
     ? "Pick the part that plays. The app starts you on the best seconds; the end can move a little to land on a beat."
-    : "Pick the part of each video to use, or leave it whole and tap Next. Only that part goes to the timeline.";
+    : "Pick the part of each video to use, or leave it whole. Only that part goes to the timeline.";
   if (!cur)
     return (
       <>
         <Hero icon={<Scissors size={20} />} title="Cut your videos" text={text} />
-        <p className="rounded-xl border border-line bg-panel-2 p-3 text-sm text-muted">There are no videos to cut. Tap Next.</p>
+        <p className="rounded-xl border border-line bg-panel-2 p-3 text-sm text-muted">There are no videos to cut.</p>
       </>
     );
   const { m, asset } = cur;

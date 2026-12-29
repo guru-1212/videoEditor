@@ -74,14 +74,14 @@ function clipEffect(type: ClipEffectType, label: string): string {
     }
   });
   S().set({ inspectorTab: "fx" });
-  return `${label} is on for ${ids.length === 1 ? "this photo" : `${ids.length} clips`}, from start to end. Change the amount in Edit › Effects.`;
+  return `${label} is on for ${ids.length === 1 ? "this photo" : `${ids.length} clips`}, from start to end. Change the amount in FX.`;
 }
 
 function motion(preset: MotionPreset): string {
   const ids = targetClips();
   if (!ids.length) return "Tap a photo on the timeline first.";
   cmd.applyMotion(preset, 1, ids);
-  return "Done. Try other moves in Edit › Motion.";
+  return "Done. Try other moves in Motion.";
 }
 
 /** "Do it": runs the action; returns a message for the user (or nothing). */
@@ -143,7 +143,7 @@ export function runHelpAction(id: HelpAction): string | void {
     }
     case "addText":
       cmd.addText({ content: "YOUR TITLE", font: "Anton", size: 0.09, weight: 400, uppercase: true, animation: "pop", letterSpacing: 0.02 }, 2.5);
-      return "Title added at the white line. Type your words in Edit.";
+      return "Title added at the white line. Tap it to type your words.";
     case "regenerate":
     case "variation": {
       if (!st.project?.analysis) return "Add a song and photos first.";
@@ -260,7 +260,10 @@ export function AskSearch() {
     const patch: Parameters<typeof st.set>[0] = {};
     if (e.go.left) patch.leftTab = e.go.left;
     if (e.go.inspector && e.go.inspector !== "project") patch.inspectorTab = e.go.inspector;
-    if (mobile) patch.mobilePanel = e.go.panel ?? (e.go.left ? "media" : e.go.inspector ? "edit" : st.mobilePanel);
+    if (mobile && e.go.tool) {
+      st.set({ mobilePanel: "timeline" });
+      cmd.openTool(e.go.tool);
+    } else if (mobile) patch.mobilePanel = e.go.panel ?? (e.go.left ? "media" : e.go.inspector ? "edit" : st.mobilePanel);
     st.set(patch);
     st.notify(e.say);
     if (e.go.target) setTimeout(() => glow(e.go.target!), 200);
@@ -296,8 +299,11 @@ export function AskSearch() {
       const patch: Parameters<typeof st.set>[0] = {};
       if (e.go.left) patch.leftTab = e.go.left;
       if (e.go.inspector && e.go.inspector !== "project") patch.inspectorTab = e.go.inspector;
-      if (mobile && e.act!.id.startsWith("clip")) patch.mobilePanel = "edit";
       st.set(patch);
+      if (mobile && e.go.tool && st.selection.length) {
+        st.set({ mobilePanel: "timeline" });
+        cmd.openTool(e.go.tool);
+      }
       setTimeout(() => glow(e.go.target!), 250);
     }
   };

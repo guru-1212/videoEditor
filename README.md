@@ -51,21 +51,25 @@ Keyboard shortcuts: press **?** in the editor.
 
 The whole app works in Chrome on an Android phone or tablet. Narrow screens get:
 
-- a bottom tab bar instead of the sidebar
-- a stacked editor: preview on top, then **Timeline**, **Media & style** or **Edit** below
+- four tabs at the bottom instead of the sidebar: Home, Projects, Templates, More
+- a stacked editor: preview on top, the timeline under it, and one bar at the bottom. With nothing selected the bar has Media, Music, Text, Effects, Style and Transitions; tap a clip and it has the clip's tools
+- **⋯** at the top for the rest: screen shape, preview quality, Before, safe zones, guided setup, AI editor
 
 Touch gestures in the timeline:
 
 | Gesture | Does |
 | --- | --- |
-| Tap a clip | Select it |
-| Drag a selected clip | Move it (snaps to beats while **Snap** is on); at the screen's edge the timeline scrolls |
+| Swipe | Move the video under the white line, which stays in the middle: the time and the picture follow |
+| Tap a clip | Select it (the line stays where it is, so **Split** cuts there) |
+| Hold a clip, then drag | Move it (snaps to beats while **Snap** is on); at the screen's edge the timeline scrolls |
+| Hold a clip and let go | Select several |
 | Drag the white edge of a selected clip | Trim: the preview and the length follow the finger |
-| Swipe | Scroll the timeline |
+| Tap an empty place | Close the tools |
+| Tap text or a clip in the preview | Select it; drag to move it |
 | Pinch | Zoom the timeline |
 | **+** on a media tile | Add it at the playhead |
 
-Tapping a clip shows its tools in the bar at the bottom (split, trim, speed, volume, filter, position…). Long-press to select several clips: every tool then changes all of them.
+Tapping a clip shows its tools in the bar at the bottom (split, trim, speed, volume, filter…), with the clip still in view above the open tool. With several clips selected, every tool changes all of them.
 
 `npm run build:mobile && node scripts/e2e-timeline.mjs` tries all of this with a real browser and touch.
 

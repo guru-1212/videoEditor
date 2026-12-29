@@ -11,10 +11,10 @@ import { SharedSheet } from "@/components/projects/SharedSheet";
 import { useProjects } from "@/components/projects/useProjects";
 
 const STEPS = [
-  { icon: Music4, title: "Add your music", text: "We detect BPM, beats, downbeats, energy and sections automatically." },
-  { icon: ImagePlus, title: "Drop photos & clips", text: "Every shot is scored for sharpness, light and focus — the best land on the drop." },
-  { icon: Wand2, title: "Generate", text: "Cuts, motion and transitions lock to the beat. Not happy? Regenerate in one click." },
-  { icon: Download, title: "Tweak & export", text: "Everything stays editable. Export MP4 in 720p–1440p at 30 or 60 fps." },
+  { icon: ImagePlus, title: "Add your clips", text: "Every photo and video is scored for sharpness, light and focus: the best land on the drop." },
+  { icon: Music4, title: "Add a song", text: "Its tempo, beats, energy and sections are found automatically." },
+  { icon: Wand2, title: "Pick a style and make it", text: "Cuts, motion and transitions lock to the beat. Not happy? Make another version in one tap." },
+  { icon: Download, title: "Change it and export", text: "Everything stays editable. Export MP4 in 720p–1440p at 30 or 60 fps." },
 ];
 
 export default function Dashboard() {

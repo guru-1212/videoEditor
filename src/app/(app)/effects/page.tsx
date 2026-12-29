@@ -14,7 +14,7 @@ type Tab = "motion" | "looks" | "lights" | "beatfx" | "clipfx";
 const TABS: { value: Tab; label: string; blurb: string }[] = [
   { value: "motion", label: "Motion", blurb: "Keyframed camera moves. The generator picks them by shot shape, energy and direction, and you can apply any preset to any clip." },
   { value: "looks", label: "Colour looks", blurb: "Grades applied per clip or to the whole reel through an adjustment layer." },
-  { value: "lights", label: "Lights", blurb: "Cinematic light, neon and atmosphere (smoke, fog, dust) drawn on the phone. Add them from Media & style › Effects › Light & atmosphere; every value stays editable." },
+  { value: "lights", label: "Lights", blurb: "Cinematic light, neon and atmosphere (smoke, fog, dust) drawn on the phone. Add them from Effects › Light & atmosphere; every value stays editable." },
   { value: "beatfx", label: "Beat effects", blurb: "Short hits placed on strong beats and drops, on their own FX track so you can move or delete each one." },
   { value: "clipfx", label: "Clip effects", blurb: "Effects that stay on a clip for its whole duration." },
 ];

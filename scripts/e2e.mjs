@@ -117,37 +117,41 @@ try {
   await page.getByRole("button", { name: "Create a reel" }).click();
   await page.waitForURL(/\/editor\//);
   const dialog = page.getByRole("dialog");
-  await dialog.getByText("Let’s make a reel").waitFor();
-  await page.screenshot({ path: path.join(outDir, "03-wizard-name.png") });
-  await dialog.getByRole("button", { name: "Next" }).click();
-
-  step("Upload music → beat analysis");
-  await dialog.locator('input[type="file"]').first().setInputFiles(path.join(samples, "music.wav"));
-  await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByText("Tempo").waitFor({ timeout: 180000 });
-  const bpmText = await dialog.locator("text=/\\d+ BPM/").first().textContent();
-  await page.screenshot({ path: path.join(outDir, "04-wizard-beats.png") });
-  pass(`Beat analysis done: ${bpmText}`);
-  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByText("Add photos & videos").first().waitFor();
+  await page.screenshot({ path: path.join(outDir, "03-wizard-clips.png") });
 
   step("Upload photos and videos");
   const media = readdirSync(samples).filter((f) => /\.(jpg|png|mp4|mov)$/i.test(f)).map((f) => path.join(samples, f));
   await dialog.locator('input[type="file"]').first().setInputFiles(media);
   await waitFor(async () => (await dialog.getByText("In this reel").count()) > 0 && (await dialog.getByText("Processing…").count()) === 0, "media processing", 180000);
-  await page.screenshot({ path: path.join(outDir, "05-wizard-media.png") });
+  await page.screenshot({ path: path.join(outDir, "04-wizard-media.png") });
   pass(`${media.length} files uploaded and processed`);
   await dialog.getByRole("button", { name: "Next" }).click();
 
-  step("Style → details → generate");
+  step("Upload music → beat analysis");
+  await dialog.locator('input[type="file"]').first().setInputFiles(path.join(samples, "music.wav"));
+  await dialog.locator("[data-beat-plan]").waitFor({ timeout: 180000 });
+  await dialog.locator("[data-more-options-open]").click();
+  await dialog.locator("[data-option=Beats]").click();
+  await dialog.getByText("Tempo").waitFor();
+  const bpmText = await dialog.locator("text=/\\d+ BPM/").first().textContent();
+  await page.screenshot({ path: path.join(outDir, "05-wizard-beats.png") });
+  pass(`Beat analysis done: ${bpmText}`);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+
+  step("Style → more options → make");
   await dialog.getByText("Pick a style").waitFor();
   await dialog.getByRole("button", { name: /^Dynamic/ }).click();
   await sleep(800);
   await page.screenshot({ path: path.join(outDir, "06-wizard-style.png") });
-  await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByText("Final touches").waitFor();
+  await dialog.locator("[data-option=Details]").click();
   await dialog.getByRole("button", { name: "15s" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.locator("[data-option=Text]").click();
   await dialog.getByPlaceholder("e.g. Summer ’26").fill("E2E Test");
-  await dialog.getByRole("button", { name: "Generate" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.getByRole("button", { name: "Make reel", exact: true }).click();
   await dialog.getByText("Your reel is ready").waitFor({ timeout: 30000 });
   await page.screenshot({ path: path.join(outDir, "07-wizard-done.png") });
   pass("Reel generated");

@@ -26,6 +26,7 @@ import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Asset, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type FxSpec, type Project, type TextAnimation, type TextOutAnimation, type TextSpec } from "@/lib/engine/types";
 import { moveText, SURE } from "@/lib/engine/camera-motion";
+import { useLookThumbs } from "./look-thumbs";
 import { WatermarkFields } from "./WatermarkFields";
 import { Badge, Button, cn, Field, IconButton, NumberInput, Progress, Section, Segmented, Select, Slider, TextInput, Tip, Toggle } from "@/components/ui";
 import { buildMotionKeyframes } from "@/lib/engine/motion";
@@ -684,9 +685,6 @@ export function MotionPanel({ clips }: ForClips) {
   return (
     <>
       {!many && <RefMoveCard clip={clip} onUse={() => apply("copied", clip.motion?.preset === "copied" ? clip.motion.intensity : 1)} />}
-      <Section title="Copy from a neighbour">
-        <CopyFromNeighbors ids={clips.map((c) => c.id)} />
-      </Section>
       <Section help="motion" title="Motion preset">
         {counts.custom > 0 && <Badge className="bg-beat/15 text-beat">Custom keyframes{many ? ` · ${counts.custom} of ${clips.length}` : ""}</Badge>}
         <div className="grid grid-cols-2 gap-1.5">
@@ -724,6 +722,9 @@ export function MotionPanel({ clips }: ForClips) {
           <p className="text-[11px] text-faint">Presets write regular keyframes — tweak them in Transform any time.</p>
         </Section>
       )}
+      <Section title="Copy from a neighbour">
+        <CopyFromNeighbors ids={clips.map((c) => c.id)} />
+      </Section>
     </>
   );
 }
@@ -789,7 +790,10 @@ export function CopyFromNeighbors({ ids }: { ids: string[] }) {
   );
 }
 
-export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void; marks?: Record<string, number>; of?: number }) {
+/** The filters, each shown on `asset` (else on the reel's first photo or video). */
+export function LookGrid({ value, onPick, marks, of = 1, asset }: { value: string; onPick: (l: (typeof LOOK_IDS)[number]) => void; marks?: Record<string, number>; of?: number; asset?: Asset }) {
+  const first = useEditor((s) => s.project?.media.map((m) => s.assets[m.assetId]).find((a) => a && a.kind !== "audio" && a.files.thumb));
+  const thumbs = useLookThumbs(asset?.files.thumb ? asset : first);
   const counts = marks ?? (value && value !== "none" ? { [value]: 1 } : {});
   const gym = LOOK_IDS.filter((l) => LOOKS[l].group === "gym");
   const rest = LOOK_IDS.filter((l) => LOOKS[l].group !== "gym");
@@ -804,7 +808,11 @@ export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPi
             className={cn("relative overflow-hidden rounded-md border text-[10px] transition-colors", value === l ? "border-accent ring-1 ring-accent" : "border-line hover:border-line-2")}
           >
             {l !== "none" && <AppliedTick n={counts[l] ?? 0} of={of} className="absolute right-0.5 top-0.5" />}
-            <div className="h-7" style={{ background: `linear-gradient(135deg, ${LOOKS[l].swatch[0]}, ${LOOKS[l].swatch[1]})` }} />
+            <div
+              data-look-thumb={thumbs[l] ? "own" : "colour"}
+              className="h-16 bg-cover bg-center"
+              style={{ backgroundImage: thumbs[l] ? `url(${thumbs[l]})` : `linear-gradient(135deg, ${LOOKS[l].swatch[0]}, ${LOOKS[l].swatch[1]})` }}
+            />
             <div className="truncate bg-panel-2 px-1 py-0.5 text-muted">{LOOKS[l].label}</div>
           </button>
         </Tip>
@@ -824,9 +832,10 @@ export function LookGrid({ value, onPick, marks, of = 1 }: { value: string; onPi
 }
 
 export function FilterSection({ clips }: ForClips) {
+  const asset = useEditor((s) => (clips[0].assetId ? s.assets[clips[0].assetId] : undefined));
   return (
     <Section help="look" title="Look">
-      <LookGrid value={differ(clips, (c) => c.look) ? "" : clips[0].look} marks={countBy(clips, (c) => c.look)} of={clips.length} onPick={(l) => patch(clips, (c) => void (c.look = l))} />
+      <LookGrid asset={asset} value={differ(clips, (c) => c.look) ? "" : clips[0].look} marks={countBy(clips, (c) => c.look)} of={clips.length} onPick={(l) => patch(clips, (c) => void (c.look = l))} />
     </Section>
   );
 }
@@ -862,11 +871,11 @@ export function ColourSection({ clips }: ForClips) {
 function LookPanel({ clips }: ForClips) {
   return (
     <>
+      <FilterSection clips={clips} />
+      <ColourSection clips={clips} />
       <Section title="Copy from a neighbour">
         <CopyFromNeighbors ids={clips.map((c) => c.id)} />
       </Section>
-      <FilterSection clips={clips} />
-      <ColourSection clips={clips} />
     </>
   );
 }
@@ -875,13 +884,7 @@ function LookPanel({ clips }: ForClips) {
 export function ClipEffectsPanel({ clips }: ForClips) {
   return (
     <>
-      <Section title="Copy from a neighbour">
- <CopyFromNeighbors ids={clips.map((c) => c.id)} />
-      </Section>
       <Section help="clip-effects-list" title="Effects on the whole clip">
-        <p data-help="clip-effects" className="-mt-1 text-[11px] text-faint">
-          On for the whole clip, from start to end. For a hit on one beat, use Media &amp; style → Effects → Beat effects, or tap an orange build-up on the Beats row.
-        </p>
         {CLIP_EFFECT_IDS.map((type) => {
           const on = clips.filter((c) => c.effects.some((e) => e.type === type && e.enabled));
           const amount = (c: Clip) => c.effects.find((e) => e.type === type)?.amount ?? 0;
@@ -925,6 +928,12 @@ export function ClipEffectsPanel({ clips }: ForClips) {
             </div>
           );
         })}
+        <p data-help="clip-effects" className="text-[11px] text-faint">
+          These stay on for the whole clip. For a hit on one beat, use Effects → Beat effects, or tap an orange build-up on the Beats row.
+        </p>
+      </Section>
+      <Section title="Copy from a neighbour">
+        <CopyFromNeighbors ids={clips.map((c) => c.id)} />
       </Section>
     </>
   );

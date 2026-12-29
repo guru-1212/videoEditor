@@ -1,11 +1,11 @@
 "use client";
-import { Clapperboard, Film, FolderOpen, Gift, LayoutDashboard, LayoutTemplate, Plus, Send, Settings, Sparkles, Wand2 } from "lucide-react";
+import { Clapperboard, Film, FolderOpen, Gift, LayoutDashboard, LayoutTemplate, MoreHorizontal, Plus, Send, Settings, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
 import { LOCAL_MODE } from "@/lib/local/mode";
-import { Button, cn, Spinner } from "@/components/ui";
+import { Button, cn, Menu, Spinner } from "@/components/ui";
 import { WorkerStatus } from "./WorkerStatus";
 
 export const NAV = [
@@ -18,8 +18,14 @@ export const NAV = [
   { href: "/transitions", label: "Transitions", icon: Wand2 },
   { href: "/effects", label: "Effects", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
-  // On the phone this lives on the version chip in the header (the bottom bar is full).
-  { href: "/whats-new", label: "What's new", icon: Gift, phone: false },
+  { href: "/whats-new", label: "What's new", icon: Gift },
+];
+
+/** The phone's tabs; every other page is under "More". */
+const TABS = [
+  { href: "/", label: "Home", icon: LayoutDashboard },
+  { href: "/projects", label: "Projects", icon: Film },
+  { href: "/templates", label: "Templates", icon: LayoutTemplate },
 ];
 
 /** The app's version (set by the Android build, e.g. 1.0.7); "dev" for local builds. */
@@ -160,24 +166,36 @@ export function MobileHeader() {
   );
 }
 
-/** Phone navigation: every sidebar destination as a scrollable bottom tab bar. */
+const TAB = "flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px]";
+
+/** Phone navigation: four tabs, with the other pages in the last one. */
 export function MobileNav() {
   const path = usePathname();
+  const router = useRouter();
+  const rest = NAV.filter((n) => !TABS.some((t) => t.href === n.href));
+  const here = rest.find((n) => isActive(path, n.href));
   return (
-    <nav className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
-      {NAV.filter((n) => n.phone !== false).map(({ href, label, icon: Icon }) => {
+    <nav className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden" data-phone-tabs>
+      {TABS.map(({ href, label, icon: Icon }) => {
         const active = isActive(path, href);
         return (
-          <Link
-            key={href}
-            href={href}
-            className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0.5 py-2 text-[9.5px]", active ? "text-fg" : "text-faint")}
-          >
-            <Icon size={19} className={active ? "text-accent-2" : undefined} />
-            <span className="max-w-full truncate">{label.replace("My ", "").replace("Media ", "").replace("Dashboard", "Home")}</span>
+          <Link key={href} href={href} aria-current={active ? "page" : undefined} className={cn(TAB, active ? "text-fg" : "text-muted")}>
+            <Icon size={21} className={active ? "text-accent-2" : undefined} />
+            {label}
           </Link>
         );
       })}
+      <Menu
+        side="top"
+        align="end"
+        trigger={
+          <button type="button" data-more-tab className={cn(TAB, here ? "text-fg" : "text-muted")}>
+            <MoreHorizontal size={21} className={here ? "text-accent-2" : undefined} />
+            More
+          </button>
+        }
+        items={rest.map(({ href, label, icon: Icon }) => ({ label, icon: <Icon size={18} />, onSelect: () => router.push(href) }))}
+      />
     </nav>
   );
 }

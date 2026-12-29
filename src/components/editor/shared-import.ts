@@ -28,7 +28,7 @@ export async function importSharedFromUrl(): Promise<void> {
     }
     const added = await S().upload(files);
     if (!added.length) return; // upload() already said what went wrong
-    S().notify(`${describeShared(added.map((a) => ({ mime: `${a.kind}/` })))} added. ${fresh ? "Next: add a song and make the reel." : "They're in Media & style › Media."}`);
+    S().notify(`${describeShared(added.map((a) => ({ mime: `${a.kind}/` })))} added. ${fresh ? "Next: add a song and make the reel." : "They're in Media."}`);
     // An existing reel asks how often to use them, like files picked in Media.
     if (!fresh) askUsesFor(added);
   } catch (e) {

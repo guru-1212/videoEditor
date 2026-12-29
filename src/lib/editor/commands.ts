@@ -45,7 +45,7 @@ import { deleteAndRefit, moveAndRefit, refitContext, setLengths, slowAndStretch,
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
 import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { usePrefs } from "@/lib/client/prefs";
-import { useEditor } from "./store";
+import { useEditor, type ClipTool } from "./store";
 
 /** Set by Stop while the song's words are being found. */
 let lyricsStop = false;
@@ -120,11 +120,14 @@ export const cmd = {
     if (!project) return;
     let ids = editableSelection().map((c) => c.id);
     if (!ids.length) ids = project.clips.filter((c) => !c.locked && !trackLocked(project, c.trackId) && time > c.start && time < c.start + c.duration && c.type !== "audio").map((c) => c.id);
-    if (!ids.length) return S().notify("Move the playhead over a clip to split it");
+    if (!ids.length) return S().notify("Move the line over a clip, then tap Split");
+    // Nothing to cut: say so instead of doing nothing.
+    if (splitAt(project.clips, ids, time).length === project.clips.length) return S().notify(selection.length ? "The line isn’t inside the selected clip. Move it there, then tap Split" : "The line is right on a cut. Move it a little, then tap Split");
     const before = new Set(project.clips.map((c) => c.id));
     S().setClips((clips) => splitAt(clips, ids, time));
     const created = S().project!.clips.filter((c) => !before.has(c.id)).map((c) => c.id);
-    if (selection.length) S().select([...selection, ...created]);
+    // The part after the line stays selected, so Delete takes only that part.
+    if (selection.length) S().select(created);
   },
 
   /**
@@ -191,7 +194,19 @@ export const cmd = {
   setSnapping(on: boolean) {
     S().set({ snapping: on });
     usePrefs.getState().set({ snapping: on });
-    S().notify(on ? "Beat snap on: cuts land on the beats" : "Beat snap off: clips end exactly where you let go");
+    S().notify(on ? "Snap on: cuts land on beats" : "Snap off: cuts stay where you let go");
+  },
+
+  /** Phone: open a tool's panel, with the line on the clip so the change is seen. Trim and Volume leave the line alone. */
+  openTool(tool: ClipTool) {
+    const { project, selection, time, setTime, set } = S();
+    const clips = project?.clips.filter((c) => selection.includes(c.id)) ?? [];
+    set({ tool, mobilePanel: "timeline" });
+    if (!clips.length || tool === "trim" || tool === "volume" || tool === "more") return;
+    if (tool === "transition" && clips.length === 1) return setTime(clips[0].start);
+    if (clips.some((c) => time >= c.start && time < c.start + c.duration)) return;
+    const c = clips[0];
+    setTime(time < c.start ? c.start + Math.min(0.1, c.duration / 2) : c.start + c.duration - Math.min(0.1, c.duration / 2));
   },
 
   /** Remember a clip's settings (look, effects, motion, sound…) to paste them on others. */
@@ -299,8 +314,17 @@ export const cmd = {
   setTransition(type: TransitionType, ids?: string[], duration?: number) {
     const p = S().project;
     if (!p) return;
-    const targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
-    if (!targets.length) return S().notify("Select clips first — the transition goes on the cut before each clip");
+    let targets = ids ?? editableSelection().filter((c) => c.type === "media").map((c) => c.id);
+    if (!targets.length && !S().selection.length) {
+      // Nothing selected: the cut nearest to the line gets it, and is played so it is seen.
+      const { time } = S();
+      const near = trackClips(p.clips, TRACK_IDS.main).filter((c, i) => i > 0 && !c.locked).sort((a, b) => Math.abs(a.start - time) - Math.abs(b.start - time))[0];
+      if (near) {
+        targets = [near.id];
+        S().previewEdit({ at: near.start, before: 1.2, after: 1.2, label: TRANSITIONS[type].label, plays: 1 });
+      }
+    }
+    if (!targets.length) return S().notify("A transition needs two clips next to each other");
     const d = type === "cut" ? 0 : duration ?? defaultTransitionDuration(type, beatPeriod(p));
     S().setClips((clips) => setTransition(clips, targets, type === "cut" ? null : { type, duration: r3(d), easing: TRANSITIONS[type].easing, intensity: 1 }));
   },
@@ -461,7 +485,7 @@ export const cmd = {
         d.clips = d.clips.filter((c) => !c.caption);
         d.clips.push(...made);
       });
-      S().notify(`${made.length} captions added. Tap one to fix a word (Edit › Text).`);
+      S().notify(`${made.length} captions added. Tap one to fix a word.`);
     } catch (e) {
       S().notify(e instanceof Error ? e.message : "Couldn't make captions.");
     } finally {

@@ -2,7 +2,7 @@
 /**
  * Song lyrics: the song's words (found on the phone when the user asks, or pasted), shown on the
  * reel in an animated look that follows the singing and the beats. The pieces are used by the
- * guided setup's "Song words" step and by Media & style › Text › Song lyrics.
+ * guided setup's "Song words" page and by Text › Song lyrics.
  */
 import { ClipboardPaste, Loader2, Mic2, Move, RefreshCw, Square, Timer, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -530,7 +530,7 @@ export function LyricsPlacer({ width, height }: { width: number; height: number 
   );
 }
 
-/** Media & style › Text › Song lyrics (the same choices as the guided step, in a column). */
+/** Text › Song lyrics (the same choices as the guided setup, in a column). */
 export function LyricsPanel({ big = false }: { big?: boolean }) {
   const project = useEditor((s) => s.project)!;
   const job = useEditor((s) => s.lyricsJob);

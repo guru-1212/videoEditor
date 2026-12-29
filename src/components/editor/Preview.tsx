@@ -1,6 +1,6 @@
 "use client";
 import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBack, SkipForward, StepBack, StepForward, Volume2, VolumeX, Wand2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { usePrefs } from "@/lib/client/prefs";
 import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
@@ -11,7 +11,13 @@ import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
 import { ASPECT_RATIOS, frameSize, type AspectRatio, type Clip } from "@/lib/engine/types";
 import { useEditor } from "@/lib/editor/store";
 import { cmd } from "@/lib/editor/commands";
+import { useView } from "@/lib/editor/view";
+import { useIsMobile } from "@/lib/client/media-query";
+import type { Ctx } from "@/lib/engine/canvas";
+import { clipAtPoint, clipBox } from "@/lib/engine/hit-test";
+import { TRACK_IDS } from "@/lib/engine/project";
 import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
+import { SnapButton } from "./Timeline";
 
 const ASPECTS = Object.keys(ASPECT_RATIOS) as AspectRatio[];
 
@@ -21,10 +27,10 @@ export function Preview() {
   const playing = useEditor((s) => s.playing);
   const loop = useEditor((s) => s.loop);
   const previewScale = usePrefs((s) => s.previewScale);
-  const setPrefs = usePrefs((s) => s.set);
   const safeZones = usePrefs((s) => s.safeZones);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const volume = useView((s) => s.volume);
+  const muted = useView((s) => s.muted);
+  const mobile = useIsMobile();
   const [fullscreen, setFullscreen] = useState(false);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [loadingMedia, setLoadingMedia] = useState(false);
@@ -35,14 +41,10 @@ export function Preview() {
   const [media] = useState(() => new PreviewMedia());
   const dirty = useRef(true);
   /** "Hold to compare": while pressed, the preview shows the reel without looks, lights and effects. */
-  const compare = useRef(false);
-  const [holding, setHolding] = useState(false);
-  const hold = (on: boolean) => {
-    if (compare.current === on) return;
-    compare.current = on;
+  const holding = useView((s) => s.before);
+  useEffect(() => {
     dirty.current = true;
-    setHolding(on);
-  };
+  }, [holding]);
 
   useEffect(() => {
     media.configure({ onChange: () => (dirty.current = true) });
@@ -136,7 +138,7 @@ export function Preview() {
         canvas.height = RH;
       }
       try {
-        renderFrame(wrapCanvas(canvas), compare.current ? withoutLooks(p) : p, Math.min(t, Math.max(0, end - 1e-4)), media.env(RW, RH));
+        renderFrame(wrapCanvas(canvas), useView.getState().before ? withoutLooks(p) : p, Math.min(t, Math.max(0, end - 1e-4)), media.env(RW, RH));
       } catch (e) {
         console.error("render failed", e);
       }
@@ -198,8 +200,19 @@ export function Preview() {
     else void stageRef.current?.closest<HTMLElement>("[data-preview-root]")?.requestFullscreen();
   };
 
-  /* Drag on the canvas to reposition the selected clip (writes a keyframe if the clip is animated). */
-  const drag = useRef<{ clip: Clip; x0: number; y0: number; bx: number; by: number; lt: number } | null>(null);
+  /** The clip seen at a point of the canvas. */
+  const clipUnder = (e: React.PointerEvent) => {
+    const st = useEditor.getState();
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!st.project || !canvas || !ctx) return null;
+    const r = canvas.getBoundingClientRect();
+    return clipAtPoint(wrapCanvas(canvas).ctx, st.project, st.assets, st.time, ((e.clientX - r.left) / r.width) * canvas.width, ((e.clientY - r.top) / r.height) * canvas.height, canvas.width, canvas.height);
+  };
+
+  /* A tap on the picture selects what is there; a drag moves the selected clip (writes a keyframe if the clip is animated). */
+  const press = useRef<{ x: number; y: number; far: boolean } | null>(null);
+  const drag = useRef<{ clip: Clip; x0: number; y0: number; bx: number; by: number; lt: number; on: boolean } | null>(null);
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     const st = useEditor.getState();
     const p = st.project;
@@ -209,20 +222,26 @@ export function Preview() {
       void cmd.followAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
       return;
     }
+    press.current = { x: e.clientX, y: e.clientY, far: false };
     if (!p || st.playing) return;
     const clip = p.clips.find((c) => st.selection.includes(c.id) && (c.type === "media" || c.type === "text" || !!c.fx?.light) && st.time >= c.start && st.time < c.start + c.duration);
     if (!clip || clip.locked) return;
     const lt = st.time - clip.start;
     // A light layer: the drag moves where the light comes from.
     const light = clip.fx?.light;
-    drag.current = light ? { clip, x0: e.clientX, y0: e.clientY, bx: light.x, by: light.y, lt } : { clip, x0: e.clientX, y0: e.clientY, bx: valueAt(clip, "x", lt), by: valueAt(clip, "y", lt), lt };
+    drag.current = { clip, x0: e.clientX, y0: e.clientY, bx: light ? light.x : valueAt(clip, "x", lt), by: light ? light.y : valueAt(clip, "y", lt), lt, on: false };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    st.begin();
   }, []);
   const onPointerMove = useCallback(
     (e: React.PointerEvent) => {
+      const from = press.current;
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > (e.pointerType === "touch" ? 8 : 3)) from.far = true;
       const d = drag.current;
-      if (!d) return;
+      if (!d || !from?.far) return;
+      if (!d.on) {
+        d.on = true;
+        useEditor.getState().begin();
+      }
       const nx = Math.round((d.bx + (e.clientX - d.x0) / stageW) * 1000) / 1000;
       const ny = Math.round((d.by + (e.clientY - d.y0) / stageH) * 1000) / 1000;
       useEditor.getState().update((draft) => {
@@ -241,72 +260,41 @@ export function Preview() {
     },
     [stageW, stageH],
   );
-  const onPointerUp = useCallback(() => {
-    if (!drag.current) return;
+  const onPointerUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const from = press.current;
     drag.current = null;
-    useEditor.getState().commit();
-  }, []);
+    press.current = null;
+    if (d?.on) return useEditor.getState().commit();
+    if (!from || from.far || e.type === "pointercancel") return;
+    const st = useEditor.getState();
+    // A finger on a playing reel stops it; the next tap picks something.
+    if (st.playing) return mobile ? st.setPlaying(false) : undefined;
+    const clip = clipUnder(e);
+    if (!clip) return st.set({ selection: [], tool: null });
+    if (!st.selection.includes(clip.id) || st.selection.length > 1) st.select([clip.id]);
+    if (st.mobilePanel !== "timeline") st.set({ mobilePanel: "timeline" });
+  };
 
   if (!project) return null;
   const empty = !project.clips.some((c) => c.type === "media");
 
   return (
     <div data-preview-root className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-bg", fullscreen && "bg-black")}>
-      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line px-2 py-1.5 sm:px-3">
-        <Segmented
-          size="sm"
-          value={aspect}
-          onChange={(v) =>
-            useEditor.getState().update((d) => {
-              d.settings.aspectRatio = v;
-              d.exportSettings.aspectRatio = v;
-            })
-          }
-          options={ASPECTS.map((a) => ({ value: a, label: a, title: ASPECT_RATIOS[a].label }))}
-        />
-        <div className="flex items-center gap-1.5">
-          <Tip label="Hold to see the reel without looks, lights and effects">
-            <Button
-              size="sm"
-              variant={holding ? "secondary" : "ghost"}
-              data-hold-compare
-              className="select-none [-webkit-touch-callout:none]"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-                hold(true);
-              }}
-              onPointerUp={() => hold(false)}
-              onPointerCancel={() => hold(false)}
-              onLostPointerCapture={() => hold(false)}
-              onContextMenu={(e) => e.preventDefault()}
-              onKeyDown={(e) => (e.key === " " || e.key === "Enter") && hold(true)}
-              onKeyUp={() => hold(false)}
-              onBlur={() => hold(false)}
-            >
-              <span className="hidden sm:inline">Hold: before</span>
-              <span className="sm:hidden">Before</span>
-            </Button>
-          </Tip>
-          <Tip label="Show areas covered by app buttons and captions">
-            <Button size="sm" variant={safeZones ? "secondary" : "ghost"} onClick={() => setPrefs({ safeZones: !safeZones })}>
-              <span className="hidden sm:inline">Safe zones</span>
-              <span className="sm:hidden">Safe</span>
-            </Button>
-          </Tip>
-          <Select
-            className="h-7 w-20 text-xs sm:w-24"
-            value={previewScale}
-            onChange={(v) => setPrefs({ previewScale: v })}
-            options={[
-              { value: 360, label: "360p" },
-              { value: 540, label: "540p" },
-              { value: 720, label: "720p" },
-              { value: 1080, label: "1080p" },
-            ]}
-          />
+      {!mobile && (
+        <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line px-3 py-1.5">
+          <ShapePicker />
+          <div className="flex items-center gap-1.5">
+            <BeforeButton />
+            <Tip label="Show areas covered by app buttons and captions">
+              <Button size="sm" variant={safeZones ? "secondary" : "ghost"} onClick={() => usePrefs.getState().set({ safeZones: !safeZones })}>
+                Safe zones
+              </Button>
+            </Tip>
+            <PreviewQuality className="h-7 w-24 text-xs" />
+          </div>
         </div>
-      </div>
+      )}
 
       <div ref={wrapRef} className="relative min-h-0 flex-1 p-2 md:p-4">
         <div className="absolute inset-2 flex items-center justify-center md:inset-4">
@@ -318,8 +306,9 @@ export function Preview() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
-              onDoubleClick={() => useEditor.getState().setPlaying(!useEditor.getState().playing)}
+              onDoubleClick={() => !mobile && useEditor.getState().setPlaying(!useEditor.getState().playing)}
             />
+            <SelectedBox w={stageW} h={stageH} />
             {safeZones && <SafeZones aspect={aspect} />}
             {loadingMedia && (
               <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-2 py-1 text-[11px] text-white/80">
@@ -339,7 +328,121 @@ export function Preview() {
         </div>
       </div>
 
-      <Transport volume={volume} setVolume={setVolume} muted={muted} setMuted={setMuted} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} loop={loop} />
+      {mobile ? <PhoneTransport fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} /> : <Transport fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} loop={loop} />}
+    </div>
+  );
+}
+
+/** The reel's screen shape: 9:16, 16:9, 1:1 or 4:5. */
+export function ShapePicker({ className }: { className?: string }) {
+  const aspect = useEditor((s) => s.project!.settings.aspectRatio);
+  return (
+    <Segmented
+      size="sm"
+      className={className}
+      value={aspect}
+      onChange={(v) =>
+        useEditor.getState().update((d) => {
+          d.settings.aspectRatio = v;
+          d.exportSettings.aspectRatio = v;
+        })
+      }
+      options={ASPECTS.map((a) => ({ value: a, label: a, title: ASPECT_RATIOS[a].label }))}
+    />
+  );
+}
+
+export function PreviewQuality({ className }: { className?: string }) {
+  const previewScale = usePrefs((s) => s.previewScale);
+  return (
+    <Select
+      aria-label="Preview quality"
+      className={className}
+      value={previewScale}
+      onChange={(v) => usePrefs.getState().set({ previewScale: v })}
+      options={[
+        { value: 360, label: "360p" },
+        { value: 540, label: "540p" },
+        { value: 720, label: "720p" },
+        { value: 1080, label: "1080p" },
+      ]}
+    />
+  );
+}
+
+/** Held down, the preview shows the reel without looks, lights and effects. */
+export function BeforeButton({ className }: { className?: string }) {
+  const holding = useView((s) => s.before);
+  const hold = (before: boolean) => useView.setState({ before });
+  return (
+    <Tip label="Hold to see the reel without looks, lights and effects">
+      <Button
+        size="sm"
+        variant={holding ? "secondary" : "ghost"}
+        data-hold-compare
+        className={cn("select-none [-webkit-touch-callout:none]", className)}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+          hold(true);
+        }}
+        onPointerUp={() => hold(false)}
+        onPointerCancel={() => hold(false)}
+        onLostPointerCapture={() => hold(false)}
+        onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={(e) => (e.key === " " || e.key === "Enter") && hold(true)}
+        onKeyUp={() => hold(false)}
+        onBlur={() => hold(false)}
+      >
+        Hold: before
+      </Button>
+    </Tip>
+  );
+}
+
+/** A thin frame around the selected text, sticker or overlay, so it is clear what a drag moves. */
+function SelectedBox({ w, h }: { w: number; h: number }) {
+  const project = useEditor((s) => s.project)!;
+  const assets = useEditor((s) => s.assets);
+  const id = useEditor((s) => (s.selection.length === 1 && !s.playing ? s.selection[0] : null));
+  const time = useEditor((s) => (id ? s.time : 0));
+  const clip = id ? project.clips.find((c) => c.id === id) : undefined;
+  const ctx = useMemo(() => (typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d")), []);
+  if (!clip || !ctx || !w || (clip.type !== "text" && clip.trackId !== TRACK_IDS.overlay) || time < clip.start || time >= clip.start + clip.duration) return null;
+  // Measured at the size it is drawn in, so the box fits whatever the screen's size.
+  const b = clipBox(ctx as unknown as Ctx, clip, clip.assetId ? assets[clip.assetId] : undefined, time - clip.start, w, h);
+  if (!b) return null;
+  const pad = clip.type === "text" ? 6 : 0;
+  return (
+    <div
+      data-selected-box
+      className="pointer-events-none absolute rounded border border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.4)]"
+      style={{ left: b.x - b.w / 2 - pad, top: b.y - b.h / 2 - pad, width: b.w + pad * 2, height: b.h + pad * 2, transform: `rotate(${b.angle}deg)` }}
+    />
+  );
+}
+
+/** Phone: the one row between the picture and the clips. */
+function PhoneTransport({ fullscreen, toggleFullscreen }: { fullscreen: boolean; toggleFullscreen: () => void }) {
+  const playing = useEditor((s) => s.playing);
+  const time = useEditor((s) => s.time);
+  const project = useEditor((s) => s.project)!;
+  const fps = project.settings.fps;
+  return (
+    <div data-phone-transport className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-t border-line bg-panel px-3">
+      <span className="whitespace-nowrap font-mono text-[11px] tabular-nums">
+        <span className="text-fg">{formatTime(time, true, fps)}</span>
+        <span className="text-faint"> / {formatTime(timelineEnd(project.clips), true, fps)}</span>
+      </span>
+      <button type="button" aria-label={playing ? "Pause" : "Play"} onClick={() => useEditor.getState().setPlaying(!playing)} className="grid h-11 w-14 place-items-center text-fg">
+        {playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
+      </button>
+      <span className="flex items-center justify-end gap-1">
+        <SnapButton />
+        <IconButton size="lg" label={fullscreen ? "Exit full screen" : "Full screen preview (F)"} onClick={toggleFullscreen}>
+          {fullscreen ? <Shrink size={17} /> : <Expand size={17} />}
+        </IconButton>
+      </span>
     </div>
   );
 }
@@ -377,7 +480,7 @@ function EditPreviewChip() {
   const playing = useEditor((s) => s.playing);
   if (!ep) return null;
   return (
-    <div className="absolute inset-x-2 top-2 flex justify-center">
+    <div className="absolute inset-x-2 top-2 flex justify-center max-md:bottom-2 max-md:top-auto">
       <div className="flex max-w-full items-center gap-1.5 rounded-full bg-black/75 py-1 pl-2.5 pr-1 text-[11px] text-white shadow-lg backdrop-blur" data-edit-preview>
         {playing ? <Play size={11} className="shrink-0 fill-current" /> : <Pause size={11} className="shrink-0 fill-current" />}
         <span className="min-w-0 truncate" title={`Preview of your edit: ${ep.label}`}>
@@ -428,7 +531,7 @@ function EmptyStage() {
       <Wand2 size={28} className="text-accent-2" />
       <p className="text-sm font-medium">{hasMedia ? "Ready when you are" : "Your reel appears here"}</p>
       <p className="max-w-[220px] text-xs text-muted">
-        {hasMedia ? "Generate a beat-synced edit from your media and music." : "Add music and photos or videos on the left, or use the guided setup."}
+        {hasMedia ? "Generate a beat-synced edit from your media and music." : "Add your clips and a song, and the app makes the reel."}
       </p>
       {hasMedia ? (
         <Button variant="primary" size="sm" disabled={generating || project.analysisStatus === "pending"} onClick={() => useEditor.getState().generate({ mode: "full" })} icon={<Wand2 size={14} />}>
@@ -460,22 +563,17 @@ function SafeZones({ aspect }: { aspect: AspectRatio }) {
 }
 
 function Transport({
-  volume,
-  setVolume,
-  muted,
-  setMuted,
   fullscreen,
   toggleFullscreen,
   loop,
 }: {
-  volume: number;
-  setVolume: (v: number) => void;
-  muted: boolean;
-  setMuted: (v: boolean) => void;
   fullscreen: boolean;
   toggleFullscreen: () => void;
   loop: boolean;
 }) {
+  const volume = useView((s) => s.volume);
+  const muted = useView((s) => s.muted);
+  const setMuted = (v: boolean) => useView.setState({ muted: v });
   const playing = useEditor((s) => s.playing);
   const speed = useEditor((s) => s.playbackSpeed);
   const time = useEditor((s) => s.time);
@@ -553,10 +651,7 @@ function Transport({
           step={0.01}
           value={muted ? 0 : volume}
           aria-label="Preview volume"
-          onChange={(e) => {
-            setVolume(Number(e.target.value));
-            setMuted(false);
-          }}
+          onChange={(e) => useView.setState({ volume: Number(e.target.value), muted: false })}
           className="hidden w-20 sm:block"
         />
         <IconButton label={fullscreen ? "Exit full screen" : "Full screen preview (F)"} onClick={toggleFullscreen}>

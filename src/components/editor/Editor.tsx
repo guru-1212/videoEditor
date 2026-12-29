@@ -1,11 +1,11 @@
 "use client";
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, Film, Images, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useIsMobile } from "@/lib/client/media-query";
 import { usePrefs } from "@/lib/client/prefs";
-import { installUnloadSave, useEditor, type MobilePanel } from "@/lib/editor/store";
-import { Button, cn, Spinner, TipProvider } from "@/components/ui";
+import { installUnloadSave, useEditor } from "@/lib/editor/store";
+import { Button, Spinner, TipProvider } from "@/components/ui";
 import { ClipToolBar, ClipToolSheet } from "./ClipTools";
 import { ExportDialog } from "./ExportDialog";
 import { Inspector } from "./Inspector";
@@ -19,7 +19,8 @@ import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
 import { Timeline } from "./Timeline";
 import { TRY_KEY } from "@/lib/releases";
-import { TopBar } from "./TopBar";
+import { MorePanel, ReelBar } from "./PhonePanels";
+import { PhoneTopBar, TopBar } from "./TopBar";
 import { VariantBar } from "./VariantBar";
 import { Wizard } from "./Wizard";
 
@@ -121,12 +122,6 @@ export function Editor({ id }: { id: string }) {
   );
 }
 
-const MOBILE_TABS: { value: MobilePanel; label: string; icon: typeof Film }[] = [
-  { value: "timeline", label: "Timeline", icon: Film },
-  { value: "media", label: "Media & style", icon: Images },
-  { value: "edit", label: "Edit", icon: SlidersHorizontal },
-];
-
 /** Smallest / largest height of the phone panel, in % of the screen. */
 const PANEL_MIN = 16;
 const PANEL_MAX = 78;
@@ -180,46 +175,40 @@ function PanelHandle() {
   );
 }
 
-/** Phone layout: preview on top, one full-width panel below, panel switcher at thumb reach. */
+/** With a tool open the panel is at least this high, so there is room for its settings and the clip. */
+const TOOL_MIN = 44;
+
+/** Phone layout: the picture, one row of controls, the timeline (or one panel), and a bar of named tools. */
 function MobileEditor() {
   const panelH = usePrefs((s) => s.mobilePanelH);
   const panel = useEditor((s) => s.mobilePanel);
-  const selCount = useEditor((s) => s.selection.length);
-  // Like other phone editors: tapping a clip swaps the tabs for that clip's tools.
-  const tools = panel === "timeline" && selCount > 0;
+  const selected = useEditor((s) => s.selection.length > 0);
+  const tool = useEditor((s) => s.tool);
+  // Like other phone editors: tapping a clip swaps the bar for that clip's tools.
+  const clipBar = selected && (panel === "timeline" || panel === "edit");
+  const open = panel === "timeline" && selected && !!tool;
   return (
     <div className="flex h-full flex-col">
-      <TopBar />
+      <PhoneTopBar />
       <RecoveryBanner />
       <VariantBar />
       <div className="flex min-h-[140px] flex-1">
         <Preview />
       </div>
-      <div className="flex shrink-0 flex-col border-t border-line" style={{ height: `${panelH}dvh` }}>
+      <div className="flex shrink-0 flex-col border-t border-line" style={{ height: `${open || panel === "more" ? Math.max(panelH, TOOL_MIN) : panelH}dvh` }}>
         <PanelHandle />
-        <div className="relative min-h-0 flex-1">
-          {panel === "timeline" && <Timeline />}
-          {tools && <ClipToolSheet />}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {panel === "timeline" && (
+            <div className="min-h-0 flex-1">
+              <Timeline compact={open} />
+            </div>
+          )}
+          {open && <ClipToolSheet />}
           {panel === "media" && <LeftPanel />}
           {panel === "edit" && <Inspector />}
+          {panel === "more" && <MorePanel />}
         </div>
-        <nav className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
-          {tools && <ClipToolBar />}
-          {!tools && MOBILE_TABS.map(({ value, label, icon: Icon }) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => useEditor.getState().set({ mobilePanel: value })}
-              className={cn("relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-medium", panel === value ? "text-fg" : "text-faint")}
-            >
-              <Icon size={18} className={panel === value ? "text-accent-2" : undefined} />
-              {label}
-              {value === "edit" && selCount > 0 && (
-                <span className="absolute right-[calc(50%-22px)] top-1 rounded-full bg-accent px-1 text-[9px] leading-[14px] text-white">{selCount}</span>
-              )}
-            </button>
-          ))}
-        </nav>
+        <nav className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">{clipBar ? <ClipToolBar /> : <ReelBar />}</nav>
       </div>
     </div>
   );

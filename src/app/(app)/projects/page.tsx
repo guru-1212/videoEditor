@@ -62,8 +62,8 @@ export default function ProjectsPage() {
           <h1 className="text-2xl font-bold tracking-tight">My Projects</h1>
           <p className="text-sm text-muted">{projects ? `${projects.length} project${projects.length === 1 ? "" : "s"}` : "Loading…"}</p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="relative w-60">
+        <div className="flex flex-wrap items-center gap-3 max-md:w-full">
+          <div className="relative w-60 max-md:w-full">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
             <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search projects" className="pl-8" />
           </div>

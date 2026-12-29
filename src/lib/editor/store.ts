@@ -19,7 +19,7 @@ import type { Asset, BeatAnalysis, Clip, Job, Project, ProjectVersion, StyleId }
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
 /** Which panel fills the lower half of the editor on phones. */
-export type MobilePanel = "timeline" | "media" | "edit";
+export type MobilePanel = "timeline" | "media" | "edit" | "more";
 export type LeftTab = "media" | "music" | "styles" | "transitions" | "effects" | "text" | "versions";
 /** The phone tool whose settings are open over the timeline (see components/editor/ClipTools.tsx). */
 export type ClipTool =
@@ -44,7 +44,8 @@ export type ClipTool =
   | "textStyle"
   | "textMotion"
   | "follow"
-  | "effect";
+  | "effect"
+  | "more";
 export type InspectorTab = "clip" | "transform" | "animation" | "effects" | "fx" | "transition" | "audio" | "project";
 
 export interface Upload {
@@ -100,6 +101,8 @@ interface EditorState {
   inspectorTab: InspectorTab;
   /** Open tool of the phone's bottom bar, or null. */
   tool: ClipTool | null;
+  /** Phone: each tap on a clip adds it to the selection or takes it out. */
+  multi: boolean;
   /** The clip whose settings were copied, to paste on others. */
   copied: Clip | null;
   /** Waiting for a tap on the preview: the point a text/sticker should follow (motion tracking). */
@@ -209,6 +212,7 @@ const initial: EditorState = {
   variants: [],
   inspectorTab: "clip",
   tool: null,
+  multi: false,
   copied: null,
   picking: null,
   tracking: null,

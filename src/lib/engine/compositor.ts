@@ -1089,6 +1089,21 @@ export function drawText(ctx: Ctx, clip: Clip, lt: number, W: number, H: number)
   ctx.restore();
 }
 
+/** How big a text is on the picture, at rest (its coming in and going out are left out). */
+export function textSize(ctx: Ctx, clip: Clip, lt: number, W: number, H: number): { w: number; h: number } | null {
+  const spec = clip.text;
+  if (!spec?.content) return null;
+  const tr = transformAt(clip, lt);
+  const size = Math.max(6, spec.size * H);
+  ctx.save();
+  ctx.font = `${spec.weight} ${size.toFixed(1)}px ${fontStack(spec.font)}`;
+  const spacing = spec.letterSpacing * size;
+  const lines = wrapLines(ctx, (spec.uppercase ? spec.content.toUpperCase() : spec.content).split("\n"), (W * 0.88) / Math.max(0.05, Math.abs(tr.scaleX)), spacing);
+  const w = Math.max(...lines.map((l) => measure(ctx, l, spacing)));
+  ctx.restore();
+  return { w: w * Math.abs(tr.scaleX), h: size * 1.15 * lines.length * Math.abs(tr.scaleY) };
+}
+
 function wrapLines(ctx: Ctx, lines: string[], maxW: number, spacing: number): string[] {
   const out: string[] = [];
   for (const line of lines) {

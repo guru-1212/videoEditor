@@ -18,6 +18,51 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.57",
+    title: "An easier editor: swipe, tap, split, and a cleaner screen",
+    items: [
+      {
+        id: "57-timeline",
+        title: "Swipe the timeline, cut at the line",
+        what: "The white line stays in the middle and the video moves under it. Tapping a clip no longer moves the line, so Split cuts exactly where you stopped. To move a clip, hold it until it lifts, then drag. Hold and let go to select several. Tapping an empty place closes the tools.",
+        test: [
+          "Swipe the timeline: the time and the picture follow.",
+          "Tap the clip under the line, then Split: it is cut at the line.",
+          "Hold a clip, then drag it to a new place.",
+          "Tap an empty place under the clips: the tools close.",
+        ],
+        help: "split",
+      },
+      {
+        id: "57-picture",
+        title: "Tap things in the picture",
+        what: "Tap your text or a clip in the preview to select it, then drag to move it. Messages are short and show over the video, so they never cover a button.",
+        test: ["Tap the words in the preview: the text’s tools open.", "Drag the words: they move."],
+        help: "text",
+      },
+      {
+        id: "57-screen",
+        title: "A cleaner editing screen",
+        what: "Under the timeline you see Media, Music, Text, Effects, Style and Transitions by name. Tap a clip and its tools take their place, most used first, with related tools as tabs of one panel. The clip stays in view above every tool. Screen shape, quality, Before, safe zones and the rest are under ⋯ at the top. Filters are shown on your own clip, and effects and motion come first in their panels.",
+        test: ["Tap a clip › Filter: every filter is shown on your clip.", "Tap Crop: Position, Rotate and Background are beside it.", "Tap ⋯ at the top: screen shape, quality and Before are there."],
+        help: "clip-tools",
+      },
+      {
+        id: "57-setup",
+        title: "Guided setup in 4 steps",
+        what: "Clips, Song, Style, Make. Everything else (cutting videos, how they play, steadying, song words, filter, beat effects, text, length) is still there under “More options” in its step, with what it is set to now.",
+        test: ["Tap New, add clips, tap Next, add a song, tap Next, pick a style, tap Make reel.", "Open More options in a step, change something, tap Done: you are back in the step."],
+        help: "wizard",
+      },
+      {
+        id: "57-home",
+        title: "Four tabs on the home screen",
+        what: "Home, Projects, Templates and More. Post, Library, Transitions, Effects, Settings and What’s new are under More.",
+        test: ["Tap More and open the Library."],
+      },
+    ],
+  },
+  {
     version: "1.0.56",
     title: "A better timeline: exact trims, tools at the bottom, and everything on many clips",
     items: [
@@ -292,7 +337,7 @@ export const RELEASES: Release[] = [
         what: "A new template in Style › Slow motion. Your walk plays at normal speed until the song’s drop, then goes into smooth slow motion with one Big combo hit (flash + zoom + shake) on the drop. It ends on a freeze, with cinema bars and a dark gym look (Beast mode, Gritty or Mono muscle), and a big line on the drop plus a closing line at the end (“no days off” / “built, not born”: type your own).",
         test: [
           "Film the walk at 60 or 120 fps if you can, from a low angle.",
-          "In the guided setup’s Style step (or Media & style › Style), pick Slow-mo walk in the Slow motion group, then Generate.",
+          "In the guided setup’s Style step (or Style), pick Slow-mo walk in the Slow motion group, then Generate.",
           "Play it: normal speed, then slow motion and a big hit on the drop, cinema bars, and a freeze near the end.",
         ],
         help: "slow-templates",
@@ -400,7 +445,7 @@ export const RELEASES: Release[] = [
         title: "Blur the first seconds of your reel in one tap",
         what: "Effects › Blur the start: pick how long (2–5 s) and how strong, and tap “Blur the first 4 s”. Every clip there is blurred, your text stays sharp, and the blur can clear slowly at the end. Drag the Blur layer’s edge on the FX row to change its length. “+ Blur” in Beat effects puts a blur anywhere.",
         test: [
-          "Open a reel, then Media & style › Effects › Blur the start.",
+          "Open a reel, then Effects › Blur the start.",
           "Pick 4 s and Medium, keep “Clear slowly at the end” on, and tap “Blur the first 4 s”.",
           "Play from the start: the first 4 seconds are blurred and clear at the end; a title on top stays sharp. Tap Remove to take it off.",
         ],
@@ -639,7 +684,7 @@ export const RELEASES: Release[] = [
         title: "Only the words being sung show",
         what: "The song's words now build up as they are sung: each word appears at its own moment, comes in with its own move (pop, slide, blur, bounce, zoom or fade) and nothing is shown early. The line keeps its place, so nothing jumps. Choose “One word” to show only the word being sung, or “Whole line” for the old way (the whole line with the sung word lit).",
         test: [
-          "Words step (or Media & style › Text › Song lyrics) › find or paste the words › turn on “Show the song's words”.",
+          "Words step (or Text › Song lyrics) › find or paste the words › turn on “Show the song's words”.",
           "Play: each word shows only when it is sung.",
           "Try “What shows while it is sung”: Words as sung / One word / Whole line, and “How each word comes in”.",
         ],
@@ -709,7 +754,7 @@ export const RELEASES: Release[] = [
         title: "Media order “Continue”: each video to the end",
         what: "A 4th Media order. Each video plays from start to end, cut on the beats, then the next one, in the order of your Media list (for example all the tricep video, then all the biceps video). The reel is as long as your videos. If the song is shorter, each video gets its share and shows its best moments, still in order from start to end. Videos you add together now keep the order you picked them in.",
         test: [
-          "Add 2 videos (e.g. 10 s and 20 s) and a song. Media & style › Style › Media order › Continue.",
+          "Add 2 videos (e.g. 10 s and 20 s) and a song. Style › Media order › Continue.",
           "Tap Generate: the first video's shots all come first, starting at its beginning and reaching its end, then the second video's.",
           "The reel lasts about as long as the two videos together, and the song fades out at the end.",
         ],
@@ -765,7 +810,7 @@ export const RELEASES: Release[] = [
       {
         id: "27-best-model",
         title: "Best accuracy for Hindi, Telugu and more",
-        what: "Pick the song's language (it's remembered). For Hindi, Telugu and other languages, Best uses the large speech model: a one-time download of about 560 MB (phones with a graphics chip that can run it) or 760 MB, then it works offline. It can take a few minutes on a phone; the bar shows the time left and Stop ends it. Quick (73 MB) is fine for clear English. Auto captions (Media & style › Text) can use Best too, for Hindi talking in videos.",
+        what: "Pick the song's language (it's remembered). For Hindi, Telugu and other languages, Best uses the large speech model: a one-time download of about 560 MB (phones with a graphics chip that can run it) or 760 MB, then it works offline. It can take a few minutes on a phone; the bar shows the time left and Stop ends it. Quick (73 MB) is fine for clear English. Auto captions (Text) can use Best too, for Hindi talking in videos.",
         test: [
           "Words step › Song language: Hindi › Accuracy: Best › Find the words in the song.",
           "Wait for the download (once, use Wi-Fi) and the listening.",
@@ -795,7 +840,7 @@ export const RELEASES: Release[] = [
         id: "27-paste",
         title: "Paste the words",
         what: "“Paste the words”: copy the song's lyrics (e.g. from Google), paste them one line per line and tap “Use these words”. They are used exactly as pasted; if the app listened first, each line is timed to the singing it heard.",
-        test: ["Words step (or Media & style › Text › Song lyrics) › Paste the words › paste a few lines › Use these words."],
+        test: ["Words step (or Text › Song lyrics) › Paste the words › paste a few lines › Use these words."],
         help: "lyrics",
       },
     ],
@@ -811,14 +856,14 @@ export const RELEASES: Release[] = [
         test: [
           "Create a reel with a song that has clear singing.",
           "On the Beats step, wait for “Finding the song's words…” to finish.",
-          "Older songs: Media & style › Text › Song lyrics › Find again.",
+          "Older songs: Text › Song lyrics › Find again.",
         ],
         help: "lyrics",
       },
       {
         id: "26-lyrics-looks",
         title: "Animated lyrics that move with the beat",
-        what: "Turn on “Show the song's words on the reel” in the Text step (or Media & style › Text › Song lyrics). Pick one of 8 looks (Karaoke, Word by word, Neon, Bounce, Cinematic, Handwritten, Impact, Boxed) and a font. The word being sung lights up, each line comes in with its own move, the text punches on the beats (harder on loud ones), and the line on the drop comes in big.",
+        what: "Turn on “Show the song's words on the reel” in the Text step (or Text › Song lyrics). Pick one of 8 looks (Karaoke, Word by word, Neon, Bounce, Cinematic, Handwritten, Impact, Boxed) and a font. The word being sung lights up, each line comes in with its own move, the text punches on the beats (harder on loud ones), and the line on the drop comes in big.",
         test: [
           "Text step › Song lyrics › turn it on › tap Neon: the preview shows your photos with the words.",
           "Play the reel: words appear when they are sung and jump on the beats.",
@@ -829,7 +874,7 @@ export const RELEASES: Release[] = [
       {
         id: "26-lyrics-fix",
         title: "Check & fix the words",
-        what: "Media & style › Text › Song lyrics › Check & fix shows every line with its time. Tap a line to fix a word; empty a line or tap ✕ to remove it. The reel updates by itself.",
+        what: "Text › Song lyrics › Check & fix shows every line with its time. Tap a line to fix a word; empty a line or tap ✕ to remove it. The reel updates by itself.",
         test: ["Check & fix › change a word in the first line › tap outside: the reel shows the new word."],
         help: "lyrics",
       },
@@ -842,14 +887,14 @@ export const RELEASES: Release[] = [
       {
         id: "25-beat-colours",
         title: "Coloured beats: which instrument, how loud",
-        what: "The app now listens for which instrument hits on each beat and how loud it is. On the Beats row the dot shows the instrument (blue = kick / bass, pink = snare / clap, white = hi-hat) and the line's colour shows the loudness (red = loud, yellow = medium, green = soft). Songs added before: analyse the song again (Media & style › Music › Beat analysis, or the button in Effects).",
+        what: "The app now listens for which instrument hits on each beat and how loud it is. On the Beats row the dot shows the instrument (blue = kick / bass, pink = snare / clap, white = hi-hat) and the line's colour shows the loudness (red = loud, yellow = medium, green = soft). Songs added before: analyse the song again (Music › Beat analysis, or the button in Effects).",
         test: ["Create a reel with a song (or analyse an older song again).", "Timeline › Beats row: lines are red, yellow or green, with blue, pink or white dots on top."],
         help: "beat-sounds",
       },
       {
         id: "25-beat-groups",
         title: "Effects and transitions on one instrument's beats",
-        what: "Media & style › Effects › “Effects by instrument & loudness”: pick Kick, Snare, Hi-hat, Loud, Medium or Soft, pick an effect (Flash, Zoom, Shake…) and add it on all those beats at once. The list under it puts a transition on every cut that lands on those beats. Beats that already have an effect keep it.",
+        what: "Effects › “Effects by instrument & loudness”: pick Kick, Snare, Hi-hat, Loud, Medium or Soft, pick an effect (Flash, Zoom, Shake…) and add it on all those beats at once. The list under it puts a transition on every cut that lands on those beats. Beats that already have an effect keep it.",
         test: [
           "Effects › Effects by instrument & loudness › tap Snare › Flash › “Add Flash on N snare beats”.",
           "Play: a flash on every snare hit.",
@@ -912,7 +957,7 @@ export const RELEASES: Release[] = [
       {
         id: "22-song-listen",
         title: "Listen to the song right after adding it",
-        what: "In the guided setup (step 2, Music) and in Media & style › Music, a player appears under the song so you can check it's the right one before going on.",
+        what: "In the guided setup (step 2, Music) and in Music, a player appears under the song so you can check it's the right one before going on.",
         test: ["Create a reel › step 2 › add a song.", "Tap ▶ under the song name: it plays. Pause and drag to skip around."],
         help: "song-listen",
       },
@@ -1004,7 +1049,7 @@ export const RELEASES: Release[] = [
         what: "Big text that sits behind the person, so they stand in front of the words (like magazine covers).",
         test: [
           "Move the white line over a photo with a person.",
-          "Media & style › Text › tap “Behind the person”: big text appears behind the head.",
+          "Text › tap “Behind the person”: big text appears behind the head.",
           "Tap the text › Edit: change the words. “Behind the person” can be turned on or off for any text.",
         ],
         help: "text-behind",
@@ -1037,7 +1082,7 @@ export const RELEASES: Release[] = [
         title: "Stickers",
         what: "16 emoji stickers (fire, heart, star, 100 and more) and 6 badges: Like, Subscribe, Follow for more, New, Sale and Link in bio. They pop in and can be moved, sized and animated like text.",
         test: [
-          "Move the white line, then Media & style › Text › Stickers › tap “🔥”.",
+          "Move the white line, then Text › Stickers › tap “🔥”.",
           "Drag it in the preview. Tap “Subscribe”: a red badge appears.",
         ],
         help: "stickers",
@@ -1048,7 +1093,7 @@ export const RELEASES: Release[] = [
         what: "The app listens to the talking or singing and writes captions on the reel, a few words at a time, with the word being said lit up. Choose the language and one of 3 styles (bold with a yellow word, box with a blue word, or clean white). Works best in English; Hindi, Telugu and others work but make more mistakes. The first time it downloads a free speech file (about 40 MB, or 75 MB for “Better”) and keeps it.",
         test: [
           "Add a video with talking (or a voice recording).",
-          "Media & style › Text › Auto captions › Listen to “Videos”, pick the language and a style.",
+          "Text › Auto captions › Listen to “Videos”, pick the language and a style.",
           "Tap “Make captions” and wait for the bar to finish.",
           "Play: captions show at the right time and the spoken word is coloured.",
           "Tap a caption to fix a word. “Remove the … captions” takes them all away.",
@@ -1066,7 +1111,7 @@ export const RELEASES: Release[] = [
         title: "Light & atmosphere effects",
         what: "20 lights drawn on the phone: window sunlight, golden sunlight, warm/cool/purple light, spotlight, blue rim light, orange backlight, red cinematic, RGB split light, dark cinematic, high contrast, silhouette, green/blue/red neon, neon border, light pulse, light leak and lens flare. Plus smoke, fog, haze, dust and floating particles. They go on a new yellow “Light” row.",
         test: [
-          "Media & style › Effects › Light & atmosphere › tap “Blue neon”: a yellow layer appears on the Light row over the photo at the white line.",
+          "Effects › Light & atmosphere › tap “Blue neon”: a yellow layer appears on the Light row over the photo at the white line.",
           "Tap “Red neon”: the same layer switches (no second layer).",
           "Tap “Smoke”: smoke is added to that light.",
           "Play: the light fades in and out with the photo.",
@@ -1107,7 +1152,7 @@ export const RELEASES: Release[] = [
         title: "Feel: Subtle, Balanced, Dynamic, Cinematic, High energy",
         what: "One choice that tunes auto-edit. Subtle: gentle zooms and pans. Balanced: mixed. Dynamic: punchy moves and squeezes. Cinematic: slow camera moves, moody light, fade to black. High energy: hard hits, neon and pulses. “As styled” keeps edits exactly as before.",
         test: [
-          "Media & style › Style › Feel › Cinematic › Regenerate: slower moves, soft lights on calm parts, a dramatic light on the drop, fade to black at the end.",
+          "Style › Feel › Cinematic › Regenerate: slower moves, soft lights on calm parts, a dramatic light on the drop, fade to black at the end.",
           "Feel › High energy › Regenerate: faster, more hits, pulses and neon.",
           "Generate 2–3 times with New seed: the edits differ.",
         ],
@@ -1192,7 +1237,7 @@ export const RELEASES: Release[] = [
           "Tap a photo › Edit › Motion: the card shows “Shot N of the reel: …”.",
           "Drag Intensity to 50%: the move gets softer.",
           "Pick “Zoom in”, then “Use the reference's move”: the copied move is back.",
-          "Media & style › Style › turn off “Copy the reel's camera moves” › Regenerate: ordinary moves.",
+          "Style › turn off “Copy the reel's camera moves” › Regenerate: ordinary moves.",
         ],
         help: "copied-move",
       },
@@ -1235,7 +1280,7 @@ export const RELEASES: Release[] = [
         title: "Use a photo 1×, 2×, 3× or ★",
         what: "Under each photo in Media there is a 1× button: tap to cycle 1× → 2× → 3× → ★ (star = used 3 times and placed on the strongest beats). “Use all 2×” sets every photo at once. Repeats show a different part of the photo.",
         test: [
-          "Media & style › Media: tap 1× under a photo until it shows 3×.",
+          "Media: tap 1× under a photo until it shows 3×.",
           "Regenerate: that photo appears 3 times, each time a different part of it.",
           "Set one photo to ★: it lands on the drop.",
           "Try “Use all 2×”.",
@@ -1271,7 +1316,7 @@ export const RELEASES: Release[] = [
         title: "Fill missing beats with effects",
         what: "One tap puts an effect on every beat that has none. “Match the music” picks punches and flashes for loud beats and soft pulses for quiet ones; or choose one effect for all.",
         test: [
-          "Media & style › Effects › Fill missing beats › Match the music › tap “Fill missing beats”.",
+          "Effects › Fill missing beats › Match the music › tap “Fill missing beats”.",
           "The Beat FX row fills up; the message says how many were added.",
           "Undo removes them all at once.",
         ],

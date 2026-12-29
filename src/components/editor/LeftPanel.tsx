@@ -70,7 +70,8 @@ export function LeftPanel() {
   const tab = useEditor((s) => s.leftTab);
   return (
     <div className="flex h-full w-full shrink-0 border-r border-line bg-panel md:h-auto md:w-auto">
-      <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line py-2">
+      {/* On a phone these are in the bar at the bottom (PhonePanels.tsx). */}
+      <nav className="hidden w-[60px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line py-2 md:flex">
         {TABS.map(({ value, label, icon: Icon }) => (
           <button
             key={value}
@@ -641,7 +642,7 @@ function StyleTab() {
         <Slider label="Energy" value={st.intensity} min={0.5} max={1.5} step={0.05} defaultValue={1} format={(v) => (v < 0.85 ? "calmer" : v > 1.15 ? "wilder" : "as styled")} onChange={(v) => set((s) => void (s.intensity = v))} onStart={() => S().begin()} onEnd={() => S().commit()} />
         {st.beatRecipe ? (
           <p className="flex items-center justify-between gap-3 text-xs text-muted" data-own-beat-fx>
-            Beat effects: your own (Guided setup › Beat FX)
+            Beat effects: your own (Guided setup › Style › More options)
             <Button size="sm" variant="ghost" onClick={() => set((s) => void (s.beatRecipe = null))}>
               Let the style choose
             </Button>
@@ -908,7 +909,7 @@ function TransitionsTab() {
   const used = countBy(media, (c) => (c.transitionIn && c.transitionIn.type !== "cut" ? c.transitionIn.type : null));
   return (
     <Section help="transitions" title="Transitions">
-      <p className="-mt-1 text-[11px] text-muted">{selCount ? `Click to apply to the ${selCount} selected clip${selCount > 1 ? "s" : ""}.` : "Select clips on the timeline, then click a transition. Hover to preview."}</p>
+      <p className="-mt-1 text-[11px] text-muted">{selCount ? `Click to apply to the ${selCount} selected clip${selCount > 1 ? "s" : ""}.` : "Goes on the cut nearest to the line. For another cut, move the line there or select clips."}</p>
       <div className="grid grid-cols-3 gap-2">
         {TRANSITION_TYPES.filter((t) => t !== "cut").map((t) => (
           <button key={t} type="button" data-transition={t} onClick={() => cmd.setTransition(t)} className="group relative text-left">
@@ -935,6 +936,19 @@ function EffectsTab() {
   const media = useSelectedMedia();
   const motions = countBy(media, (c) => c.motion?.preset);
   const wholeLook = useEditor((s) => s.project?.clips.find((c) => c.trackId === "grade" && c.fx?.kind === "adjust")?.fx?.look ?? "none");
+  const atLine = (
+    <Section help="beat-fx" title="Beat effects at the line">
+      <div className="grid grid-cols-2 gap-1.5">
+        {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "blur", "strobe", "letterbox"] as const).map((k) => (
+          <Tip key={k} label={FX_KINDS[k].description}>
+            <button type="button" onClick={() => cmd.addBeatFx(k)} className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted hover:border-fx/60 hover:text-fg max-md:py-2.5">
+              + {FX_KINDS[k].label}
+            </button>
+          </Tip>
+        ))}
+      </div>
+    </Section>
+  );
   return (
     <>
       {media.length > 0 && (
@@ -942,7 +956,9 @@ function EffectsTab() {
           <CopyFromNeighbors ids={media.map((c) => c.id)} />
         </Section>
       )}
-      <Section help="motion-list" title="Motion">
+      {!selCount && atLine}
+      {/* Motion goes on clips: on a phone it is in the clip's own bar, so nothing here is greyed out. */}
+      <Section help="motion-list" title="Motion" className={selCount ? undefined : "max-md:hidden"}>
         <p className="-mt-1 text-[11px] text-muted">{selCount ? "Applies to selected clips." : "Select clips first."}</p>
         <div className="grid grid-cols-2 gap-1.5">
           {MOTION_PRESETS.map((m) => (
@@ -975,17 +991,7 @@ function EffectsTab() {
       <Section help="beat-sounds" title="Effects by instrument & loudness">
         <BeatSounds />
       </Section>
-      <Section help="beat-fx" title="Beat effects at playhead">
-        <div className="grid grid-cols-2 gap-1.5">
-          {(["flash", "zoomPunch", "shake", "rgbSplit", "blurPulse", "blur", "strobe", "letterbox"] as const).map((k) => (
-            <Tip key={k} label={FX_KINDS[k].description}>
-              <button type="button" onClick={() => cmd.addBeatFx(k)} className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-muted hover:border-fx/60 hover:text-fg">
-                + {FX_KINDS[k].label}
-              </button>
-            </Tip>
-          ))}
-        </div>
-      </Section>
+      {selCount > 0 && atLine}
     </>
   );
 }
@@ -1181,7 +1187,7 @@ function TextTab() {
         </div>
       </Section>
       <Section help="stickers" title="Stickers">
-        <p className="-mt-1 text-[11px] text-faint">Added at the white line. Drag to place; Edit › Follow makes one stick to something in the video.</p>
+        <p className="-mt-1 text-[11px] text-faint">Added at the white line. Drag to place; tap it › Follow makes it stick to something in the video.</p>
         <div className="grid grid-cols-6 gap-1.5" data-stickers>
           {STICKERS.filter((s) => s.spec.size! > 0.06).map((s) => (
             <Tip key={s.id} label={s.label}>
