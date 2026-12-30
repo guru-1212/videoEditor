@@ -20,7 +20,7 @@ import { addLightLayer, addLookLayer, lightSpan } from "@/lib/engine/light-ops";
 import type { LightPreset, LookPreset } from "@/lib/engine/lights";
 import { applySpeedEdit, type SpeedEdit } from "@/lib/engine/speed";
 import { loadSegmenter, segmenterReady, segmenterState } from "@/lib/client/segmenter";
-import { makeClip, TRACK_IDS, uid } from "@/lib/engine/project";
+import { makeClip, TRACK_IDS, uid, hasPicture } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import {
   deleteClips,
@@ -711,7 +711,8 @@ export const cmd = {
   /** Rebuild the lyric text on the reel (after the words or their look changed). */
   refreshLyrics() {
     const p = S().project;
-    if (!p || !p.clips.some((c) => c.trackId === TRACK_IDS.main)) return;
+    // A falling ball has the words on its steps: the store puts new ones there by itself.
+    if (!p || p.steps || !p.clips.some((c) => c.trackId === TRACK_IDS.main)) return;
     const shown = p.clips.some((c) => c.gen?.reason === "lyrics");
     if (p.style.lyrics?.on || shown) S().generate({ mode: "text" });
   },
@@ -833,7 +834,7 @@ export const cmd = {
   blurStart(seconds: number, strength = 1, clear = true) {
     const p = S().project;
     if (!p) return;
-    const end = timelineEnd(p.clips.filter((c) => c.type === "media"));
+    const end = timelineEnd(p.clips.filter((c) => hasPicture([c])));
     if (end <= 0) return S().notify("Add photos or videos to the reel first");
     const dur = r3(Math.max(0.5, Math.min(seconds, end)));
     const fadeOut = clear ? r3(Math.min(0.8, dur * 0.4)) : 0;
@@ -963,7 +964,7 @@ export const cmd = {
   addLight(preset: LightPreset) {
     const { project, time, selection, assets } = S();
     if (!project) return;
-    if (!project.clips.some((c) => c.type === "media")) return S().notify("Add photos or videos first, then add light.");
+    if (!hasPicture(project.clips)) return S().notify("Add photos or videos first, then add light.");
     const { clips, id } = addLightLayer(project, assets, preset, lightSpan(project, time, selection));
     S().update((d) => {
       d.clips = clips as typeof d.clips;
@@ -975,7 +976,7 @@ export const cmd = {
   addLook(look: LookPreset) {
     const { project, time, selection, assets } = S();
     if (!project) return;
-    if (!project.clips.some((c) => c.type === "media")) return S().notify("Add photos or videos first.");
+    if (!hasPicture(project.clips)) return S().notify("Add photos or videos first.");
     const { clips, id } = addLookLayer(project, assets, look, lightSpan(project, time, selection));
     S().update((d) => {
       d.clips = clips as typeof d.clips;

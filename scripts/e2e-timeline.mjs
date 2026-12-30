@@ -17,7 +17,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 
 const ffmpeg = createRequire(import.meta.url)("ffmpeg-static");
-const web = path.resolve("out-mobile");
+const web = path.resolve(process.env.WEB ?? "out-mobile");
 const outDir = path.resolve("samples/e2e");
 mkdirSync(outDir, { recursive: true });
 const tmp = mkdtempSync(path.join(os.tmpdir(), "reel-timeline-"));

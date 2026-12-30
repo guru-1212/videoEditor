@@ -1,0 +1,87 @@
+/**
+ * From the song to the picture of a "Beat Steps" reel: puts the hits (kept in the song's own seconds)
+ * where the song lies on the timeline now, and lays out the ball's way for them. Kept per state of the
+ * timeline, so a frame costs only its drawing. Pure.
+ */
+import { layoutSteps, type StepsLayout } from "./beat-steps-path";
+import type { BeatStepsSong, Clip } from "./types";
+
+export const STEPS_SEED = "beatsteps";
+
+/** Seconds per letter of BeatStepsSong.level. */
+export const SONG_HOP = 0.1;
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const VALUE = new Map([...LETTERS].map((c, i) => [c, i / 63]));
+
+export interface StepsScene {
+  layout: StepsLayout;
+  /** How loud the song is at a second of the reel, 0..1. */
+  level(t: number): number;
+}
+
+/** Where a part of the song lies: reel second = at + (song second - from) / speed. */
+export interface Placement {
+  at: number;
+  from: number;
+  to: number;
+  speed: number;
+}
+
+/** The song's clips on the timeline (moved, trimmed, cut or faster). Without one: as the reel was made. */
+export function songPlaces(song: Pick<BeatStepsSong, "assetId" | "from">, clips: Clip[], start: number): Placement[] {
+  const list = clips
+    .filter((c) => c.type === "audio" && c.assetId === song.assetId)
+    .sort((a, b) => a.start - b.start)
+    .map((c) => ({ at: c.start, from: c.sourceIn, to: c.sourceIn + c.duration * (c.speed || 1), speed: c.speed || 1 }));
+  return list.length ? list : [{ at: start, from: song.from, to: Infinity, speed: 1 }];
+}
+
+/** A clip of the same layer: one that was split still falls as one. */
+const sameLayer = (a: Clip, b: Clip) => b.fx?.kind === "beatSteps" && !!b.fx.steps && (a.gen?.seed ?? a.id) === (b.gen?.seed ?? b.id) && a.fx!.steps!.song.assetId === b.fx.steps.song.assetId;
+
+const scenes = new WeakMap<object, { key: string; scene: StepsScene }>();
+
+/** The layout for a "beatSteps" clip as the timeline is now. `ratio`: width / height of the picture. */
+export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene {
+  const steps = clip.fx!.steps!;
+  const { song } = steps;
+  let start = clip.start;
+  let end = clip.start + clip.duration;
+  for (const c of clips)
+    if (sameLayer(clip, c)) {
+      start = Math.min(start, c.start);
+      end = Math.max(end, c.start + c.duration);
+    }
+  const places = songPlaces(song, clips, start);
+  const key = [start, end, ratio.toFixed(4), clip.gen?.seed ?? clip.id, ...places.flatMap((p) => [p.at, p.from, p.to, p.speed])].join();
+  const hit = scenes.get(steps);
+  if (hit?.key === key) return hit.scene;
+
+  const hits: (BeatStepsSong["hits"][number] & { at: number })[] = [];
+  let drop: number | null = null;
+  for (const p of places) {
+    const put = (t: number) => p.at + (t - p.from) / p.speed + (steps.shift ?? 0);
+    for (const h of song.hits) {
+      if (h.t < p.from - 1e-3 || h.t >= p.to - 1e-3) continue;
+      const at = put(h.t);
+      // Where one part of the song meets the next, two beats would be one.
+      if (hits.length && at - hits[hits.length - 1].at < 0.09) continue;
+      hits.push({ ...h, at });
+    }
+    if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
+  }
+  const layout = layoutSteps({ hits, drop: steps.burst ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio });
+  const scene: StepsScene = {
+    layout,
+    level(t) {
+      const p = places.find((x) => t >= x.at && t < x.at + (x.to - x.from) / x.speed);
+      if (!p) return 0;
+      const at = (p.from + (t - p.at) * p.speed) / SONG_HOP;
+      const i = Math.max(0, Math.floor(at));
+      const a = VALUE.get(song.level[i]) ?? 0;
+      return a + ((VALUE.get(song.level[i + 1]) ?? a) - a) * (at - i);
+    },
+  };
+  scenes.set(steps, { key, scene });
+  return scene;
+}

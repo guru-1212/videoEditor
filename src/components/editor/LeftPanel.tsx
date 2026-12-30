@@ -1,4 +1,5 @@
 "use client";
+import { StepsSongPart } from "./BeatSteps";
 import {
   AudioLines,
   Check,
@@ -68,6 +69,7 @@ const TABS: { value: LeftTab; label: string; icon: typeof Images }[] = [
 
 export function LeftPanel() {
   const tab = useEditor((s) => s.leftTab);
+  const steps = useEditor((s) => !!s.project?.steps);
   return (
     <div className="flex h-full w-full shrink-0 border-r border-line bg-panel md:h-auto md:w-auto">
       {/* On a phone these are in the bar at the bottom (PhonePanels.tsx). */}
@@ -90,7 +92,7 @@ export function LeftPanel() {
         <div className="min-h-0 flex-1 overflow-y-auto">
           {tab === "media" && <MediaTab />}
           {tab === "music" && <MusicTab />}
-          {tab === "styles" && <StyleTab />}
+          {tab === "styles" && (steps ? <StepsStyleTab /> : <StyleTab />)}
           {tab === "transitions" && <TransitionsTab />}
           {tab === "effects" && <EffectsTab />}
           {tab === "text" && <TextTab />}
@@ -561,6 +563,31 @@ function useLiveText() {
     }, 500);
     return () => clearTimeout(t);
   }, [sig]);
+}
+
+/** The Style panel of a "Beat Steps" reel: its song part, then make it again. */
+function StepsStyleTab() {
+  const project = useEditor((s) => s.project)!;
+  const generating = useEditor((s) => s.generating);
+  const ready = !!project.analysis && !generating;
+  const make = (seed?: string) => {
+    if (project.clips.length) S().saveVersion(`Before regenerate · ${new Date().toLocaleTimeString()}`);
+    S().generate({ mode: "full", seed });
+  };
+  return (
+    <Section title="Falling ball">
+      <p className="-mt-1 text-[11px] text-faint">Ball, steps, wall and ending: tap “Beat steps” on the timeline.</p>
+      <StepsSongPart />
+      <Button variant="primary" size="lg" className="w-full" disabled={!ready} icon={generating ? <Spinner /> : <Wand2 size={17} />} onClick={() => make()}>
+        {project.clips.length ? "Make it again" : "Make my reel"}
+      </Button>
+      {project.clips.length > 0 && (
+        <Button size="sm" className="w-full" icon={<Dices size={13} />} disabled={!ready} onClick={() => make(newSeed())}>
+          New variation (another way down)
+        </Button>
+      )}
+    </Section>
+  );
 }
 
 function StyleTab() {

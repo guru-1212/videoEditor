@@ -4,7 +4,7 @@
  * analyze, render) right here in the page, one at a time per lane like worker/index.ts.
  */
 import { extOf, kindOf, MIME_BY_EXT } from "@/lib/engine/formats";
-import { createProject, migrateProject } from "@/lib/engine/project";
+import { createProject, migrateProject, hasPicture } from "@/lib/engine/project";
 import { projectDuration } from "@/lib/engine/compositor";
 import { validSubjects } from "@/lib/engine/shot-look";
 import type { Asset, ExportSettings, Job, JobType, Project, ProjectSummary } from "@/lib/engine/types";
@@ -470,7 +470,7 @@ async function createFromBody(b: Record<string, unknown>): Promise<Job> {
     if (!project?.id || !Array.isArray(project.clips)) throw new LocalError(400, "Missing project");
     if (![720, 1080, 1440].includes(s.resolution)) throw new LocalError(400, "Resolution must be 720, 1080 or 1440");
     if (![30, 60].includes(s.fps)) throw new LocalError(400, "Frame rate must be 30 or 60");
-    if (!project.clips.some((c) => c.type === "media")) throw new LocalError(400, "The timeline has no video or image clips");
+    if (!hasPicture(project.clips)) throw new LocalError(400, "The timeline has no video or image clips");
     const active = await listJobs({ projectId: project.id, type: "render", status: ["queued", "running"] });
     if (active.length >= 1) throw new LocalError(429, "An export is already running for this project");
     return createJob("render", { projectId: project.id, message: "Queued for rendering", payload: { project, settings: s } });

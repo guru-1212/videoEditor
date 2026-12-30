@@ -215,7 +215,7 @@ export function LyricsFind({ big = false }: { big?: boolean }) {
 }
 
 /** Own letters or Roman letters (Hinglish), for Indian languages. */
-function WritingChoice() {
+export function WritingChoice() {
   const project = useEditor((s) => s.project)!;
   const ly = songLyrics(project);
   if (!ly || ly.pasted) return null;

@@ -1,10 +1,11 @@
 "use client";
 import { applyStyleChoice } from "@/lib/engine/styles";
-import type { AiTalkSetup, AskSetup, StyleId, StyleSettings } from "@/lib/engine/types";
+import type { AiTalkSetup, AskSetup, BeatStepsSetup, StyleId, StyleSettings } from "@/lib/engine/types";
 import { editorHref } from "@/lib/local/mode";
 import { api } from "./api";
 import { askPrefs, nextAsk, type AskKind } from "./ask-prefs";
 import { usePrefs } from "./prefs";
+import { nextSteps, nextStepsStyle } from "./steps-prefs";
 import { nextTalk } from "./talk-prefs";
 
 /** Create an "Ask ChatGPT" or "Challenge" reel (the next day of the series, with the last reel's song and look) and return its URL. */
@@ -17,8 +18,11 @@ export async function createAskReel(kind: AskKind = "ask"): Promise<string> {
 /** Create an "AI Talk" reel (with the small line and the colours of the last one) and return its URL. */
 export const createTalkReel = (): Promise<string> => createReel({ name: "AI Talk", styleId: "simple", talk: nextTalk() });
 
+/** Create a "Beat Steps" reel (with the look of the last one) and return its URL. */
+export const createStepsReel = (): Promise<string> => createReel({ name: "Beat Steps", styleId: "simple", steps: nextSteps(), style: nextStepsStyle() });
+
 /** Create a project from the user's defaults (optionally with a style) and return the editor URL. */
-export async function createReel(opts: { name?: string; styleId?: StyleId | "auto"; textTemplate?: string; ask?: AskSetup; talk?: AiTalkSetup; style?: Partial<StyleSettings>; songId?: string | null } = {}): Promise<string> {
+export async function createReel(opts: { name?: string; styleId?: StyleId | "auto"; textTemplate?: string; ask?: AskSetup; talk?: AiTalkSetup; steps?: BeatStepsSetup; style?: Partial<StyleSettings>; songId?: string | null } = {}): Promise<string> {
   const p = await api.createProject(opts.name);
   const prefs = usePrefs.getState();
   // The template's own text template (and, for the user's own templates, a copy of the template).
@@ -32,6 +36,7 @@ export async function createReel(opts: { name?: string; styleId?: StyleId | "aut
     ...p,
     ...(opts.ask ? { ask: opts.ask } : {}),
     ...(opts.talk ? { talk: opts.talk } : {}),
+    ...(opts.steps ? { steps: opts.steps } : {}),
     ...(song ? { audioAssetId: song.id } : {}),
     settings: {
       ...p.settings,

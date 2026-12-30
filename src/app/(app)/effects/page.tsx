@@ -37,7 +37,7 @@ export default function EffectsPage() {
               still: 1.4,
             }))
           : tab === "beatfx"
-          ? FX_KIND_IDS.filter((k) => k !== "light").map((k) => {
+          ? FX_KIND_IDS.filter((k) => k !== "light" && k !== "aiTalk" && k !== "beatSteps").map((k) => {
               const fx: FxSpec = k === "adjust" ? { kind: k, intensity: 1, look: "tealOrange" } : k === "letterbox" ? { kind: k, intensity: 1, letterbox: 1 } : { kind: k, intensity: 1 };
               return { id: `fx-${k}`, title: FX_KINDS[k].label, text: FX_KINDS[k].description, badge: FX_KINDS[k].beat ? "beat" : "layer", build: () => fxScene(fx), still: 1.05 };
             })

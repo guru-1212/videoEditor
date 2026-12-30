@@ -12,7 +12,7 @@ const ENDING = "Ending";
 
 /** End of the reel: the last photo/video on the main row. */
 export function reelEnd(clips: Clip[]): number {
-  return clips.filter((c) => c.trackId === TRACK_IDS.main).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+  return clips.filter((c) => c.trackId === TRACK_IDS.main || c.fx?.kind === "beatSteps").reduce((m, c) => Math.max(m, c.start + c.duration), 0);
 }
 
 /**

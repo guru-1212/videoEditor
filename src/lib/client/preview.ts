@@ -211,12 +211,13 @@ export class PreviewMedia {
   /** Preload what's needed around t (images, upcoming videos). */
   preload(project: Project, t: number) {
     for (const c of project.clips) {
-      if (c.type !== "media" || !c.assetId) continue;
+      // An effect can have a picture too (a photo on the falling ball).
+      if ((c.type !== "media" && c.type !== "fx") || !c.assetId) continue;
       if (c.start > t + LOOKAHEAD || c.start + c.duration < t - 0.5) continue;
       const a = this.assets[c.assetId];
       if (!a) continue;
       if (a.kind === "image") this.image(a);
-      else if (a.kind === "video") this.video(c, a);
+      else if (a.kind === "video" && c.type === "media") this.video(c, a);
     }
   }
 
@@ -329,6 +330,11 @@ export class PreviewMedia {
 
   pauseAll() {
     for (const v of this.videos.values()) if (!v.el.paused) v.el.pause();
+    for (const a of this.audios.values()) if (!a.el.paused) a.el.pause();
+  }
+
+  /** Only the songs and recordings; videos go on. */
+  pauseSounds() {
     for (const a of this.audios.values()) if (!a.el.paused) a.el.pause();
   }
 

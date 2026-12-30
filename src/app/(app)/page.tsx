@@ -3,7 +3,7 @@ import { ArrowRight, AudioLines, Download, Bot, Film, FolderOpen, ImagePlus, Mes
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { createAskReel, createReel, createTalkReel } from "@/lib/client/actions";
+import { createAskReel, createReel, createStepsReel, createTalkReel } from "@/lib/client/actions";
 import { PLAIN_STYLE_IDS, STYLES, STYLE_IDS, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { Button, Empty, Spinner } from "@/components/ui";
 import { ProjectCard } from "@/components/projects/ProjectCard";
@@ -22,10 +22,10 @@ export default function Dashboard() {
   const { projects, error, rename, duplicate, remove } = useProjects();
   const [busy, setBusy] = useState<string | null>(null);
 
-  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask" | "challenge" | "talk") => {
+  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask" | "challenge" | "talk" | "steps") => {
     setBusy(styleId ?? "new");
     try {
-      router.push(styleId === "talk" ? await createTalkReel() : styleId === "ask" || styleId === "challenge" ? await createAskReel(styleId) : await createReel({ styleId }));
+      router.push(styleId === "steps" ? await createStepsReel() : styleId === "talk" ? await createTalkReel() : styleId === "ask" || styleId === "challenge" ? await createAskReel(styleId) : await createReel({ styleId }));
     } catch (e) {
       alert((e as Error).message);
       setBusy(null);
@@ -125,6 +125,16 @@ export default function Dashboard() {
           >
             {busy === "simple" ? <Spinner className="h-3 w-3" /> : <Film size={14} className="text-accent-2" />}
             Simple (no cuts)
+          </button>
+          <button
+            onClick={() => start("steps")}
+            disabled={!!busy}
+            data-start-steps
+            title="A glowing ball lands on a step on every beat of your song"
+            className="flex items-center gap-2 rounded-full border border-accent bg-accent-soft px-3.5 py-1.5 text-sm text-fg transition-colors hover:bg-accent/30 disabled:opacity-50"
+          >
+            {busy === "steps" ? <Spinner className="h-3 w-3" /> : <AudioLines size={14} className="text-accent-2" />}
+            Beat Steps (only a song)
           </button>
           <button
             onClick={() => start("talk")}

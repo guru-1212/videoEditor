@@ -243,7 +243,7 @@ export interface ClipEffect {
 
 /** Effects placed on the FX track (they affect everything below them). */
 /** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk" | "beatSteps";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =
@@ -320,6 +320,103 @@ export interface FxSpec {
   build?: "both" | "shake" | "zoom";
   /** "aiTalk": the ball that follows the voices (see ai-talk.ts). */
   talk?: AiTalkLook & { voices: AiTalkVoice[] };
+  /** "beatSteps": the ball that falls from step to step on the song's beats (see beat-steps.ts). */
+  steps?: BeatStepsLook & { song: BeatStepsSong };
+}
+
+/* "Beat Steps" reels ------------------------------------------------- */
+
+export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo";
+export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal";
+/** What a hit does. "light": it lights up the wall. */
+export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder";
+/** What is behind the ball. "video": the reel's own video or photo, kept faint. */
+export type StepsWall = "plain" | "brick" | "color" | "sky" | "video";
+/** What the steps turn into at the end. */
+export type StepsEnding = "heart" | "name" | "logo" | "note" | "star" | "none";
+
+/** A small black-and-white picture: one string per row, "#" = filled. */
+export type StepsGrid = string[];
+
+/** How a "Beat Steps" reel looks. */
+export interface BeatStepsLook {
+  ball: StepsBall;
+  /** Base, pattern, second pattern (photo ball: the ring is the second). */
+  ballColors: [string, string, string];
+  /** 0.6..1.5, 1 = normal. */
+  ballSize: number;
+  /** 0..1.5 */
+  ballGlow: number;
+  /** 0..1.5: how long the light behind the ball is. */
+  trail: number;
+  /** Photo ball: the picture (an asset). */
+  photo: string | null;
+  step: StepsKind;
+  /** The steps take these colours in turn. */
+  colors: string[];
+  /** 0..1.5: how strongly the steps light up. */
+  glow: number;
+  hits: StepsHitFx[];
+  /** 0..1.5: how strong the hit effects are. */
+  power: number;
+  wall: StepsWall;
+  wallColor: string;
+  /** Colour of the wall after the drop (wall "color"). */
+  dropColor: string;
+  /** 0..1: how bright the wall (or the own video) is without any light on it. */
+  bright: number;
+  /** The song's big moment: the ball bursts and the wall fills with light. */
+  burst: boolean;
+  /** Show the song's words on the steps. */
+  words: boolean;
+  ending: StepsEnding;
+  name: string;
+  /** What the "name" ending spells when the built-in letters don't have it (Hindi…). */
+  nameGrid?: StepsGrid | null;
+  logoGrid?: StepsGrid | null;
+  /** The last moment goes dark again, so the reel starts over without a visible cut. */
+  loop: boolean;
+  /** All landings this many seconds later (or earlier), for a song whose beats were found a little off. */
+  shift?: number;
+}
+
+/** One landing of the ball. */
+export interface StepHit {
+  /** Seconds in the song. */
+  t: number;
+  /** 0..1: how strong the beat is. */
+  p: number;
+  /** On a deep bass hit. */
+  bass?: boolean;
+  /** One of the fast hits of a drum roll: a small step. */
+  small?: boolean;
+  /** What is sung here. */
+  word?: string;
+}
+
+/** What the ball follows, in the song's own seconds: moving or trimming the song on the timeline keeps it right. */
+export interface BeatStepsSong {
+  assetId: string;
+  /** The song's second at which the reel starts (used when the song isn't on the timeline any more). */
+  from: number;
+  hits: StepHit[];
+  /** The song's big moment. */
+  drop: number | null;
+  /** How loud the song is, one letter per 0.1 s from second 0 (see encodeLevels). */
+  level: string;
+}
+
+/** Which beats the ball lands on. "auto": as many as look good at this speed. */
+export type StepsOn = "auto" | "all" | "half" | "strong";
+
+/** The setup of a "Beat Steps" reel. */
+export interface BeatStepsSetup {
+  look: BeatStepsLook;
+  on: StepsOn;
+  /** Words at the top of the reel; empty = none. */
+  title: string;
+  /** The ready look it started from (only to show which one is chosen). */
+  preset: string | null;
 }
 
 /** Which AI talks: "a" is the one on the left, "b" the one on the right. */
@@ -1110,6 +1207,8 @@ export interface Project {
   ask?: AskSetup | null;
   /** Set for an "AI Talk" reel. */
   talk?: AiTalkSetup | null;
+  /** Set for a "Beat Steps" reel. */
+  steps?: BeatStepsSetup | null;
   /** "Simple" reel without a song: the videos play their cleaned sound. */
   cleanVoice?: boolean;
   generation: GenerationInfo | null;

@@ -1,0 +1,438 @@
+/**
+ * Where the ball of a "Beat Steps" reel is at every moment: it falls from step to step and lands on
+ * each one exactly on its beat, glides on a rail of light while there are no beats, and at the end the
+ * steps fly together into a shape. Lengths are "world units": the picture is about 9.4 of them high,
+ * x to the right, y up.
+ *
+ * Everything is worked out once from the hits (`layoutSteps`); after that each moment is a formula of
+ * the time alone. Pure.
+ */
+import { endingPieces, type Piece } from "./beat-steps-shapes";
+import { hashString } from "./random";
+import type { BeatStepsLook, StepHit } from "./types";
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+export const smooth = (k: number) => {
+  const q = clamp(k, 0, 1);
+  return q * q * (3 - 2 * q);
+};
+
+/** A repeatable random number 0..1 from whole numbers. */
+export function rnd(seed: number, a: number, b = 0): number {
+  let t = (seed ^ Math.imul(a + 0x9e37, 0x85ebca6b) ^ Math.imul(b + 0x7f4a, 0xc2b2ae35)) | 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/** Height of a step, and of one with words on it. */
+export const STEP_H = 0.24;
+export const WORD_H = 0.54;
+/** The ball's radius at size 1. */
+export const BALL_R = 0.46;
+/** Without a beat for longer than this (seconds) the ball glides on a rail. */
+export const QUIET = 1.55;
+/** The jump off the end of a rail. */
+const LEAP = 0.62;
+/** What the world shows from top to bottom. */
+const VIEW = 9.4;
+
+export interface Step extends StepHit {
+  /** When the ball lands, in the reel's seconds (`t` is the song's). */
+  at: number;
+  x: number;
+  /** Middle of the step. */
+  y: number;
+  len: number;
+  h: number;
+  /** Which of the colours it has. */
+  color: number;
+  /** The step breaks when the ball leaves it. */
+  strong: boolean;
+}
+
+/** One stretch of the way, from one landing to the next. */
+interface Leg {
+  from: number;
+  to: number;
+  /** The ball's middle at both ends. */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  /** How far it rises above its start. */
+  peak: number;
+  rail?: Rail;
+}
+
+export interface Rail {
+  from: number;
+  to: number;
+  /** The ball's middle along it, 0..1. */
+  at(k: number): { x: number; y: number };
+  /** How far along it is at a time. */
+  k(t: number): number;
+}
+
+export interface Ending {
+  /** The camera starts to move back. */
+  from: number;
+  /** All steps are in their place. */
+  done: number;
+  /** The end of the reel. */
+  to: number;
+  pieces: (Piece & { sx: number; sy: number; slen: number; color: number; go: number })[];
+  /** Middle of the shape. */
+  y: number;
+  view: number;
+  /** Beats while the shape is there: it lights up on them. */
+  beats: { at: number; p: number }[];
+}
+
+export interface StepsLayout {
+  steps: Step[];
+  legs: Leg[];
+  rails: Rail[];
+  ending: Ending | null;
+  /** The reel's second of the drop (it is one of the landings). */
+  drop: number | null;
+  view: number;
+  /** Radius of the ball. */
+  r: number;
+  start: number;
+  end: number;
+  /** The camera's height, 30 times a second. */
+  cam: Float32Array;
+  camX: Float32Array;
+}
+
+/** Where on a leg the ball is: it rises `peak` and lands exactly at `to` (gravity is made to fit the time between the beats). */
+function onLeg(l: Leg, t: number): { x: number; y: number; vx: number; vy: number } {
+  const T = Math.max(1e-3, l.to - l.from);
+  const s = clamp(t - l.from, 0, T);
+  const drop = l.y0 - l.y1;
+  const root = Math.sqrt(2 * l.peak) + Math.sqrt(2 * Math.max(0.0001, l.peak + drop));
+  const g = (root / T) ** 2;
+  const v0 = Math.sqrt(2 * g * l.peak);
+  return { x: lerp(l.x0, l.x1, s / T), y: l.y0 + v0 * s - (g * s * s) / 2, vx: (l.x1 - l.x0) / T, vy: v0 - g * s };
+}
+
+/** How far down the next step is, for the time until its beat. */
+const dropFor = (dt: number) => clamp(0.3 + 2.5 * dt, 0.5, 2.7);
+/** How high the ball jumps before it. */
+const peakFor = (dt: number, p: number) => clamp(dt * (0.7 + 1.1 * p), 0.04, 1.7);
+
+/** How wide a step with this word is. */
+const wordLen = (w: string) => clamp(0.75 + 0.155 * Math.max(...lines(w).map((x) => x.length)), 1.35, 2.5);
+
+/** A step's words on one line, or on two when they are long. */
+export function lines(word: string): string[] {
+  const parts = word.split(" ");
+  if (word.length <= 11 || parts.length < 2) return [word];
+  let best = [word];
+  let most = word.length;
+  for (let i = 1; i < parts.length; i++) {
+    const two = [parts.slice(0, i).join(" "), parts.slice(i).join(" ")];
+    const long = Math.max(two[0].length, two[1].length);
+    if (long < most) [best, most] = [two, long];
+  }
+  return best;
+}
+
+export interface LayoutInput {
+  /** The landings, in the reel's seconds, in order. */
+  hits: (StepHit & { at: number })[];
+  drop: number | null;
+  /** The reel's seconds this is drawn in. */
+  start: number;
+  end: number;
+  look: BeatStepsLook;
+  seed: string;
+  /** Width / height of the frame. */
+  ratio: number;
+}
+
+/** The time the ending takes, for a reel this long. */
+export const endingTime = (seconds: number) => clamp(seconds * 0.16, 1.8, 4.2);
+
+export function layoutSteps(input: LayoutInput): StepsLayout {
+  const { start, end, look, ratio } = input;
+  const seed = hashString(input.seed);
+  const view = ratio < 1 ? VIEW : 7.6;
+  const half = Math.min(3.4, (view * ratio) / 2);
+  const reach = Math.max(0.5, half - 1.12);
+  const r = BALL_R * clamp(look.ballSize, 0.5, 1.6);
+  const colors = Math.max(1, look.colors.length);
+
+  const all = input.hits.filter((h) => h.at >= start - 1e-6 && h.at < end - 0.02);
+  const shape = endingPieces(look, Math.min(half * 2 * 1.12 * 0.9, 6.4), view * 0.66);
+  // The ending starts on a beat: the last landing on a normal step.
+  let last = all.length - 1;
+  if (shape.length && end - start > 5) {
+    const from = end - endingTime(end - start);
+    while (last > 0 && all[last].at > from) last--;
+  }
+  const withEnd = shape.length > 0 && end - start > 5 && last >= 0;
+  const hits = all.slice(0, last + 1);
+
+  /* The steps */
+  const steps: Step[] = [];
+  let dir = rnd(seed, 1) < 0.5 ? -1 : 1;
+  let x = -dir * reach * 0.35;
+  let y = 0;
+  let color = Math.floor(rnd(seed, 2) * colors);
+  hits.forEach((h, i) => {
+    const word = look.words && h.word ? h.word : undefined;
+    const tall = word ? (lines(word).length > 1 ? WORD_H * 1.45 : WORD_H) : STEP_H;
+    // Only a glass block is as high as its words; under the others they hang in the air.
+    const height = look.step === "glass" ? tall : STEP_H;
+    if (i) {
+      const dt = h.at - hits[i - 1].at;
+      const quiet = dt > QUIET;
+      y -= quiet ? dropFor(LEAP) + railDrop(dt - LEAP) : dropFor(dt) * lerp(0.94, 1.1, rnd(seed, 11, i));
+      // Leave room for the words of this step and of the one before.
+      if (!quiet && word) y -= (tall - STEP_H) * 0.6;
+      const far = clamp(0.5 + 2.3 * dt, 0.45, 1.9) * lerp(0.75, 1.15, rnd(seed, 12, i));
+      // Like stairs for a while, then the other way; a roll runs straight on.
+      if (!h.small && rnd(seed, 13, i) < 0.45) dir = -dir;
+      if (Math.abs(x + dir * far) > reach) dir = -dir;
+      x = clamp(x + dir * far, -reach, reach);
+      if (quiet) x = clamp(-Math.sign(x || 1) * reach * 0.3, -reach, reach);
+      color = (color + 1 + (colors > 2 && rnd(seed, 14, i) < 0.25 ? 1 : 0)) % colors;
+    }
+    const len = word ? wordLen(word) : h.small ? 0.95 : lerp(1.45, 1.75, rnd(seed, 15, i));
+    steps.push({ ...h, word, x, y, len, h: height, color, strong: h.p >= 0.78 });
+  });
+
+  const onTop = (s: Step) => s.y + s.h / 2 + r;
+  const legs: Leg[] = [];
+  const rails: Rail[] = [];
+  const addRail = (from: number, to: number, x0: number, y0: number, x1: number, y1: number, sway: number) => {
+    const rail: Rail = {
+      from,
+      to,
+      at(k) {
+        // Starts and ends level, so it meets the step and the jump smoothly.
+        const q = clamp(k, 0, 1);
+        const down = lerp(q, smooth(q), 0.6) + 0.05 * Math.sin(q * Math.PI * 4) * Math.sin(q * Math.PI);
+        return { x: lerp(x0, x1, smooth(q)) + sway * Math.sin(q * Math.PI * Math.max(1, Math.round((to - from) / 2.2))), y: lerp(y0, y1, down) };
+      },
+      k: (t) => {
+        const q = clamp((t - from) / Math.max(1e-3, to - from), 0, 1);
+        return lerp(q, q * q, 0.35);
+      },
+    };
+    rails.push(rail);
+    legs.push({ from, to, x0, y0, x1, y1, peak: 0, rail });
+    return rail;
+  };
+
+  /* The way in */
+  const first = steps[0];
+  if (first) {
+    const wait = first.at - start;
+    if (wait > QUIET) {
+      const fall = dropFor(LEAP);
+      const y1 = onTop(first) + fall;
+      const span = wait - LEAP;
+      const x1 = clamp(first.x - Math.sign(first.x || 1) * 1.1, -reach, reach);
+      addRail(start - 0.5, first.at - LEAP, -Math.sign(first.x || 1) * -(half + 0.4), y1 + railDrop(span) + 0.9, x1, y1, reach * 0.35);
+      legs.push({ from: first.at - LEAP, to: first.at, x0: x1, y0: y1, x1: first.x, y1: onTop(first), peak: peakFor(LEAP, first.p) });
+    } else {
+      // It falls in from the top. (`from` is before the start when the first beat comes at once.)
+      const from = Math.min(start, first.at - 0.45);
+      legs.push({ from, to: first.at, x0: first.x - dir * 0.7, y0: onTop(first) + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: first.x, y1: onTop(first), peak: 0 });
+    }
+  }
+
+  /* From step to step */
+  for (let i = 0; i + 1 < steps.length; i++) {
+    const [a, b] = [steps[i], steps[i + 1]];
+    const dt = b.at - a.at;
+    if (dt <= QUIET) {
+      legs.push({ from: a.at, to: b.at, x0: a.x, y0: onTop(a), x1: b.x, y1: onTop(b), peak: peakFor(dt, b.p) });
+      continue;
+    }
+    const y1 = onTop(b) + dropFor(LEAP) * 0.9;
+    const side = a.x > 0 ? -1 : 1;
+    const x1 = clamp(b.x - side * 1.1, -reach, reach);
+    addRail(a.at, b.at - LEAP, a.x, onTop(a), x1, y1, side * reach * 0.8);
+    legs.push({ from: b.at - LEAP, to: b.at, x0: x1, y0: y1, x1: b.x, y1: onTop(b), peak: peakFor(LEAP, b.p) });
+  }
+
+  /* The end */
+  let ending: Ending | null = null;
+  const lastStep = steps[steps.length - 1];
+  if (withEnd && lastStep) {
+    // The song ends softly: a glide on the light first, so the shape comes only at the end.
+    const glide = end - endingTime(end - start) - lastStep.at;
+    let from = lastStep.at;
+    let off = { x: lastStep.x, y: onTop(lastStep) };
+    if (glide > 1.2) {
+      from += glide;
+      const to = { x: 0, y: off.y - railDrop(glide) };
+      addRail(lastStep.at, from, off.x, off.y, to.x, to.y, (off.x > 0 ? -1 : 1) * reach * 0.8);
+      off = to;
+    }
+    const time = end - from;
+    const done = from + Math.min(time * 0.5, 1.7);
+    const under0 = off.y - lastStep.h / 2 - r;
+    const cy = under0 - 2.2;
+    const n = shape.length;
+    const pieces = shape.map((p, i) => {
+      // Every piece comes out of one of the steps the ball was on.
+      const s = steps[Math.min(steps.length - 1, Math.floor((i / n) * steps.length))];
+      const slots = Math.max(1, Math.round(n / steps.length));
+      const nearY = Math.min(s.y, under0 + view * 0.75 + rnd(seed, 21, i) * 1.5);
+      return { ...p, y: p.y + cy, sx: s.x + ((i % slots) - (slots - 1) / 2) * (s.len / slots), sy: nearY, slen: Math.max(p.len, s.len / slots), color: s.color, go: from + (done - from) * (0.05 + 0.45 * (i / n)) };
+    });
+    // The ball ends on top of the shape and keeps the beat there.
+    const under = pieces.filter((p) => Math.abs(p.x) < p.len / 2 + r * 0.55);
+    const seat = Math.max(...(under.length ? under : pieces).map((p) => p.y + p.h / 2)) + r;
+    const beats = all.slice(last + 1).map((h) => ({ at: h.at, p: h.p }));
+    let arrive = beats.find((b) => b.at >= from + (done - from) * 0.72)?.at ?? done;
+    if (arrive > done + 0.9) arrive = done;
+    legs.push({ from, to: arrive, x0: off.x, y0: off.y, x1: 0, y1: seat, peak: Math.max(0.9, seat - off.y + 0.9) });
+    const after = beats.filter((b) => b.at > arrive + 0.12);
+    let t = arrive;
+    for (const b of after) {
+      legs.push({ from: t, to: b.at, x0: 0, y0: seat, x1: 0, y1: seat, peak: clamp((b.at - t) * (0.5 + 0.7 * b.p), 0.05, 1.1) });
+      t = b.at;
+    }
+    // No beat any more: small bounces, until it falls out (or the reel ends).
+    const rest = end - t - (look.loop ? 0.75 : 0);
+    if (rest > 0.3) {
+      const n = Math.max(1, Math.round(rest / 0.6));
+      for (let i = 0; i < n; i++) legs.push({ from: t + (rest * i) / n, to: t + (rest * (i + 1)) / n, x0: 0, y0: seat, x1: 0, y1: seat, peak: 0.12 });
+      t += rest;
+    }
+    legs.push({ from: t, to: Math.max(end, t + 0.5), x0: 0, y0: seat, x1: 0, y1: look.loop ? seat - view : seat, peak: look.loop ? 0.3 : 0.12 });
+    ending = { from, done, to: end, pieces, y: cy, view: view * 1.12, beats: [{ at: arrive, p: 0.9 }, ...after] };
+  } else if (lastStep) {
+    // Nothing more to land on: it jumps off and is gone.
+    let off = { at: lastStep.at, x: lastStep.x, y: onTop(lastStep) };
+    if (end - off.at > 2.2) {
+      const to = { at: end - 1, x: -Math.sign(off.x || 1) * reach * 0.4, y: off.y - railDrop(end - 1 - off.at) };
+      addRail(off.at, to.at, off.x, off.y, to.x, to.y, -Math.sign(off.x || 1) * reach * 0.6);
+      off = to;
+    }
+    legs.push({ from: off.at, to: Math.max(end, off.at + 1), x0: off.x, y0: off.y, x1: off.x - Math.sign(off.x || 1) * 1.2, y1: off.y - view, peak: 0.8 });
+  }
+
+  /* The camera: the ball's way without its jumps, smoothed over the seconds before and after. */
+  const n = Math.max(2, Math.ceil((end - start) * CAM_RATE) + 2);
+  const wayY = new Float32Array(n);
+  const wayX = new Float32Array(n);
+  let li = 0;
+  for (let i = 0; i < n; i++) {
+    const t = start + i / CAM_RATE;
+    while (li + 1 < legs.length && legs[li].to <= t) li++;
+    const l = legs[li];
+    if (!l) continue;
+    const q = clamp((t - l.from) / Math.max(1e-3, l.to - l.from), 0, 1);
+    const p = l.rail ? l.rail.at(l.rail.k(t)) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
+    wayY[i] = first && t < first.at && !l.rail ? Math.min(p.y, onTop(first) + 1.2) : p.y;
+    wayX[i] = p.x;
+  }
+  const cam = soften(soften(wayY, 12), 9);
+  const camX = soften(soften(wayX, 20), 14);
+  // The picture's middle lies under the ball: more of what comes is seen than of what was.
+  for (let i = 0; i < n; i++) {
+    cam[i] -= view * 0.1;
+    camX[i] *= 0.22;
+    if (!ending) continue;
+    const k = smooth((start + i / CAM_RATE - ending.from) / (ending.done - ending.from));
+    cam[i] = lerp(cam[i], ending.y + 0.5, k);
+    camX[i] = lerp(camX[i], 0, k);
+  }
+  const drop = input.drop == null ? null : (steps.find((s) => Math.abs(s.at - input.drop!) < 0.13)?.at ?? null);
+  return { steps, legs, rails, ending, drop, view, r, start, end, cam, camX };
+}
+
+/** How far a rail goes down in this time. */
+const railDrop = (seconds: number) => clamp(seconds * 0.95, 0.5, 9);
+
+const CAM_RATE = 30;
+
+/** Average of the `n` values before and after. */
+function soften(v: Float32Array, n: number): Float32Array {
+  const out = new Float32Array(v.length);
+  let sum = 0;
+  let from = 0;
+  let to = -1;
+  for (let i = 0; i < v.length; i++) {
+    const m = Math.min(n, i, v.length - 1 - i);
+    while (to < i + m) sum += v[++to];
+    while (to > i + m) sum -= v[to--];
+    while (from < i - m) sum -= v[from++];
+    while (from > i - m) sum += v[--from];
+    out[i] = sum / (to - from + 1);
+  }
+  return out;
+}
+
+function sample(v: Float32Array, at: number): number {
+  const q = clamp(at, 0, v.length - 1);
+  const i = Math.floor(q);
+  return lerp(v[i], v[Math.min(v.length - 1, i + 1)], q - i);
+}
+
+/** Where the camera looks, and how much it sees from top to bottom. */
+export function cameraAt(l: StepsLayout, t: number): { x: number; y: number; view: number } {
+  const at = (t - l.start) * CAM_RATE;
+  const k = l.ending ? smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 0;
+  return { x: sample(l.camX, at), y: sample(l.cam, at), view: lerp(l.view, l.ending?.view ?? l.view, k) };
+}
+
+export interface BallState {
+  x: number;
+  y: number;
+  /** Units per second. */
+  vx: number;
+  vy: number;
+  /** On a rail. */
+  rail: Rail | null;
+  /** Seconds since it last landed (big when it hasn't yet). */
+  since: number;
+  /** Strength of that landing. */
+  p: number;
+}
+
+function legAt(l: StepsLayout, t: number): Leg | null {
+  let lo = 0;
+  let hi = l.legs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (l.legs[mid].from <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return l.legs[lo] ?? null;
+}
+
+/** The step the ball landed on last (-1 = none yet). */
+export function lastStepAt(l: StepsLayout, t: number): number {
+  let lo = -1;
+  let hi = l.steps.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (l.steps[mid].at <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+export function ballAt(l: StepsLayout, t: number): BallState | null {
+  const leg = legAt(l, t);
+  if (!leg) return null;
+  const i = lastStepAt(l, t);
+  let since = i >= 0 ? t - l.steps[i].at : 99;
+  let p = i >= 0 ? l.steps[i].p : 0;
+  for (const b of l.ending?.beats ?? []) if (b.at <= t) [since, p] = [t - b.at, b.p];
+  if (leg.rail) {
+    const at = leg.rail.at(leg.rail.k(t));
+    const next = leg.rail.at(leg.rail.k(t + 0.02));
+    return { ...at, vx: (next.x - at.x) / 0.02, vy: (next.y - at.y) / 0.02, rail: leg.rail, since, p };
+  }
+  return { ...onLeg(leg, t), rail: null, since, p };
+}

@@ -114,6 +114,9 @@ export function makeClip(partial: Partial<Clip> & Pick<Clip, "trackId" | "type" 
   };
 }
 
+/** Is there something to see: a photo or video, or a falling ball (which needs none)? */
+export const hasPicture = (clips: readonly Pick<Clip, "type" | "fx">[]): boolean => clips.some((c) => c.type === "media" || c.fx?.kind === "beatSteps");
+
 /** Bring older/partial project JSON up to the current schema (tolerant loader). */
 export function migrateProject(raw: Partial<Project> & { id: string; name: string }): Project {
   const base = createProject(raw.id, raw.name);

@@ -18,6 +18,33 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.61",
+    title: "Beat Steps: a glowing ball that lands on every beat of your song",
+    items: [
+      {
+        id: "61-beat-steps",
+        title: "New template: Beat Steps",
+        what: "Add only a song. A glowing ball falls from step to step and lands on every beat. When there is no beat, it glides on a line of light. It bursts at the song’s biggest moment, and at the end all steps fly together into a heart, a star, a music note, a name or your logo.",
+        test: ["Home › Beat Steps: add a song and wait for the beats.", "Drag the bright part to choose which part of the song plays.", "Look: tap the ready looks, then Hear it.", "Make reel, watch it, and export it."],
+        help: "beat-steps",
+      },
+      {
+        id: "61-beat-steps-look",
+        title: "Everything about it can be changed",
+        what: "6 balls (also your own photo or logo), 6 kinds of steps, 6 effects for the landings (as many as you like), 5 walls (also your own faint video) and 6 endings, with your own colours, sizes and glow. “Surprise me” mixes a new look.",
+        test: ["In the Look step, open Ball, Steps, Hits, Wall and End, and try the choices.", "After making the reel, tap “Beat steps” on the timeline and change a colour.", "Move a beat on the Beats row: the ball lands there."],
+        help: "beat-steps",
+      },
+      {
+        id: "61-word-times",
+        title: "Song words: better timing for pasted words",
+        what: "With “Match them to the song”, each pasted word now keeps the moment it was heard, not only its line.",
+        test: ["Text › Song lyrics › Paste the words › Match them to the song, then play."],
+        help: "lyrics",
+      },
+    ],
+  },
+  {
     version: "1.0.60",
     title: "Clean voice: a much stronger noise remover and voice enhancer",
     items: [

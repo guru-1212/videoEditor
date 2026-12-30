@@ -104,6 +104,7 @@ export function projectAssetIds(p: Project): string[] {
   if (p.ask?.listImage) ids.add(p.ask.listImage);
   for (const v of p.talk?.voices ?? []) ids.add(v.assetId);
   for (const id of [p.talk?.picture, ...(p.talk?.sources ?? [])]) if (id) ids.add(id);
+  if (p.steps?.look.photo) ids.add(p.steps.look.photo);
   for (const c of p.clips) if (c.assetId) ids.add(c.assetId);
   for (const v of p.versions ?? []) for (const c of v.clips) if (c.assetId) ids.add(c.assetId);
   return [...ids].filter((id) => SAFE_ID.test(id));

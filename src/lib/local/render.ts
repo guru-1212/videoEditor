@@ -3,6 +3,7 @@
  * compositor as the preview, encoded with the device's H.264 encoder (WebCodecs), the sound is
  * mixed with an OfflineAudioContext and encoded to AAC (or Opus), and both go into an MP4.
  */
+import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { makeNoiseTile, resetSurface, SurfacePool } from "@/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "@/lib/engine/compositor";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
@@ -189,7 +190,7 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
 
   // Images: decode once.
   const images = new Map<string, FrameSource>();
-  for (const id of new Set(project.clips.filter((c) => c.type === "media" && c.assetId).map((c) => c.assetId!))) {
+  for (const id of new Set(project.clips.filter((c) => (c.type === "media" || c.type === "fx") && c.assetId).map((c) => c.assetId!))) {
     const a = assets[id];
     if (a?.kind !== "image") continue;
     const img = new Image();
@@ -486,6 +487,7 @@ async function loadFonts(project: Project) {
   if (typeof document === "undefined" || !document.fonts) return;
   const wanted = new Set<string>();
   for (const c of project.clips) if (c.text) wanted.add(`${c.text.weight} 48px "${c.text.font}"`);
+    else if (c.fx?.kind === "beatSteps") wanted.add(STEPS_FONT);
   await Promise.all([...wanted].map((f) => document.fonts.load(f).catch(() => undefined)));
   await document.fonts.ready;
 }

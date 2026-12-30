@@ -11,7 +11,7 @@ import { useEditor } from "@/lib/editor/store";
 import { TRY_KEY } from "@/lib/releases";
 import { projectBuildUps } from "@/lib/engine/beat-fill";
 import { ACCEPT } from "@/lib/engine/formats";
-import { TRACK_IDS } from "@/lib/engine/project";
+import { TRACK_IDS, hasPicture } from "@/lib/engine/project";
 import type { ClipEffectType, MotionPreset } from "@/lib/engine/types";
 import { Button, cn, IconButton, Modal } from "@/components/ui";
 import { askUsesFor, fillWithUses } from "./MediaUses";
@@ -147,11 +147,12 @@ export function runHelpAction(id: HelpAction): string | void {
     case "regenerate":
     case "variation": {
       if (!st.project?.analysis) return "Add a song and photos first.";
-      if (st.project.clips.some((c) => c.type === "media")) st.saveVersion(`Before regenerate · ${new Date().toLocaleTimeString()}`);
+      if (hasPicture(st.project.clips)) st.saveVersion(`Before regenerate · ${new Date().toLocaleTimeString()}`);
       st.generate(id === "variation" ? { mode: "full", seed: Math.random().toString(36).slice(2, 8) } : { mode: "full" });
       return;
     }
     case "compare":
+      if (st.project?.steps) return "For a falling ball, use New variation, or pick another look.";
       st.makeAlternatives(3);
       return;
     case "undo":

@@ -15,7 +15,7 @@ import { useView } from "@/lib/editor/view";
 import { useIsMobile } from "@/lib/client/media-query";
 import type { Ctx } from "@/lib/engine/canvas";
 import { clipAtPoint, clipBox } from "@/lib/engine/hit-test";
-import { TRACK_IDS } from "@/lib/engine/project";
+import { TRACK_IDS, hasPicture } from "@/lib/engine/project";
 import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
 import { SnapButton } from "./Timeline";
 
@@ -277,7 +277,7 @@ export function Preview() {
   };
 
   if (!project) return null;
-  const empty = !project.clips.some((c) => c.type === "media");
+  const empty = !hasPicture(project.clips);
 
   return (
     <div data-preview-root className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-bg", fullscreen && "bg-black")}>

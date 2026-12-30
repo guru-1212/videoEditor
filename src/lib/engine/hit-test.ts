@@ -2,6 +2,7 @@
  * What is under a tap on the preview, and where a clip's frame is on the picture. Uses the same
  * placing maths as the drawing (compositor.ts), so a box is where the clip is seen.
  */
+import { TRACK_IDS } from "./project";
 import type { Ctx } from "./canvas";
 import { clipsByTrack, renderTracks, textSize } from "./compositor";
 import { transformAt } from "./keyframes";
@@ -48,12 +49,18 @@ export function clipAtPoint(ctx: Ctx, project: Pick<Project, "clips" | "tracks">
   const byTrack = clipsByTrack(project.clips);
   const tracks = renderTracks(project.tracks);
   const slop = Math.min(W, H) * 0.03;
-  for (const kind of ["text", "video"] as const)
-    for (const track of tracks.filter((x) => x.kind === kind).reverse())
+  for (const kind of ["text", "video"] as const) {
+    // The falling ball fills the picture: over the main videos, under the overlays.
+    const ball = kind === "video" ? tracks.flatMap((x) => byTrack.get(x.id) ?? []).find((c) => c.fx?.kind === "beatSteps" && !c.fx.off && t >= c.start && t < c.start + c.duration) : undefined;
+    for (const track of tracks.filter((x) => x.kind === kind).reverse()) {
+      if (ball && track.id === TRACK_IDS.main) return ball;
       for (const c of [...(byTrack.get(track.id) ?? [])].reverse()) {
         if (t < c.start || t >= c.start + c.duration) continue;
         const box = clipBox(ctx, c, c.assetId ? assets[c.assetId] : undefined, t - c.start, W, H);
         if (box && inBox(box, px, py, kind === "text" ? slop : 0)) return c;
       }
+    }
+    if (ball) return ball;
+  }
   return null;
 }

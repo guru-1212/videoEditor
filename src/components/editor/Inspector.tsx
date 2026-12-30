@@ -1,4 +1,6 @@
 "use client";
+import { StepsLookControls } from "./BeatSteps";
+import { endingTime } from "@/lib/engine/beat-steps-path";
 import { LOCAL_MODE } from "@/lib/local/mode";
 import { CleanVoice } from "./CleanVoice";
 import type { Draft } from "immer";
@@ -25,7 +27,7 @@ import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf, type SpeedEdit } fr
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { keepsWhole, styleOf } from "@/lib/engine/styles";
-import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
+import { localBeats, songPlacements, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Asset, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type FxSpec, type Project, type TextAnimation, type TextOutAnimation, type TextSpec } from "@/lib/engine/types";
 import { moveText, SURE } from "@/lib/engine/camera-motion";
@@ -72,7 +74,8 @@ function ClipSlider({ mixed, format, ...props }: { label: string; value: number;
 function editParts(c: Clip) {
   return {
     transition: JSON.stringify(c.transitionIn ?? null),
-    fx: JSON.stringify(c.fx ?? null),
+    // A falling ball lasts the whole reel: a change of its look shows where the user is looking.
+    fx: c.fx?.kind === "beatSteps" ? "" : JSON.stringify(c.fx ?? null),
     text: JSON.stringify(c.text ?? null),
     look: JSON.stringify([c.look, c.color, c.effects, c.crop ?? null]),
     motion: JSON.stringify(c.motion ?? null),
@@ -114,6 +117,12 @@ export function useEditPreview(clip: Clip | null) {
   }, [key]);
 }
 
+/** Where a second of the song is on the timeline. */
+const songToReel = (p: Project, t: number) => {
+  const at = songPlacements(p).find((x) => t + x.offset >= x.lo && t + x.offset <= x.hi);
+  return at ? t + at.offset : null;
+};
+
 const FAMILY_NAMES: Record<ClipFamily, [one: string, many: string]> = {
   media: ["photo / video", "photos / videos"],
   text: ["text", "texts"],
@@ -122,6 +131,7 @@ const FAMILY_NAMES: Record<ClipFamily, [one: string, many: string]> = {
   light: ["light", "lights"],
   grade: ["colour layer", "colour layers"],
   sound: ["sound", "sounds"],
+  steps: ["falling ball", "falling balls"],
 };
 
 /** The selected clips by family, the biggest group first. */
@@ -1149,6 +1159,39 @@ export function FxPanel({ clips }: ForClips) {
   const mixed = (get: (x: FxSpec) => unknown) => differ(clips, (c) => get(c.fx!));
   const set = (fn: (x: NonNullable<Draft<Clip>["fx"]>) => void) => patch(clips, (c) => c.fx && fn(c.fx));
   if (fx.kind === "light") return <LightPanel clips={clips} />;
+  if (fx.kind === "beatSteps")
+    return (
+      <>
+        <Section title="Falling ball">
+          <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
+          {fx.steps && (
+            <StepsLookControls
+              look={fx.steps}
+              onShow={(m) => {
+                const end = clip.start + clip.duration;
+                const { song } = fx.steps!;
+                const drop = song.drop == null ? null : songToReel(S().project!, song.drop);
+                S().setTime(Math.max(0, m === "end" ? end - endingTime(clip.duration) - 1.8 : m === "drop" && drop != null ? drop - 1.6 : clip.start));
+                S().setPlaying(true);
+              }}
+            />
+          )}
+          <Button
+            size="sm"
+            onClick={() => {
+              S().setPlaying(false);
+              S().update((d) => void (d.wizardStep = 1), { history: false });
+              S().set({ wizardOpen: true });
+            }}
+          >
+            Another song, part or length
+          </Button>
+        </Section>
+        <Section title="Timing">
+          <TimingFields clips={clips} />
+        </Section>
+      </>
+    );
   if (fx.kind === "aiTalk")
     return (
       <>

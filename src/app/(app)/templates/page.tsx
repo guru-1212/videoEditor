@@ -1,8 +1,8 @@
 "use client";
-import { Bot, Clapperboard, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { AudioLines, Bot, Clapperboard, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createAskReel, createReel, createTalkReel } from "@/lib/client/actions";
+import { createAskReel, createReel, createStepsReel, createTalkReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
@@ -60,6 +60,31 @@ export default function TemplatesPage() {
             <p className="mt-0.5 text-xs leading-relaxed text-muted">{STYLES.simple.description}</p>
           </div>
           <Button variant="primary" disabled={!!busy} icon={busy === "simple" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />} onClick={() => use("simple")}>
+            Use template
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-steps-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <AudioLines size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Beat Steps</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">Only a song is needed. A glowing ball falls from step to step and lands on every beat, with the song’s words on the steps. It bursts at the biggest moment, and at the end the steps form a heart, a name or your logo. Choose the ball, steps, effects, wall and colours.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "steps" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={async () => {
+              setBusy("steps");
+              try {
+                router.push(await createStepsReel());
+              } catch (e) {
+                alert((e as Error).message);
+                setBusy(null);
+              }
+            }}
+          >
             Use template
           </Button>
         </div>

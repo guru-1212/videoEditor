@@ -1,0 +1,512 @@
+/**
+ * "Beat Steps" reels: only a song is needed. A glowing ball falls from step to step and lands on one for
+ * every beat; the song's words can be on the steps, it bursts at the drop, and at the end the steps turn
+ * into a heart, a name, a logo…
+ *
+ * This file turns the song into landings (`songOf`) and makes the reel. Where the ball is at each moment
+ * is in beat-steps-path.ts, the drawing in beat-steps-draw.ts. Pure.
+ */
+import { encodeLevels } from "./ai-talk";
+import { BALL_COLORS } from "./beat-steps-ball";
+import { endingTime, QUIET } from "./beat-steps-path";
+import { STEPS_SEED } from "./beat-steps-scene";
+import { beatDb } from "./beat-recipe";
+import { findBuildUps } from "./buildups";
+import { validCut } from "./cuts";
+import { chooseSongWindow, type GenerateOptions, type GenerateResult } from "./generator";
+import { makeClip, meanEnergy, syntheticBeats, TRACK_IDS } from "./project";
+import { BASE_TEXT } from "./text-templates";
+import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit } from "./types";
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/* ------------------------------------------------------------------ */
+/* Looks                                                               */
+/* ------------------------------------------------------------------ */
+
+export const STEP_COLORS: { id: string; name: string; colors: string[] }[] = [
+  { id: "night", name: "Night", colors: ["#35e0ff", "#8a6bff", "#ff3fa4", "#ffa03c"] },
+  { id: "candy", name: "Candy", colors: ["#ff6fb5", "#ffd166", "#5ce1e6", "#b388ff"] },
+  { id: "gold", name: "Gold", colors: ["#ffc24d", "#fff0c2", "#ff9d3c"] },
+  { id: "fire", name: "Fire", colors: ["#ff4a2e", "#ff8c2e", "#ffd23c"] },
+  { id: "ice", name: "Ice", colors: ["#7fe3ff", "#4f8bff", "#c9f2ff"] },
+  { id: "love", name: "Love", colors: ["#ff4d7e", "#ff86b8", "#c04dff"] },
+  { id: "forest", name: "Forest", colors: ["#4dffc3", "#9dff5a", "#2ec8a0"] },
+  { id: "white", name: "White", colors: ["#e9edff", "#aeb8e8"] },
+];
+
+const BASE: BeatStepsLook = {
+  ball: "swirl",
+  ballColors: BALL_COLORS.swirl,
+  ballSize: 1,
+  ballGlow: 1,
+  trail: 1,
+  photo: null,
+  step: "glass",
+  colors: STEP_COLORS[0].colors,
+  glow: 1,
+  hits: ["light", "sparks"],
+  power: 1,
+  wall: "plain",
+  wallColor: "#8088cc",
+  dropColor: "#ff4fa0",
+  bright: 0.35,
+  burst: true,
+  words: true,
+  ending: "heart",
+  name: "",
+  nameGrid: null,
+  logoGrid: null,
+  loop: true,
+};
+
+/** Ready looks: one tap sets the ball, the steps, the hits, the wall and the colours. What is written (name, logo, words) stays. */
+export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook> }[] = [
+  { id: "night", name: "Night glass", look: {} },
+  { id: "neon", name: "Neon", look: { ball: "lightning", ballColors: BALL_COLORS.lightning, step: "neon", hits: ["light", "sparks", "lightning"], wallColor: "#6d6fb0", bright: 0.25 } },
+  { id: "fire", name: "Fire", look: { ball: "fire", ballColors: BALL_COLORS.fire, colors: STEP_COLORS[3].colors, hits: ["light", "sparks", "break"], wall: "brick", wallColor: "#a08a86", dropColor: "#ff5a2a", ending: "star" } },
+  { id: "gold", name: "Gold party", look: { ball: "disco", ballColors: BALL_COLORS.disco, step: "disc", colors: STEP_COLORS[2].colors, hits: ["light", "sparks", "waves"], wallColor: "#a8946e", dropColor: "#ffb02e", ending: "star" } },
+  { id: "piano", name: "Piano", look: { step: "piano", colors: STEP_COLORS[5].colors, hits: ["light", "sparks"], bright: 0.3, ending: "note" } },
+  { id: "love", name: "Love", look: { ballColors: ["#7a0f4a", "#ff7ab8", "#ffd0e4"], colors: STEP_COLORS[5].colors, hits: ["light", "sparks", "waves"], wall: "color", wallColor: "#7a2a6a", dropColor: "#ff3f7e" } },
+  { id: "holi", name: "Holi", look: { ballColors: ["#3a1a8a", "#ffd166", "#ff5fb0"], colors: STEP_COLORS[1].colors, hits: ["light", "powder", "sparks"] } },
+  { id: "ice", name: "Ice sky", look: { ball: "ice", ballColors: BALL_COLORS.ice, step: "crystal", colors: STEP_COLORS[4].colors, hits: ["light", "sparks", "break"], wall: "sky", wallColor: "#3a3f9a", ending: "star" } },
+  { id: "laser", name: "DJ laser", look: { ball: "lightning", ballColors: ["#120a3a", "#35e0ff", "#ffffff"], step: "laser", hits: ["light", "waves", "lightning"], bright: 0.2 } },
+];
+
+/** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift });
+
+export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
+  const p = STEP_LOOKS.find((x) => x.id === id);
+  if (!p) return look;
+  const next = { ...BASE, ...p.look, ...own(look) };
+  // The user's own words or picture at the end stay the end.
+  if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
+  if (look.ending === "none") next.ending = "none";
+  return next;
+}
+
+/** A new mix of everything that goes together. `pick`: a random number 0..1. */
+export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook {
+  const one = <T,>(list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(pick() * list.length))];
+  const ball = one(["swirl", "lightning", "fire", "ice", "disco"] as const);
+  const set = one(STEP_COLORS).colors;
+  const second = one(["sparks", "waves", "break", "lightning", "powder"] as const);
+  const wall = one(["plain", "plain", "brick", "color", "sky"] as const);
+  const kept = own(look);
+  return {
+    ...BASE,
+    ...kept,
+    ball,
+    ballColors: BALL_COLORS[ball],
+    step: one(["glass", "neon", "piano", "disc", "laser", "crystal"] as const),
+    colors: set,
+    hits: [...new Set(["light", "sparks", second] as const)],
+    wall,
+    wallColor: wall === "color" ? one(["#3a2a8a", "#7a2a6a", "#1f5a7a", "#7a3a1f"]) : wall === "sky" ? "#3a3f9a" : BASE.wallColor,
+    dropColor: set[0],
+    ending: look.ending === "name" || look.ending === "logo" || look.ending === "none" ? look.ending : one(["heart", "star", "note"] as const),
+  };
+}
+
+export function newSteps(): BeatStepsSetup {
+  return { look: { ...BASE }, on: "auto", title: "", preset: "night" };
+}
+
+/* ------------------------------------------------------------------ */
+/* The song                                                            */
+/* ------------------------------------------------------------------ */
+
+type SongProject = Pick<Project, "analysis" | "beats" | "audioAssetId" | "lyrics" | "steps">;
+
+/** Landings closer than this (seconds) can't be told apart. */
+const CLOSEST = 0.15;
+/** "Auto" leaves beats out when they come faster than this: the ball would only shake. */
+const COMFORT = 0.33;
+
+/** The song's biggest moment inside a part of it: where it gets loud all at once. */
+export function songDrop(project: Pick<Project, "analysis" | "beats">, from: number, to: number): number | null {
+  const a = project.analysis;
+  if (!a) return null;
+  // The sections only know it roughly: every beat is tried, by how much louder the seconds after it are.
+  const named = (a.sections ?? []).filter((s, i) => i > 0 && (s.label === "drop" || s.label === "chorus"));
+  let best: number | null = null;
+  let most = 0.12;
+  for (const b of project.beats) {
+    const at = b.time;
+    if (at < from + 1.5 || at > to - 2.5) continue;
+    const jump = 0.6 * (meanEnergy(a, at, at + 2) - meanEnergy(a, at - 2, at - 0.05)) + 0.4 * (meanEnergy(a, at, at + 6) - meanEnergy(a, at - 6, at - 0.05));
+    if (jump <= 0.06) continue;
+    const near = named.find((s) => Math.abs(s.start - at) < 3);
+    const score = jump + (near ? (near.label === "drop" ? 0.12 : 0.06) : 0) + (b.downbeat ? 0.02 : 0);
+    if (score > most) [best, most] = [at, score];
+  }
+  return best;
+}
+
+/** Seconds the ball falls before the first beat. */
+const RUN_UP = 0.6;
+
+/** The part of the song the reel plays. "Best part" has the drop a little before the middle, so there is something to wait for. */
+export function stepsWindow(project: Project): { start: number; end: number } {
+  const a = project.analysis;
+  if (!a) return { start: 0, end: 0 };
+  const D = a.duration;
+  const st = project.style;
+  const len = st.reelLength === "full" ? D : Math.min(st.reelLength, D);
+  if (st.songStart != null || len >= D - 0.5 || st.songPart !== "best") return chooseSongWindow(project);
+  const drop = songDrop(project, len * 0.2, D - Math.min(len * 0.4, 6) + 2.5);
+  let from = drop != null ? drop - len * 0.42 : chooseSongWindow(project).start;
+  // It starts just before a strong beat: the ball is already falling.
+  const beats = project.beats.filter((b) => b.downbeat);
+  const near = (beats.length ? beats : project.beats).reduce<number | null>((x, b) => (x == null || Math.abs(b.time - RUN_UP - from) < Math.abs(x - RUN_UP - from) ? b.time : x), null);
+  if (near != null) from = near - RUN_UP;
+  from = clamp(from, 0, Math.max(0, D - len));
+  return { start: r3(from), end: r3(Math.min(D, from + len)) };
+}
+
+/** Something is really heard at this moment (the beat grid also runs through silent parts). */
+function heard(project: SongProject, b: BeatMarker, onsets: { time: number; strength: number }[]): boolean {
+  if (b.manual || b.locked) return true;
+  const a = project.analysis!;
+  if (meanEnergy(a, b.time - 0.1, b.time + 0.25) < 0.05) return false;
+  if (!onsets.length) return true;
+  let lo = 0;
+  let hi = onsets.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (onsets[mid].time < b.time - 0.09) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < onsets.length && onsets[i].time <= b.time + 0.09; i++) if (onsets[i].strength >= 0.06) return true;
+  return false;
+}
+
+/** Is there anything to land on in this part of the song? */
+export function hasBeats(project: SongProject, from: number, to: number): boolean {
+  const onsets = project.analysis?.onsets ?? [];
+  return project.beats.some((b) => b.time >= from && b.time < to && heard(project, b, onsets));
+}
+
+/** How strong each beat is among the beats around it, 0..1: a quiet verse has strong and soft beats too. */
+function strengths(beats: BeatMarker[]): number[] {
+  const loud = beats.map((b) => beatDb(b) + b.strength * 2);
+  return beats.map((b, i) => {
+    let below = 0;
+    let n = 0;
+    for (let k = i; k >= 0 && b.time - beats[k].time < 4.5; k--) [below, n] = [below + (loud[k] < loud[i] ? 1 : loud[k] === loud[i] ? 0.5 : 0), n + 1];
+    for (let k = i + 1; k < beats.length && beats[k].time - b.time < 4.5; k++) [below, n] = [below + (loud[k] < loud[i] ? 1 : loud[k] === loud[i] ? 0.5 : 0), n + 1];
+    const rank = n > 1 ? (below - 0.5) / (n - 1) : 0.6;
+    const quiet = clamp(1 + (beatDb(b) + 14) / 26, 0.55, 1);
+    return clamp((0.2 + 0.55 * rank + (b.downbeat ? 0.2 : 0) + (b.bass ? 0.08 : 0)) * quiet, 0.12, 1);
+  });
+}
+
+/** The song as the ball needs it: the landings of the whole song (the part can be moved or made longer on the timeline), what is sung on them, the drop and how loud it is. `from`..`to`: the part the reel plays. */
+export function songOf(project: SongProject, from: number, to: number): BeatStepsSong {
+  const a = project.analysis!;
+  const setup = project.steps!;
+  const onsets = a.onsets ?? [];
+  const inPart = (b: { time: number }) => b.time >= from && b.time < to;
+  let all = project.beats;
+  const silent = !hasBeats(project, from, to);
+  // Nothing to land on in the whole part: an even beat, so there is a ball at all.
+  if (silent && !all.some(inPart)) all = [...all, ...syntheticBeats(a.duration, a.bpm || 120).filter((b) => !all.length || inPart(b))].sort((x, y) => x.time - y.time);
+  const beats = all.filter((b) => !project.beats.length || (silent && inPart(b)) || heard(project, b, onsets));
+  const p = strengths(beats);
+  let hits: (StepHit & { keep: boolean })[] = beats.map((b, i) => ({ t: r3(b.time), p: r2(p[i]), keep: b.manual || b.locked, ...(b.bass && { bass: true }) }));
+
+  // Fewer landings: every second beat, or only the strong ones.
+  const count = new Map(beats.map((b, i) => [r3(b.time), { b, i }]));
+  const gaps = all.slice(1).map((b, i) => b.time - all[i].time).sort((x, y) => x - y);
+  const gap = gaps[gaps.length >> 1] || 0.5;
+  // Counted by time from beat to beat: one that was deleted, moved or added by hand doesn't change the others.
+  const sinceDown = new Map<BeatMarker, number>();
+  let before: BeatMarker | null = null;
+  for (const b of all) {
+    if (b.manual) continue;
+    sinceDown.set(b, b.downbeat || !before ? 0 : sinceDown.get(before)! + Math.max(1, Math.round((b.time - before.time) / gap)));
+    before = b;
+  }
+  const half = setup.on === "half" || (setup.on === "auto" && gap < COMFORT);
+  if (half) hits = hits.filter((h) => h.keep || (sinceDown.get(count.get(h.t)!.b) ?? 0) % 2 === 0);
+  if (setup.on === "strong") hits = hits.filter((h) => h.keep || h.p >= 0.62 || count.get(h.t)!.b.downbeat);
+
+  // Drum rolls: the ball runs down small steps, one per hit.
+  if (setup.on !== "strong" && setup.on !== "half")
+    for (const roll of findBuildUps(a)) {
+      if (roll.kind !== "roll") continue;
+      for (const o of onsets) {
+        if (o.time < Math.max(roll.start, roll.end - 2.2) || o.time > roll.end - 0.1) continue;
+        if (hits.every((h) => Math.abs(h.t - o.time) >= CLOSEST)) hits.push({ t: r3(o.time), p: 0.3, small: true, keep: false });
+      }
+    }
+  hits.sort((x, y) => x.t - y.t);
+
+  const words = setup.look.words ? sungWords(project) : [];
+  // Singing without a beat: the ball lands on the words.
+  const more: typeof hits = [];
+  for (let i = -1; i < hits.length && words.length; i++) {
+    const [s, e] = [i < 0 ? 0 : hits[i].t, hits[i + 1]?.t ?? a.duration];
+    if (e - s <= QUIET) continue;
+    let last = i < 0 ? s - 1 : s;
+    for (const w of words) if (w.t > s && w.t >= last + 0.6 && w.t <= e - 0.45) more.push({ t: r3((last = w.t)), p: 0.32, keep: false });
+  }
+  hits = [...hits, ...more].sort((x, y) => x.t - y.t);
+
+  // Two hits that fall together: the stronger one (a beat set by hand always stays).
+  const out: typeof hits = [];
+  for (const h of hits) {
+    const last = out[out.length - 1];
+    if (!last || h.t - last.t >= CLOSEST) out.push(h);
+    else if (!last.keep && (h.keep || h.p > last.p)) out[out.length - 1] = h;
+  }
+
+  // The words sung from each landing to the next.
+  let k = -1;
+  const said = new Map<number, string[]>();
+  for (const w of words) {
+    while (k + 1 < out.length && out[k + 1].t <= w.t + 0.14) k++;
+    // Sung just before the first landing: it still belongs there.
+    const i = k < 0 && out[0] && out[0].t - w.t < 0.6 ? 0 : k;
+    if (i < 0 || w.t - out[i].t > 2.5) continue;
+    said.set(i, [...(said.get(i) ?? []), w.text]);
+  }
+
+  // The drop is one of the landings, before the steps become the shape at the end.
+  const last = to - endingTime(to - from);
+  const big = songDrop(project, from, last + 2.5);
+  let drop: number | null = null;
+  if (big != null) {
+    const near = out.reduce<StepHit | null>((x, h) => (!x || Math.abs(h.t - big) < Math.abs(x.t - big) ? h : x), null);
+    if (near && Math.abs(near.t - big) < 0.4) drop = near.t;
+  }
+  if (drop == null) {
+    // A song that is even all the way: its strongest beat after the middle.
+    const [s, e] = [from + (to - from) * 0.42, Math.min(last, from + (to - from) * 0.72)];
+    const strong = out.filter((h) => h.t >= s && h.t <= e).sort((x, y) => y.p - x.p || x.t - y.t)[0];
+    if (strong && strong.p >= 0.6 && to - from > 8) drop = strong.t;
+  }
+
+  const { hop, values } = a.energy;
+  const top = Math.max(0.05, ...values);
+  const level = Array.from({ length: Math.ceil(a.duration / 0.1) + 1 }, (_, i) => (values[Math.min(values.length - 1, Math.round((i * 0.1) / hop))] ?? 0) / top);
+  return {
+    assetId: project.audioAssetId!,
+    from: r3(from),
+    hits: out.map(({ keep: _keep, ...h }, i) => ({ ...h, ...(h.t === drop && { p: 1 }), ...(said.has(i) && { word: said.get(i)!.join(" ") }) })),
+    drop,
+    level: encodeLevels(level),
+  };
+}
+
+/** Every word of the song with its second in the song, in order. */
+function sungWords(project: SongProject): { text: string; t: number }[] {
+  const l = project.lyrics;
+  if (!l || l.assetId !== project.audioAssetId || l.unsynced) return [];
+  return l.lines
+    .flatMap((line) => {
+      const texts = line.text.split(" ").filter(Boolean);
+      const each = (line.end - line.start) / Math.max(1, texts.length);
+      return texts.map((text, i) => ({ text: text.replace(/^["“”(\[]+|["“”)\],.;:]+$/g, ""), t: line.start + (texts.length === line.words.length ? line.words[i].s : i * each) }));
+    })
+    .filter((w) => w.text)
+    .sort((a, b) => a.t - b.t);
+}
+
+/* ------------------------------------------------------------------ */
+/* The reel                                                            */
+/* ------------------------------------------------------------------ */
+
+const mine = (c: Clip) => !!c.gen?.seed.startsWith(STEPS_SEED);
+export const stepsClips = (clips: readonly Clip[]) => clips.filter((c) => c.fx?.kind === "beatSteps" && c.fx.steps);
+
+/** The song's part that is on the timeline now. */
+function partOnTimeline(project: Project): { from: number; to: number } {
+  const music = project.clips.filter((c) => c.type === "audio" && c.assetId === project.audioAssetId);
+  if (!music.length) return { from: project.generation?.songStart ?? 0, to: project.generation?.songEnd ?? project.analysis?.duration ?? 0 };
+  return { from: Math.min(...music.map((c) => c.sourceIn)), to: Math.max(...music.map((c) => c.sourceIn + c.duration * (c.speed || 1))) };
+}
+
+/** The ball still follows another song than the reel's: the reel has to be made again. */
+export const staleSteps = (p: Project) => !!p.steps && !!p.audioAssetId && stepsClips(p.clips).some((c) => c.fx!.steps!.song.assetId !== p.audioAssetId);
+
+/**
+ * After the beats or the words changed: the same reel with new landings. The clips themselves when
+ * nothing has to change.
+ */
+export function refreshSteps(project: Project): Clip[] {
+  if (!project.steps || !project.analysis || !project.audioAssetId || !stepsClips(project.clips).length || staleSteps(project)) return project.clips;
+  const { from, to } = partOnTimeline(project);
+  const song = songOf(project, from, to);
+  return project.clips.map((c) => (c.fx?.kind === "beatSteps" && c.fx.steps ? { ...c, fx: { ...c.fx, steps: { ...c.fx.steps, song } } } : c));
+}
+
+/** The words above the ball. */
+function titleClip(project: Project, total: number, gen: Clip["gen"]): Clip | null {
+  const title = project.steps!.title.trim();
+  if (!title) return null;
+  const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
+  const longest = Math.max(...title.split("\n").map((l) => (l.length > 22 ? l.length / 2 + 2 : l.length)));
+  const size = r3(clamp((0.84 * (w / h)) / (0.62 * Math.max(8, longest)), 0.018, w < h ? 0.036 : 0.05));
+  return makeClip({
+    trackId: TRACK_IDS.text,
+    type: "text",
+    start: 0,
+    duration: total,
+    label: title,
+    text: { ...BASE_TEXT, font: "Montserrat", weight: 800, animation: "fade", animationOut: "fade", content: title, size },
+    // Clear of Instagram's bar at the top.
+    transform: { ...DEFAULT_TRANSFORM, y: w < h ? -0.335 : -0.4 },
+    gen,
+  });
+}
+
+/**
+ * The reel after the look was changed from `before`: the same clips with the new ball, steps, wall…
+ * The landings are only worked out again when what counts for them was changed.
+ */
+export function restyleSteps(before: BeatStepsSetup, project: Project, assets: Record<string, Asset>): Clip[] {
+  const setup = project.steps!;
+  const balls = stepsClips(project.clips);
+  if (!balls.length) return project.clips;
+  let clips = project.clips.map((c) => {
+    if (c.fx?.kind !== "beatSteps" || !c.fx.steps) return c;
+    const { assetId: _photo, ...rest } = c;
+    return { ...rest, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { ...c.fx, steps: { ...setup.look, song: c.fx.steps.song } } };
+  });
+  if (setup.on !== before.on || setup.look.words !== before.look.words) clips = refreshSteps({ ...project, clips });
+  const gen = balls[0].gen ?? { seed: STEPS_SEED, slot: -1 };
+  const total = Math.max(...balls.map((c) => c.start + c.duration));
+  const rows = clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media");
+  if (setup.look.wall === "video" && !rows.length) clips = [...clips, ...ownVideo(project, assets, total, gen)];
+  // Behind another wall nobody would see them.
+  if (setup.look.wall !== "video" && before.look.wall === "video") clips = clips.filter((c) => !(mine(c) && c.trackId === TRACK_IDS.main));
+  if (setup.title.trim() !== before.title.trim()) {
+    const old = clips.find((c) => mine(c) && c.type === "text");
+    const next = titleClip(project, total, gen);
+    // A title that was moved or restyled keeps that.
+    clips = old && next ? clips.map((c) => (c === old ? { ...c, label: next.label, text: { ...c.text!, content: next.text!.content } } : c)) : [...clips.filter((c) => c !== old), ...(next ? [next] : [])];
+  }
+  return clips;
+}
+
+/** The own videos behind the ball laid again, after one was added or taken away. What was put there by hand stays. */
+export function layVideo(project: Project, assets: Record<string, Asset>): Clip[] {
+  const balls = stepsClips(project.clips);
+  if (!balls.length || project.steps?.look.wall !== "video") return project.clips;
+  const total = Math.max(...balls.map((c) => c.start + c.duration));
+  return [...project.clips.filter((c) => !(mine(c) && c.trackId === TRACK_IDS.main)), ...ownVideo(project, assets, total, balls[0].gen ?? { seed: STEPS_SEED, slot: -1 })];
+}
+
+/** The user's own videos and photos one after the other, again from the start until the song ends. */
+function ownVideo(project: Project, assets: Record<string, Asset>, total: number, gen: Clip["gen"]): Clip[] {
+  const list = project.media.flatMap((m) => {
+    const a = assets[m.assetId];
+    if (!m.selected || a?.status !== "ready" || a.kind === "audio") return [];
+    if (a.kind === "image") return [{ id: a.id, in: 0, len: 4 }];
+    const cut = validCut(m.cut, a);
+    const len = cut ? cut.out - cut.in : (a.duration ?? 0);
+    return len > 0.3 ? [{ id: a.id, in: cut?.in ?? 0, len }] : [];
+  });
+  const out: Clip[] = [];
+  let at = 0;
+  for (let i = 0; list.length && at < total - 0.05 && i < 200; i++) {
+    const v = list[i % list.length];
+    // One photo alone stays for the whole reel.
+    const len = r3(Math.min(total - at, list.length === 1 && assets[v.id].kind === "image" ? total : v.len));
+    out.push(makeClip({ trackId: TRACK_IDS.main, type: "media", assetId: v.id, start: r3(at), duration: len, sourceIn: r3(v.in), volume: 0, gen }));
+    at += len;
+  }
+  return out;
+}
+
+export function generateSteps(project: Project, assets: Record<string, Asset>, opts: Pick<GenerateOptions, "seed" | "mode" | "fresh">): GenerateResult {
+  const setup = project.steps!;
+  const id = project.audioAssetId;
+  const a = project.analysis;
+  if (!id || !assets[id]) throw new Error("Add your song first.");
+  if (!a) throw new Error(project.analysisStatus === "error" ? "The beats of this song couldn't be found. Open the Song step and try again." : "The music is still being analysed. Try again in a moment.");
+  const old = project.clips.filter(mine);
+  const info = (start: number, end: number): GenerateResult["generation"] => ({
+    seed: opts.seed,
+    styleId: "simple",
+    createdAt: new Date().toISOString(),
+    songStart: start,
+    songEnd: end,
+    signature: { transitions: [], motions: [], look: "none" },
+    cuts: 0,
+  });
+
+  if (opts.mode !== "full" && stepsClips(project.clips).length) {
+    // The words changed: new words on the steps, and the title. Everything else stays.
+    const clips = opts.mode === "text" ? refreshSteps(project) : project.clips;
+    return { clips, generation: project.generation ?? info(0, a.duration), warnings: [] };
+  }
+
+  const warnings: string[] = [];
+  if (!project.beats.length) warnings.push("No beats were found in this song: the ball follows an even beat.");
+  const win = stepsWindow(project);
+  if (project.beats.length && !hasBeats(project, win.start, win.end)) warnings.push("No beats are heard in this part of the song: the ball follows an even beat. Try “Best part” in the Song step.");
+  const total = r3(win.end - win.start);
+  if (total < 1) throw new Error("This part of the song is too short.");
+  const gen = { seed: `${STEPS_SEED}-${opts.seed}`, slot: -1 };
+  const song = songOf(project, win.start, win.end);
+  const clips: Clip[] = [
+    makeClip({
+      trackId: TRACK_IDS.music,
+      type: "audio",
+      assetId: id,
+      start: 0,
+      duration: total,
+      sourceIn: win.start,
+      fadeIn: win.start > 0.5 ? 0.08 : 0,
+      fadeOut: win.end < a.duration - 0.5 ? 0.35 : 0,
+      label: assets[id].name,
+      gen,
+    }),
+    // The ball's own picture is the clip's asset, so it is loaded, exported and backed up like any other.
+    makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: total, label: "Beat steps", gen, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { kind: "beatSteps", intensity: 1, steps: { ...setup.look, song } } }),
+  ];
+  if (setup.look.wall === "video") {
+    const video = ownVideo(project, assets, total, gen);
+    if (video.length) clips.push(...video);
+    else warnings.push("Add a video or photo in the Look step to see it behind the ball.");
+  }
+  const title = titleClip(project, total, gen);
+  if (title) clips.push(title);
+  // What the user added by hand stays; so does a title they changed ("New variation").
+  const hand = project.clips.filter((c) => !mine(c) && !(c.type === "audio" && c.trackId === TRACK_IDS.music));
+  const was = Math.max(0, ...stepsClips(old).map((c) => c.start + c.duration));
+  const texts = old.filter((c) => c.type === "text");
+  // As long as the reel is now: one that ran to the end still does.
+  const fit = (list: Clip[]) => list.filter((c) => c.start < total - 0.3).map((c) => (c.start + c.duration > Math.min(total, was ? was - 0.1 : total) ? { ...c, duration: r3(total - c.start) } : c));
+  const kept = !opts.fresh && texts.length ? fit(texts) : null;
+  const added = fit(hand);
+  if (added.length < hand.length) warnings.push("What you had added after the new end was left out. It is still in Versions.");
+  return { clips: [...(kept ? [...clips.filter((c) => c.type !== "text"), ...kept.map((c) => ({ ...c, gen }))] : clips), ...added], generation: info(win.start, win.end), warnings };
+}
+
+/** The song under the look's preview before there is a reel: the project as "Make" would lay it out. */
+export function previewSteps(project: Project, assets: Record<string, Asset>): Clip[] {
+  try {
+    // The same ids every time: the song and the videos then play on while the look is changed.
+    return generateSteps({ ...project, clips: [] }, assets, { seed: "preview", mode: "full", fresh: true }).clips.map((c, i) => ({ ...c, id: `steps-preview-${c.type}-${c.assetId ?? ""}-${i}` }));
+  } catch {
+    return [];
+  }
+}
+
+/** A made-up song for the little pictures of the choices (and for a look without a song): even beats, 100 a minute. */
+export function sampleSong(seconds = 12): BeatStepsSong {
+  const words = ["my", "heart", "beats", "for", "you", "all", "night", "long"];
+  const hits = Array.from({ length: Math.floor((seconds - 0.6) / 0.6) + 1 }, (_, i): StepHit => ({ t: r3(0.6 + i * 0.6), p: [0.95, 0.45, 0.75, 0.5][i % 4], ...(i % 2 === 0 && { bass: true }), word: words[i % words.length] }));
+  return { assetId: "sample", from: 0, hits, drop: null, level: encodeLevels(Array.from({ length: seconds * 10 + 1 }, (_, i) => 0.5 + 0.3 * Math.sin(i / 4))) };
+}
+
+/** A timeline with only the ball on it, for a picture of a look. */
+export function sampleClips(look: BeatStepsLook, song: BeatStepsSong = sampleSong(), seconds = 12, seed = "sample"): Clip[] {
+  return [makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: seconds, gen: { seed: `${STEPS_SEED}-${seed}`, slot: -1 }, ...(look.photo && { assetId: look.photo }), fx: { kind: "beatSteps", intensity: 1, steps: { ...look, song } } })];
+}

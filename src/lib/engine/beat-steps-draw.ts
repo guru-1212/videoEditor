@@ -1,0 +1,1054 @@
+/**
+ * Draws a "Beat Steps" reel: the wall and the light on it, the steps, the ball and what every hit does.
+ *
+ * Everything follows from the time alone (a spark is worked out from the hit it was born at), so a frame
+ * looks the same in the preview, after a jump and in the export. Canvas 2D, no blur filters: soft light
+ * is drawn with gradients, and the light on the wall is one small picture multiplied over it.
+ */
+import { stepsScene, type StepsScene } from "./beat-steps-scene";
+import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
+import { ballAt, cameraAt, lastStepAt, lines, rnd, smooth, type Ending, type Step, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { resetCtx, sideSurface, type Ctx, type Surface, type SurfaceFactory } from "./canvas";
+import type { RenderEnv } from "./compositor";
+import { fontStack } from "./fonts";
+import { lightEnvelope } from "./lights";
+import { hashString } from "./random";
+import type { BeatStepsLook, Clip, StepsKind } from "./types";
+
+/** The words on the steps, for document.fonts.load (they must be there before the first frame). */
+export const STEPS_FONT = '800 48px "Montserrat"';
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+const TAU = Math.PI * 2;
+const BLACK: Rgb = [0, 0, 0];
+
+/* ------------------------------------------------------------------ */
+/* Camera                                                              */
+/* ------------------------------------------------------------------ */
+
+/** Looks at the wall from a little above, so the tops of the steps are seen. */
+interface Eye {
+  W: number;
+  H: number;
+  /** Pixels per unit on the wall, in the middle of the picture. */
+  unit: number;
+  px(x: number, y: number, z?: number): [number, number];
+  /** Pixels per unit at this place. */
+  scale(x: number, y: number, z?: number): number;
+}
+
+function eyeAt(cam: { x: number; y: number; view: number }, W: number, H: number): Eye {
+  const dist = cam.view * 1.866;
+  const above = cam.view * 0.4;
+  const far = Math.hypot(dist, above);
+  const [s, c] = [above / far, dist / far];
+  const F = (H / cam.view) * far;
+  const depth = (y: number, z: number) => far - (y - cam.y) * s - z * c;
+  return {
+    W,
+    H,
+    unit: H / cam.view,
+    px(x, y, z = 0) {
+      const k = F / Math.max(0.5, depth(y, z));
+      return [W / 2 + (x - cam.x) * k, H / 2 - ((y - cam.y) * c - z * s) * k];
+    },
+    scale: (_x, y, z = 0) => F / Math.max(0.5, depth(y, z)),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Soft light                                                          */
+/* ------------------------------------------------------------------ */
+
+function glow(ctx: Ctx, x: number, y: number, rx: number, ry: number, c: Rgb, a: number) {
+  if (a <= 0.004 || rx < 1 || ry < 1) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  g.addColorStop(0, css(c, a));
+  g.addColorStop(0.22, css(c, a * 0.62));
+  g.addColorStop(0.5, css(c, a * 0.22));
+  g.addColorStop(0.78, css(c, a * 0.05));
+  g.addColorStop(1, css(c, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+  ctx.restore();
+}
+
+/** One soft puff per colour, drawn many times (powder). */
+const puffs = new Map<string, Surface>();
+function puff(factory: SurfaceFactory, c: Rgb): Surface {
+  const key = css(c);
+  let s = puffs.get(key);
+  if (!s) {
+    if (puffs.size > 24) puffs.clear();
+    s = factory(96, 96);
+    const g = s.ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+    for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, css(c, Math.pow(1 - i / 8, 1.7)));
+    s.ctx.fillStyle = g;
+    s.ctx.fillRect(0, 0, 96, 96);
+    puffs.set(key, s);
+  }
+  return s;
+}
+
+/** A line of light: a wide faint one, a brighter one, and a white middle. The path is already set. */
+function lightLine(ctx: Ctx, width: number, c: Rgb, a: number, core = 0.75) {
+  for (const [w, al, col] of [
+    [width * 5.5, 0.1, c],
+    [width * 2.6, 0.32, c],
+    [width, 1, mix(c, WHITE, core)],
+  ] as const) {
+    ctx.lineWidth = Math.max(0.5, w);
+    ctx.strokeStyle = css(col, al * a);
+    ctx.stroke();
+  }
+}
+
+function boltPath(x0: number, y0: number, x1: number, y1: number, rand: (i: number) => number): number[] {
+  let pts = [x0, y0, x1, y1];
+  let n = 0;
+  for (let k = 0; k < 4; k++) {
+    const next = [pts[0], pts[1]];
+    for (let i = 2; i < pts.length; i += 2) {
+      const [ax, ay, bx, by] = [pts[i - 2], pts[i - 1], pts[i], pts[i + 1]];
+      const o = (rand(n++) - 0.5) * 0.5;
+      next.push((ax + bx) / 2 - (by - ay) * o, (ay + by) / 2 + (bx - ax) * o, bx, by);
+    }
+    pts = next;
+  }
+  return pts;
+}
+function trace(ctx: Ctx, pts: number[]) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+}
+
+/* ------------------------------------------------------------------ */
+/* The wall                                                            */
+/* ------------------------------------------------------------------ */
+
+const TILE = 640;
+/** World units one tile is wide. */
+const TILE_UNITS = 6;
+const tiles = new Map<string, Surface>();
+
+/** Adds smooth random values that repeat after `n` cells to an N × N picture, `amount` strong. */
+function addNoise(out: Float32Array, N: number, n: number, seed: number, amount: number) {
+  const v = Float32Array.from({ length: n * n }, (_, i) => rnd(seed, i));
+  // The same for every row and column: cell, next cell, and how far between them.
+  const cell = new Int32Array(N);
+  const next = new Int32Array(N);
+  const part = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const at = (i / N) * n;
+    cell[i] = Math.floor(at);
+    next[i] = (cell[i] + 1) % n;
+    const q = at - cell[i];
+    part[i] = q * q * (3 - 2 * q);
+  }
+  for (let y = 0; y < N; y++) {
+    const top = cell[y] * n;
+    const low = next[y] * n;
+    const w = part[y];
+    for (let x = 0; x < N; x++) {
+      const u = part[x];
+      const a = v[top + cell[x]] + (v[top + next[x]] - v[top + cell[x]]) * u;
+      const b = v[low + cell[x]] + (v[low + next[x]] - v[low + cell[x]]) * u;
+      out[y * N + x] += (a + (b - a) * w) * amount;
+    }
+  }
+}
+
+/** Plaster or bricks in light grey, lit from the top left; it repeats in both directions. */
+function wallTile(factory: SurfaceFactory, brick: boolean): Surface {
+  const key = brick ? "brick" : "plaster";
+  const hit = tiles.get(key);
+  if (hit) return hit;
+  const N = TILE;
+  const height = new Float32Array(N * N);
+  const tone = new Float32Array(N * N);
+  const rough = new Float32Array(N * N);
+  ([[5, 0.4], [13, 0.27], [37, 0.17], [103, 0.1], [211, 0.06]] as const).forEach(([n, a], i) => addNoise(rough, N, n, 40 + i, a));
+  const [cols, rows] = [8, 24];
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const at = y * N + x;
+      const v = rough[at];
+      if (brick) {
+        const row = Math.floor((y / N) * rows);
+        const u = (x / N) * cols + (row % 2) * 0.5;
+        const fu = (u % 1) * (N / cols);
+        const fv = (((y / N) * rows) % 1) * (N / rows);
+        const edge = Math.min(fu, N / cols - fu, fv, N / rows - fv) + (v - 0.5) * 3;
+        const on = clamp((edge - 1.4) / 1.8, 0, 1);
+        const one = rnd(77, row, Math.floor(u) % cols);
+        height[at] = on * 0.5 + v * 0.45;
+        tone[at] = lerp(0.42, 0.72 + 0.3 * one, on) + (v - 0.5) * 0.35;
+      } else {
+        height[at] = v;
+        tone[at] = 0.8 + (v - 0.5) * 0.55;
+      }
+    }
+  const s = factory(N, N);
+  const img = s.ctx.createImageData(N, N);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const at = y * N + x;
+      const down = height[((y + 1) % N) * N + ((x + 1) % N)];
+      const grain = (rnd(91, at) - 0.5) * 0.07;
+      const v = clamp((tone[at] + (height[at] - down) * (brick ? 0.9 : 2.2) + grain) * 255, 0, 255);
+      img.data[at * 4] = img.data[at * 4 + 1] = img.data[at * 4 + 2] = v;
+      img.data[at * 4 + 3] = 255;
+    }
+  s.ctx.putImageData(img, 0, 0);
+  tiles.set(key, s);
+  return s;
+}
+
+interface Light {
+  x: number;
+  y: number;
+  /** Radius in units. */
+  r: number;
+  c: Rgb;
+  a: number;
+}
+
+/** Bright spots of a mirror ball wandering over the wall. */
+function discoSpots(ctx: Ctx, eye: Eye, bx: number, by: number, t: number, c: Rgb, a: number, seed: number) {
+  for (let i = 0; i < 54; i++) {
+    const row = rnd(seed, 61, i) * 2 - 1;
+    const turn = rnd(seed, 62, i) * TAU + t * 0.55;
+    if (Math.cos(turn) < 0.12) continue;
+    const x = bx + Math.tan(Math.asin(clamp(Math.sin(turn), -0.94, 0.94))) * 2.5;
+    const y = by + row * 5.4;
+    const [px, py] = eye.px(x, y, -0.5);
+    if (px < -40 || px > eye.W + 40 || py < -40 || py > eye.H + 40) continue;
+    const q = 0.4 + 0.6 * rnd(seed, 63, i);
+    glow(ctx, px, py, eye.unit * 0.3 * q, eye.unit * 0.24 * q, c, a * q * Math.cos(turn));
+  }
+}
+
+function drawWall(target: Surface, env: RenderEnv, eye: Eye, look: BeatStepsLook, cam: { x: number; y: number }, lights: Light[], ambient: Rgb, t: number, level: number, seed: number) {
+  const { ctx, width: W, height: H } = target;
+  const u = eye.unit;
+  resetCtx(ctx);
+  if (look.wall === "sky") {
+    const base = rgb(look.wallColor);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    const b = 0.35 + look.bright * 1.1;
+    g.addColorStop(0, css(mix(BLACK, mix(base, [10, 20, 60], 0.6), 0.32 * b)));
+    g.addColorStop(0.6, css(mix(BLACK, base, 0.42 * b)));
+    g.addColorStop(1, css(mix(BLACK, mix(base, [255, 90, 160], 0.22), 0.6 * b)));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // Stars far away: they move much slower than the steps, and twinkle with the song.
+    const span = 14;
+    for (let i = 0; i < 210; i++) {
+      const size = 0.35 + 0.65 * Math.pow(rnd(seed, 53, i), 3);
+      const slow = 0.12 + 0.16 * size;
+      const y = (((rnd(seed, 51, i) * span - cam.y * slow) % span) + span) % span;
+      const [x, sy] = [(rnd(seed, 52, i) * 1.04 - 0.02) * W, (y / span) * H * 1.1 - H * 0.05];
+      const tw = 0.45 + 0.55 * Math.sin(t * (1.2 + 3 * rnd(seed, 54, i)) + i) ** 2;
+      ctx.fillStyle = css([WHITE, [207, 224, 255], [255, 231, 196]][i % 3] as Rgb, (0.25 + 0.75 * size) * tw * (0.55 + 0.6 * level));
+      const r = size * u * 0.021;
+      ctx.beginPath();
+      ctx.arc(x, sy, Math.max(0.6, r), 0, TAU);
+      ctx.fill();
+      if (size > 0.8) glow(ctx, x, sy, r * 7, r * 7, WHITE, 0.3 * tw * (0.4 + level));
+    }
+    ctx.globalCompositeOperation = "lighter";
+    for (const l of lights) {
+      const [x, y] = eye.px(l.x, l.y, -0.5);
+      glow(ctx, x, y, l.r * u, l.r * u, l.c, l.a * 0.34);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    return;
+  }
+  if (look.wall !== "video") {
+    const tile = wallTile(env.factory, look.wall === "brick");
+    const size = TILE_UNITS * u;
+    const ox = (((-cam.x * u * 0.95 + W / 2) % size) - size) % size;
+    const oy = (((cam.y * u * 0.95) % size) - size) % size;
+    for (let y = oy; y < H; y += size) for (let x = ox; x < W; x += size) if (x + size > 0 && y + size > 0) ctx.drawImage(tile.canvas, Math.floor(x), Math.floor(y), Math.ceil(size) + 1, Math.ceil(size) + 1);
+  }
+  // The light: a small picture, multiplied over the wall (or over the own video).
+  const w = Math.max(8, Math.round(W / 5));
+  const h = Math.max(8, Math.round(H / 5));
+  const map = sideSurface(env.pool, env.factory, w, h);
+  map.ctx.fillStyle = css(ambient);
+  map.ctx.fillRect(0, 0, w, h);
+  map.ctx.globalCompositeOperation = "lighter";
+  for (const l of lights) {
+    const [x, y] = eye.px(l.x, l.y, -0.5);
+    glow(map.ctx, (x / W) * w, (y / H) * h, l.r * u * (w / W), l.r * u * (h / H), l.c, l.a);
+  }
+  // Darker towards the edges, so the eye stays with the ball.
+  map.ctx.globalCompositeOperation = "source-over";
+  const v = map.ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.3, w / 2, h * 0.45, Math.hypot(w, h) * 0.6);
+  v.addColorStop(0, "rgba(0,0,0,0)");
+  v.addColorStop(1, "rgba(0,0,0,0.5)");
+  map.ctx.fillStyle = v;
+  map.ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = "multiply";
+  ctx.drawImage(map.canvas, 0, 0, w, h, 0, 0, W, H);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* ------------------------------------------------------------------ */
+/* The steps                                                           */
+/* ------------------------------------------------------------------ */
+
+interface Block {
+  x: number;
+  y: number;
+  len: number;
+  h: number;
+  d: number;
+  c: Rgb;
+  /** 0 = asleep, 1 = just hit. */
+  lit: number;
+  a: number;
+  word?: string;
+  /** Seconds since it was hit (negative before). */
+  since: number;
+  seed: number;
+}
+
+const quad = (ctx: Ctx, p: [number, number][]) => {
+  ctx.beginPath();
+  p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+};
+
+/** A glossy box: its front, its top and the side that is seen. */
+function box(ctx: Ctx, eye: Eye, b: { x: number; y: number; z?: number; len: number; h: number; d: number }, front: Rgb, top: Rgb, edge: Rgb, edgeA: number, a: number) {
+  const [l, r, t, o] = [b.x - b.len / 2, b.x + b.len / 2, b.y + b.h / 2, b.y - b.h / 2];
+  const z = b.z ?? 0;
+  const [n, f] = [z + b.d / 2, z - b.d / 2];
+  const F = [eye.px(l, t, n), eye.px(r, t, n), eye.px(r, o, n), eye.px(l, o, n)];
+  const [bl, br] = [eye.px(l, t, f), eye.px(r, t, f)];
+  const line = Math.max(0.7, eye.unit * 0.011);
+  ctx.lineJoin = "round";
+  // The side towards the middle of the picture.
+  const right = F[1][0] < br[0] - 0.5;
+  const left = F[0][0] > bl[0] + 0.5;
+  if (right || left) {
+    const S = right ? [F[1], br, eye.px(r, o, f), F[2]] : [F[0], bl, eye.px(l, o, f), F[3]];
+    quad(ctx, S);
+    ctx.fillStyle = css(mix(front, BLACK, 0.35), a);
+    ctx.fill();
+    ctx.strokeStyle = css(edge, edgeA * 0.5 * a);
+    ctx.lineWidth = line;
+    ctx.stroke();
+  }
+  quad(ctx, [bl, br, F[1], F[0]]);
+  const g = ctx.createLinearGradient(0, bl[1], 0, F[0][1]);
+  g.addColorStop(0, css(mix(top, BLACK, 0.12), a));
+  g.addColorStop(1, css(mix(top, WHITE, 0.1), a));
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = css(edge, edgeA * 0.65 * a);
+  ctx.lineWidth = line;
+  ctx.stroke();
+  quad(ctx, F as [number, number][]);
+  const q = ctx.createLinearGradient(0, F[0][1], 0, F[3][1]);
+  q.addColorStop(0, css(mix(front, WHITE, 0.2), a));
+  q.addColorStop(0.18, css(front, a));
+  q.addColorStop(1, css(mix(front, BLACK, 0.22), a));
+  ctx.fillStyle = q;
+  ctx.fill();
+  ctx.strokeStyle = css(edge, edgeA * a);
+  ctx.stroke();
+  // The front upper edge catches the most light.
+  ctx.beginPath();
+  ctx.moveTo(F[0][0], F[0][1]);
+  ctx.lineTo(F[1][0], F[1][1]);
+  ctx.strokeStyle = css(mix(edge, WHITE, 0.5), Math.min(1, edgeA * 1.5) * a);
+  ctx.lineWidth = line * 1.5;
+  ctx.stroke();
+  return F;
+}
+
+/** Words on the front of a step, following its slant. `back`: the colour behind them. */
+function stepWords(ctx: Ctx, F: [number, number][], word: string, bright: number, a: number, c: Rgb, back: Rgb) {
+  const rows = lines(word);
+  const w = Math.hypot(F[1][0] - F[0][0], F[1][1] - F[0][1]);
+  const h = F[3][1] - F[0][1];
+  if (w < 6 || h < 4) return;
+  ctx.save();
+  ctx.transform((F[1][0] - F[0][0]) / w, (F[1][1] - F[0][1]) / w, (F[3][0] - F[0][0]) / h, 1, F[0][0], F[0][1]);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  let size = (h / rows.length) * (rows.length > 1 ? 0.78 : 0.62);
+  ctx.font = `800 ${size}px ${fontStack("Montserrat")}`;
+  const wide = Math.max(...rows.map((r) => ctx.measureText(r).width));
+  if (wide > w * 0.9) {
+    size *= (w * 0.9) / wide;
+    ctx.font = `800 ${size}px ${fontStack("Montserrat")}`;
+  }
+  rows.forEach((r, i) => {
+    const y = (h * (i + 0.5)) / rows.length + size * 0.04;
+    ctx.fillStyle = css(mix(back, BLACK, 0.75), 0.55 * a * bright);
+    ctx.fillText(r, w / 2 + size * 0.04, y + size * 0.06);
+    ctx.fillStyle = css(c, a * (0.5 + 0.5 * bright));
+    ctx.fillText(r, w / 2, y);
+  });
+  ctx.restore();
+}
+
+function drawBlock(ctx: Ctx, eye: Eye, kind: StepsKind, b: Block, strength: number) {
+  const { c, a } = b;
+  const lit = clamp(b.lit, 0, 1);
+  if (a <= 0.01) return;
+  const [cx, cy] = eye.px(b.x, b.y, 0);
+  const reach = b.len * eye.unit;
+  if (cx < -reach || cx > eye.W + reach || cy < -eye.unit * 2.2 || cy > eye.H + eye.unit * 1.2) return;
+  const small = b.d < 0.7;
+  // Its shadow on the wall, then its own light around it.
+  if (!small) {
+    const [sx, sy] = eye.px(b.x + 0.1, b.y - 0.45, -0.5);
+    glow(ctx, sx, sy, b.len * eye.unit * 0.8, eye.unit * 0.55, BLACK, 0.5 * a * (1 - 0.5 * lit));
+  }
+  const halo = lit * strength * a;
+  if (halo > 0.01) {
+    ctx.globalCompositeOperation = "lighter";
+    glow(ctx, cx, cy, (b.len * 0.75 + (small ? 0.16 : 0.75)) * eye.unit, (small ? 0.3 : 1.15) * eye.unit, c, (small ? 0.3 : 0.55) * halo);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  const u = eye.unit;
+  if (b.word && kind !== "glass") {
+    // The words hang under the step.
+    const high = lines(b.word).length > 1 ? WORD_H * 1.35 : WORD_H;
+    const top = b.y - b.h / 2 - (kind === "crystal" ? 0.34 : 0.06);
+    const z = b.d * (kind === "piano" ? 0.6 : 0.5);
+    const at = (sx: number, y: number) => eye.px(b.x + sx * Math.max(b.len, 1.5) * 0.5, y, z);
+    const F = [at(-1, top), at(1, top), at(1, top - high), at(-1, top - high)] as [number, number][];
+    if (halo > 0.02) {
+      ctx.globalCompositeOperation = "lighter";
+      glow(ctx, (F[0][0] + F[1][0]) / 2, (F[0][1] + F[3][1]) / 2, b.len * u * 0.7, high * u * 0.8, c, 0.4 * halo);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    stepWords(ctx, F, b.word, 0.3 + 0.7 * lit, a, mix(c, WHITE, 0.55 + 0.45 * lit), c);
+  }
+  if (kind === "glass") {
+    const front = mix(mix(c, BLACK, 0.42), mix(c, WHITE, 0.3), lit);
+    const top = mix(mix(mix(c, [150, 145, 165], 0.45), BLACK, 0.18), mix(c, WHITE, 0.62), lit);
+    const F = box(ctx, eye, b, front, top, mix(c, WHITE, 0.3 + 0.5 * lit), 0.55 + 0.45 * lit, a * 0.95);
+    if (b.word) stepWords(ctx, F, b.word, 0.35 + 0.65 * lit, a, WHITE, c);
+    return;
+  }
+  if (kind === "neon") {
+    // A tube bent into a flat frame.
+    const [hx, hz] = [b.len / 2, b.d / 2];
+    const k = Math.min(hx, hz) * 0.32;
+    const pts: number[] = [];
+    for (const [sx, sz, q] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]])
+      for (let i = 0; i <= 5; i++) {
+        const r = ((q + i / 5) * Math.PI) / 2;
+        pts.push(...eye.px(b.x + sx * (hx - k) + Math.cos(r) * k, b.y + b.h / 2, sz * (hz - k) + Math.sin(r) * k));
+      }
+    trace(ctx, pts);
+    ctx.closePath();
+    ctx.fillStyle = css(c, a * (0.1 + 0.4 * lit));
+    ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    lightLine(ctx, u * (small ? 0.03 : 0.05), c, a * (0.6 + 0.4 * lit), 0.25 + 0.6 * lit);
+    ctx.globalCompositeOperation = "source-over";
+    return;
+  }
+  if (kind === "piano") {
+    const n = small ? 1 : Math.max(3, Math.round(b.len / 0.4));
+    const w = b.len / n;
+    const on = Math.floor(n / 2);
+    const down = b.since >= 0 ? Math.exp(-b.since * 3.2) : 0;
+    const ivory: Rgb = [205, 208, 224];
+    for (let i = 0; i < n; i++) {
+      const hot = i === on ? lit : lit * 0.18;
+      const face = mix(mix(ivory, c, 0.1 + 0.25 * lit), mix(c, WHITE, 0.25), hot);
+      box(ctx, eye, { x: b.x + (i - (n - 1) / 2) * w, y: b.y - (i === on ? 0.08 * down : 0), len: w * 0.94, h: b.h, d: b.d * 1.15 }, mix(face, BLACK, 0.25 * (1 - hot)), mix(face, WHITE, 0.25), WHITE, 0.4 + 0.4 * hot, a);
+    }
+    for (let i = 0; i < n - 1; i++) box(ctx, eye, { x: b.x + (i - (n - 1) / 2 + 0.5) * w, y: b.y + b.h * 0.8, z: -b.d * 0.24, len: w * 0.5, h: b.h * 0.8, d: b.d * 0.62 }, [16, 14, 24], [46, 42, 60], mix(c, WHITE, 0.3), 0.35, a);
+    const [y, z] = [b.y - b.h / 2 - 0.04, b.d * 0.58];
+    trace(ctx, [...eye.px(b.x - b.len / 2, y, z), ...eye.px(b.x + b.len / 2, y, z)]);
+    ctx.globalCompositeOperation = "lighter";
+    lightLine(ctx, u * 0.028, c, a * (0.6 + 0.4 * lit), 0.2 + 0.5 * lit);
+    ctx.globalCompositeOperation = "source-over";
+    return;
+  }
+  if (kind === "disc") {
+    const R = b.len * 0.47;
+    const y = b.y + b.h / 2;
+    const [mx] = eye.px(b.x, y, 0);
+    const [, near] = eye.px(b.x, y, R);
+    const [, far] = eye.px(b.x, y, -R);
+    const ry = (near - far) / 2;
+    const my = (near + far) / 2;
+    const rx = R * eye.scale(b.x, y, 0);
+    const ring = (k: number, drop = 0) => {
+      ctx.beginPath();
+      ctx.ellipse(mx, my + drop, Math.max(0.5, rx * k), Math.max(0.5, ry * k), 0, 0, TAU);
+    };
+    ring(1, u * 0.09);
+    ctx.fillStyle = css(mix(c, BLACK, 0.45 - 0.2 * lit), a);
+    ctx.fill();
+    ring(1);
+    ctx.fillStyle = css(mix(mix(c, [70, 62, 84], 0.62), mix(c, WHITE, 0.45), lit), a);
+    ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    ring(1);
+    lightLine(ctx, u * (small ? 0.02 : 0.045), c, a * (0.65 + 0.35 * lit), 0.2 + 0.6 * lit);
+    // Rings run outwards from where the ball landed.
+    for (let i = 0; i < 2 && !small; i++) {
+      const run = b.since >= 0 && b.since < 1.4 ? (b.since * 1.5 + i * 0.5) % 1 : (i + 1) / 3;
+      ring(run);
+      lightLine(ctx, u * 0.014, c, a * (0.3 + 0.7 * lit) * (1 - run * 0.4), 0.2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    return;
+  }
+  if (kind === "laser") {
+    const y = b.y + b.h / 2;
+    const z = 0;
+    const [x0, y0] = eye.px(b.x - b.len / 2, y, z);
+    const [x1, y1] = eye.px(b.x + b.len / 2, y, z);
+    ctx.globalCompositeOperation = "lighter";
+    const fall = (small ? 0.2 : 1.55) * u;
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + fall);
+    g.addColorStop(0, css(c, a * (0.3 + 0.5 * lit)));
+    g.addColorStop(0.5, css(c, a * (0.1 + 0.2 * lit)));
+    g.addColorStop(1, css(c, 0));
+    ctx.fillStyle = g;
+    quad(ctx, [[x0, y0], [x1, y1], [x1 - (x1 - x0) * 0.02, y1 + fall], [x0 + (x1 - x0) * 0.02, y0 + fall]]);
+    ctx.fill();
+    ctx.lineCap = "round";
+    trace(ctx, [x0, y0, x1, y1]);
+    lightLine(ctx, u * (small ? 0.035 : 0.06), c, a * (0.7 + 0.3 * lit), 0.35 + 0.65 * lit);
+    ctx.globalCompositeOperation = "source-over";
+    return;
+  }
+  // Crystals: a row of cut stones.
+  const n = small ? 1 : Math.max(5, Math.round(b.len * 5.4));
+  for (let i = 0; i < n; i++) {
+    const k = n > 1 ? i / (n - 1) - 0.5 : 0;
+    const r = (q: number) => rnd(b.seed, q, i);
+    const wide = small ? b.len * 0.5 : 0.13 + 0.1 * r(1);
+    const high = small ? b.h * 0.75 : wide * (1.25 + 0.75 * r(2));
+    const top = b.y + b.h / 2;
+    const [x, y] = eye.px(b.x + k * b.len * 0.92, small ? b.y : top - high * (0.78 + 0.2 * r(3)), (r(4) - 0.5) * 0.5 * b.d);
+    const s = eye.scale(b.x, b.y);
+    const turn = small ? 0 : (r(5) - 0.5) * 0.9;
+    const [cs, sn] = [Math.cos(turn), Math.sin(turn)];
+    const at = (px: number, py: number): [number, number] => [x + (px * cs - py * sn) * s, y + (px * sn + py * cs) * s];
+    const mid = (r(6) - 0.5) * wide * 0.8;
+    const [T, R, B, L, M] = [at(0, -high), at(wide, 0), at(0, high), at(-wide, 0), at(mid, high * 0.12)];
+    [[T, L, M], [T, R, M], [B, L, M], [B, R, M]].forEach((f, j) => {
+      const v = [0.62, 0.95, 0.3, 0.5][j] + (r(7 + j) - 0.5) * 0.35;
+      const face = mix(mix(c, BLACK, clamp(0.72 - v * 0.55, 0, 1)), mix(c, WHITE, clamp(v * 0.75, 0, 0.85)), lit * 0.85 + 0.08);
+      quad(ctx, f as [number, number][]);
+      ctx.fillStyle = css(face, a);
+      ctx.fill();
+      ctx.strokeStyle = css(mix(c, WHITE, 0.6), a * (0.25 + 0.5 * lit));
+      ctx.lineWidth = Math.max(0.5, u * 0.006);
+      ctx.stroke();
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* A frame                                                             */
+/* ------------------------------------------------------------------ */
+
+/** How long the light of a hit stays on its step (seconds until about a third). */
+const FADE = 0.36;
+/** Seconds before its beat at which a step comes out of the wall. */
+const AHEAD = 2.6;
+
+/** The ball bursts at the drop and is back after this many seconds. */
+const REBORN = 0.42;
+
+export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[]) {
+  const look = clip.fx?.steps;
+  if (!clip.fx || !look) return;
+  const on = clamp((clip.fx.opacity ?? 1) * lightEnvelope(clip, t - clip.start), 0, 1);
+  if (on <= 0.003) return;
+  const { ctx, width: W, height: H } = target;
+  const scene = stepsScene(clip, clips, W / H);
+  if (on < 0.997) {
+    // Fading in or out: over what was there before.
+    const layer = env.pool.acquire();
+    layer.ctx.drawImage(target.canvas, 0, 0);
+    drawScene(layer, scene, look, clip, t, env);
+    ctx.save();
+    resetCtx(ctx);
+    ctx.globalAlpha = on;
+    ctx.drawImage(layer.canvas, 0, 0);
+    ctx.restore();
+    return;
+  }
+  ctx.save();
+  drawScene(target, scene, look, clip, t, env);
+  ctx.restore();
+}
+
+function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv) {
+  const { ctx, width: W, height: H } = target;
+  const l = scene.layout;
+  const seed = hashString(`${clip.gen?.seed ?? clip.id}-look`);
+  const cam = cameraAt(l, t);
+  const eye = eyeAt(cam, W, H);
+  const u = eye.unit;
+  const level = scene.level(t);
+  const power = clamp(look.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5);
+  const much = env.quality === "export" ? 1 : 0.6;
+  const colors: Rgb[] = (look.colors.length ? look.colors : ["#8a6bff"]).map(rgb);
+  const [ballA, ballB, ballC] = look.ballColors.map(rgb);
+  const ball = ballAt(l, t);
+  const has = (k: BeatStepsLook["hits"][number]) => power > 0.01 && look.hits.includes(k);
+  const cur = lastStepAt(l, t);
+  // Steps hit in the last seconds: what their hits set off is still there.
+  const recent: Step[] = [];
+  for (let i = cur; i >= 0 && t - l.steps[i].at < 1.7; i--) recent.push(l.steps[i]);
+  const colorOf = (s: { color: number }) => colors[s.color % colors.length];
+  const e = l.ending && t >= l.ending.from ? l.ending : null;
+  const sinceDrop = look.burst && l.drop != null && t >= l.drop ? t - l.drop : -1;
+  const flood = sinceDrop >= 0 ? Math.exp(-sinceDrop * 1.15) : 0;
+  const closing = look.loop ? clamp((l.end - t) / 0.45, 0, 1) : 1;
+  // It starts as it ended, with the dark wall alone, and the steps come in at once.
+  const opening = look.loop ? smooth((t - l.start) / 0.3) : 1;
+
+  /* The wall and all the light on it */
+  const lights: Light[] = [];
+  const beatLight = has("light");
+  for (const s of recent) {
+    const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p);
+    lights.push({ x: s.x, y: s.y + 0.3, r: 2.1, c: colorOf(s), a: 0.34 * q * clamp(look.glow, 0, 1.5) });
+    if (beatLight) lights.push({ x: s.x, y: s.y + 0.5, r: 3.4 + 2.2 * s.p, c: mix(colorOf(s), WHITE, 0.16), a: Math.min(1, 0.78 * q * power) });
+  }
+  if (e) for (const b of e.beats) if (t >= b.at && t - b.at < 1.5) lights.push({ x: 0, y: e.y, r: 4.6, c: mix(colors[0], WHITE, 0.15), a: (beatLight ? 0.55 : 0.25) * Math.exp(-(t - b.at) * 3.4) * (0.4 + 0.6 * b.p) * Math.max(0.4, power) });
+  if (ball) lights.push({ x: ball.x, y: ball.y, r: 1.9, c: ballB, a: 0.2 * look.ballGlow * (0.8 + 0.4 * level) });
+  if (flood > 0.01) {
+    const at = l.steps[lastStepAt(l, l.drop!)];
+    lights.push({ x: at.x, y: at.y + 0.5, r: 7.5, c: mix(colors[0], WHITE, 0.12), a: flood });
+    lights.push({ x: -2.2, y: cam.y + 3, r: 5.5, c: colors[1 % colors.length], a: 0.85 * flood });
+    lights.push({ x: 2.2, y: cam.y - 3, r: 5.5, c: colors[2 % colors.length], a: 0.85 * flood });
+  }
+  const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
+  const wallC = look.wall === "video" ? WHITE : look.wall === "color" ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
+  // A coloured wall gives back its own colour.
+  const most = Math.max(...wallC, 1);
+  for (const x of lights) {
+    if (look.wall !== "sky") x.c = x.c.map((v, i) => v * (0.5 + (0.5 * wallC[i]) / most)) as Rgb;
+    x.a *= closing;
+  }
+  const dim = clamp(look.bright, 0, 1) * (look.wall === "video" ? 0.9 : look.wall === "color" ? 1.1 : 0.62) * (0.94 + 0.12 * level);
+  drawWall(target, env, eye, look, cam, lights, mix(BLACK, wallC, dim), t, level, seed);
+
+  /* On the wall */
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (look.ball === "disco" && ball) discoSpots(ctx, eye, ball.x, ball.y, t, ballC, 0.34 * (0.5 + 0.6 * level) * closing * look.ballGlow, seed);
+  if (has("waves"))
+    for (const s of recent) {
+      if (!s.bass && s.p < 0.5) continue;
+      waves(ctx, eye, s.x, s.y, t - s.at, colorOf(s), 3 + 2.6 * s.p, power * (0.5 + 0.5 * s.p), 0.46);
+    }
+  for (const r of l.rails) if (t > r.from - 1.4 && t < r.to + 0.9) drawRail(ctx, eye, r, t, l, level, colors, seed);
+
+  /* The steps */
+  ctx.globalCompositeOperation = "source-over";
+  const glowBy = clamp(look.glow, 0, 1.5);
+  if (!e || t < e.from + 0.5) {
+    for (let i = 0; i < l.steps.length; i++) {
+      const s = l.steps[i];
+      if (Math.abs(s.y - cam.y) > cam.view) continue;
+      const since = t - s.at;
+      const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
+      if (out <= 0) continue;
+      if (since > 0.03 && s.strong && has("break")) {
+        if (since < 1.3) shards(ctx, eye, s, since, colorOf(s), seed + i, much);
+        continue;
+      }
+      // Pieces of the last shape take over from here.
+      const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) * (i === l.steps.length - 1 ? 1 : 0.8) : 1;
+      const soon = since < 0 ? 0.16 * smooth(1 + since / 0.3) : 0;
+      const lit = since >= 0 ? (0.62 + 0.38 * s.p) * Math.exp(-since / FADE) + 0.16 : soon;
+      const dip = since >= 0 ? -0.13 * (0.5 + s.p) * Math.sin(since * 20) * Math.exp(-since * 8) : 0;
+      drawBlock(ctx, eye, look.step, { x: s.x, y: s.y + dip, len: s.len * out, h: s.h, d: 1 * out, c: colorOf(s), lit: Math.min(1, lit * (0.55 + 0.45 * glowBy)), a: out * going * opening * closing, word: s.word, since, seed: seed + i }, glowBy);
+    }
+  }
+  if (e) drawEnding(ctx, eye, e, look, colors, t, glowBy, closing, seed);
+
+  /* Colour powder, behind the ball */
+  if (has("powder")) for (const s of recent) if (s.p > 0.3) powder(ctx, eye, env.factory, s, t - s.at, colors, seed, power, much);
+
+  /* The ball */
+  const gone = sinceDrop >= 0 && sinceDrop < REBORN;
+  const size = gone ? smooth((sinceDrop - 0.1) / (REBORN - 0.1)) : 1;
+  if (ball && size > 0.02) {
+    ctx.globalCompositeOperation = "lighter";
+    if (!gone) trails(ctx, eye, l, t, closing < 1 ? { ...look, trail: look.trail * closing } : look, ballA, ballB);
+    drawBall(target, scene, look, clip, t, env, eye, ball, size, level, colors, cur, seed);
+  }
+
+  /* Light in front */
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  if (has("sparks"))
+    for (const s of recent) sparks(ctx, eye, s.x, s.y + s.h / 2, t - s.at, Math.round((14 + 64 * s.p * s.p + (s.p > 0.75 ? 34 : 0)) * power * much), 1.1 + 1.6 * s.p, 1.5, [WHITE, colorOf(s), mix(colorOf(s), WHITE, 0.5), ballB], seed + Math.round(s.at * 997));
+  if (e && has("sparks")) for (const b of e.beats) {
+    // From where the ball lands on the shape.
+    const at = t >= b.at && t - b.at < 1.1 && b.at < l.end - 0.5 ? ballAt(l, b.at) : null;
+    if (at) sparks(ctx, eye, at.x, at.y - l.r, t - b.at, Math.round(40 * power * much * b.p), 2.2, 1.7, [WHITE, ...colors], seed + Math.round(b.at * 991));
+  }
+  if (has("lightning"))
+    for (const s of recent) {
+      const since = t - s.at;
+      const life = 0.13 + 0.16 * s.p;
+      if (since >= life || s.p < 0.25) continue;
+      const jump = Math.floor(since * 24);
+      const a = Math.pow(1 - since / life, 0.6) * Math.min(1, 0.5 + 0.5 * power);
+      const next = l.steps[l.steps.indexOf(s) + 1];
+      const from = eye.px(s.x, s.y + s.h / 2, 0.3);
+      const id = seed + Math.round(s.at * 991);
+      const ends: [number, number][] = next && next.at - s.at < 1.5 ? [eye.px(next.x, next.y + next.h / 2, 0.3)] : [];
+      for (let i = 0; i < Math.round(3 * s.p * power); i++) {
+        const q = rnd(id, 5, i) * TAU;
+        const far = 1.4 + 2 * rnd(id, 6, i);
+        ends.push(eye.px(s.x + Math.cos(q) * far, s.y + Math.sin(q) * far));
+      }
+      ends.forEach((to, i) => {
+        trace(ctx, boltPath(from[0], from[1], to[0], to[1], (n) => rnd(id + jump * 31 + i, n)));
+        lightLine(ctx, u * (i ? 0.018 : 0.032), mix(colorOf(s), [120, 160, 255], 0.5), a, 0.85);
+      });
+      if (next && ends.length) glow(ctx, ends[0][0], ends[0][1], u, u * 0.7, colorOf(next), 0.4 * a);
+    }
+  if (sinceDrop >= 0 && sinceDrop < 1.9) {
+    // The drop: the ball bursts.
+    const at = l.steps[lastStepAt(l, l.drop!)];
+    const y = at.y + at.h / 2 + l.r;
+    const [x, sy] = eye.px(at.x, y, 0.2);
+    const p = Math.max(0.5, power);
+    glow(ctx, x, sy, u * (2 + 4 * smooth(sinceDrop / 0.25)), u * (2 + 4 * smooth(sinceDrop / 0.25)), mix(ballB, WHITE, 0.4), 0.85 * Math.exp(-sinceDrop * 5.5));
+    waves(ctx, eye, at.x, y, sinceDrop, mix(ballB, WHITE, 0.4), 6.2, 1.2 * p, 1);
+    waves(ctx, eye, at.x, y, sinceDrop - 0.12, colorOf(at), 5, p, 1);
+    sparks(ctx, eye, at.x, y, sinceDrop, Math.round(330 * Math.min(1.2, p) * much), 4.6, Math.PI, [WHITE, ballB, ballC, ...colors], seed + 5, 1.8);
+  }
+  resetCtx(ctx);
+}
+
+/** Rings of light running out from a hit. `flat`: 1 = round (in the air), less = lying on the wall. */
+function waves(ctx: Ctx, eye: Eye, x: number, y: number, since: number, c: Rgb, far: number, a: number, flat: number) {
+  if (since < 0) return;
+  const [px, py] = eye.px(x, y, 0);
+  for (let i = 0; i < 3; i++) {
+    const q = (since - i * 0.085) / 0.85;
+    if (q <= 0 || q >= 1) continue;
+    const r = far * (1 - Math.pow(1 - q, 2.6)) * (1 - i * 0.16) * eye.unit;
+    ctx.beginPath();
+    ctx.ellipse(px, py, Math.max(1, r), Math.max(1, r * flat), 0, 0, TAU);
+    lightLine(ctx, eye.unit * 0.034 * (1 - 0.6 * q), mix(c, WHITE, i ? 0.05 : 0.35), Math.min(1, a) * Math.pow(1 - q, 1.5) * (1 - i * 0.22), 0.5);
+  }
+}
+
+function sparks(ctx: Ctx, eye: Eye, x: number, y: number, since: number, n: number, far: number, spread: number, cols: Rgb[], seed: number, last = 1.05) {
+  if (since < 0 || since > last) return;
+  const u = eye.unit;
+  const [ox, oy] = eye.px(x, y, 0.2);
+  for (let i = 0; i < n; i++) {
+    const life = last * (0.35 + 0.65 * rnd(seed, 31, i));
+    const p = since / life;
+    if (p >= 1) continue;
+    const dir = -Math.PI / 2 + (rnd(seed, 32, i) + rnd(seed, 33, i) - 1) * spread;
+    const fly = far * (0.3 + 0.9 * Math.pow(rnd(seed, 34, i), 1.4));
+    const at = (q: number): [number, number] => {
+      const d = fly * (1 - Math.pow(1 - q, 2.4)) * u;
+      return [ox + Math.cos(dir) * d, oy + Math.sin(dir) * d + 0.75 * u * q * q * life];
+    };
+    const [x1, y1] = at(p);
+    if (x1 < -20 || x1 > eye.W + 20 || y1 < -20 || y1 > eye.H + 20) continue;
+    const [x0, y0] = at(Math.max(0, p - 0.1));
+    // All of them start at one point: there they would add up to a white blot.
+    const fade = Math.pow(1 - p, 1.2) * Math.min(1, 0.22 + since / (0.1 + n * 0.0006));
+    const c = cols[i % cols.length];
+    const w = u * (0.011 + 0.02 * rnd(seed, 35, i)) * (0.5 + 0.5 * fade);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.lineWidth = w * 3.4;
+    ctx.strokeStyle = css(c, 0.2 * fade);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(0.6, w);
+    ctx.strokeStyle = css(mix(c, WHITE, 0.45), fade);
+    ctx.stroke();
+  }
+}
+
+/** A strong hit breaks the step: pieces of glass fly off and fall. */
+function shards(ctx: Ctx, eye: Eye, s: Step, since: number, c: Rgb, seed: number, much: number) {
+  const n = Math.round(40 * much) + 10;
+  const u = eye.unit;
+  for (let i = 0; i < n; i++) {
+    const r = (q: number) => rnd(seed, 70 + q, i);
+    const k = (i + 0.5) / n - 0.5;
+    const vx = k * 4.6 + (r(1) - 0.5) * 2.4;
+    const vy = 0.4 + 3.2 * r(2);
+    const x = s.x + k * s.len + vx * since * (1 - 0.25 * since);
+    const y = s.y + (r(3) - 0.5) * s.h + vy * since - 6.4 * since * since;
+    const [px, py] = eye.px(x, y, (r(4) - 0.4) * 1.2);
+    if (py > eye.H + 30 || px < -30 || px > eye.W + 30) continue;
+    const size = u * (0.06 + 0.16 * r(5));
+    const spin = r(6) * TAU + since * (r(7) - 0.5) * 16;
+    // It turns in space too: it gets thin, and flashes when it faces the light.
+    const face = Math.cos(r(8) * TAU + since * (4 + 9 * r(9)));
+    const fade = clamp(1.6 - since * 1.35, 0, 1);
+    const at = (a: number, d: number): [number, number] => {
+      const [ax, ay] = [Math.cos(a) * d * size * (0.25 + 0.75 * Math.abs(face)), Math.sin(a) * d * size];
+      return [px + ax * Math.cos(spin) - ay * Math.sin(spin), py + ax * Math.sin(spin) + ay * Math.cos(spin)];
+    };
+    quad(ctx, [at(0.2 + r(10), 1), at(2 + r(11), 0.8), at(4 + r(12) * 1.2, 0.95)]);
+    const hot = face > 0.75 ? 0.9 : 0.25 + 0.3 * Math.abs(face);
+    ctx.fillStyle = css(mix(c, WHITE, hot), fade * (0.55 + 0.45 * Math.abs(face)));
+    ctx.fill();
+    if (face > 0.8 && i % 3 === 0) {
+      ctx.globalCompositeOperation = "lighter";
+      glow(ctx, px, py, size * 3, size * 3, c, 0.4 * fade);
+      ctx.globalCompositeOperation = "source-over";
+    }
+  }
+}
+
+/** Clouds of colour, like powder thrown at Holi. */
+function powder(ctx: Ctx, eye: Eye, factory: SurfaceFactory, s: Step, since: number, colors: Rgb[], seed: number, power: number, much: number) {
+  if (since < 0 || since > 1.6) return;
+  const id = seed + Math.round(s.at * 983);
+  const n = Math.round((16 + 30 * s.p) * much);
+  ctx.globalCompositeOperation = "screen";
+  for (let i = 0; i < n; i++) {
+    const r = (q: number) => rnd(id, 90 + q, i);
+    const life = 0.8 + 0.8 * r(1);
+    const q = since / life;
+    if (q >= 1) continue;
+    const dir = -Math.PI / 2 + (r(2) + r(3) - 1) * 1.8;
+    const far = (0.4 + 2 * s.p) * Math.sqrt(r(4)) * (1 - Math.pow(1 - q, 3)) * (0.6 + 0.4 * power);
+    const [x, y] = eye.px(s.x + Math.cos(dir) * far + 0.12 * Math.sin(since * 2 + i), s.y + s.h / 2 - Math.sin(dir) * far * 0.85 - 0.25 * q * q);
+    const R = eye.unit * (0.22 + 0.55 * r(5)) * (0.45 + 0.8 * q);
+    ctx.globalAlpha = clamp(0.5 * power * Math.min(1, since / 0.05) * Math.pow(1 - q, 1.3), 0, 0.8);
+    ctx.drawImage(puff(factory, colors[(s.color + Math.floor(r(6) * 3)) % colors.length]).canvas, x - R, y - R, R * 2, R * 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/** A line of light the ball glides on while there are no beats. */
+function drawRail(ctx: Ctx, eye: Eye, r: StepsLayout["rails"][number], t: number, l: StepsLayout, level: number, colors: Rgb[], seed: number) {
+  const here = r.k(t);
+  // It grows ahead of the ball and goes out behind it.
+  const ahead = clamp(r.k(Math.max(r.from, t) + 1.3) + (t < r.from ? 0 : 0.12), 0, 1) * smooth((t - r.from + 1.4) / 1.2);
+  const n = 90;
+  const c = colors[Math.abs(Math.round(r.from * 7 + seed)) % colors.length];
+  const u = eye.unit;
+  const out = clamp(1 - (t - r.to) / 0.9, 0, 1);
+  const at = (k: number) => {
+    const p = r.at(k);
+    return eye.px(p.x, p.y - l.r, 0);
+  };
+  const from = clamp(here - 0.34, 0, 1);
+  if (ahead <= from) return;
+  // In short parts, each as bright as it is near the ball.
+  for (let i = 0; i < n; i += 6) {
+    const [a, b] = [lerp(from, ahead, i / n), lerp(from, ahead, Math.min(n, i + 6) / n)];
+    const mid = (a + b) / 2;
+    const near = mid < here ? clamp(1 - (here - mid) / 0.34, 0, 1) : 0.45 + 0.55 * Math.exp(-(mid - here) * 7);
+    const pts: number[] = [];
+    for (let j = 0; j <= 6; j++) pts.push(...at(lerp(a, b, j / 6)));
+    trace(ctx, pts);
+    ctx.lineCap = "butt";
+    lightLine(ctx, u * 0.04, c, near * out * (0.75 + 0.35 * level), 0.55);
+  }
+  // Light runs along it with the soft sounds.
+  for (let i = 0; i < 5; i++) {
+    const k = (t * 0.32 + i / 5) % 1;
+    if (k < from || k > ahead) continue;
+    const [x, y] = at(k);
+    glow(ctx, x, y, u * 0.4, u * 0.4, mix(c, WHITE, 0.4), 0.4 * out * (0.3 + level));
+  }
+  ctx.lineCap = "round";
+}
+
+/** The light the ball leaves behind: down to its last landing, and off from it again. */
+function trails(ctx: Ctx, eye: Eye, l: StepsLayout, t: number, look: BeatStepsLook, a: Rgb, b: Rgb) {
+  const time = 0.34 * clamp(look.trail, 0, 1.5);
+  if (time < 0.02) return;
+  const i = lastStepAt(l, t);
+  const beats = l.ending?.beats ?? [];
+  let hit = i >= 0 ? l.steps[i].at : -99;
+  for (const x of beats) if (x.at <= t) hit = Math.max(hit, x.at);
+  const ribbon = (from: number, to: number, alpha: number) => {
+    if (to - from < 0.012 || alpha < 0.02) return;
+    const n = Math.max(4, Math.round((to - from) / 0.016));
+    const pts: { x: number; y: number }[] = [];
+    for (let k = 0; k <= n; k++) {
+      const p = ballAt(l, lerp(from, to, k / n));
+      if (!p) return;
+      const [x, y] = eye.px(p.x, p.y, 0.1);
+      pts.push({ x, y });
+    }
+    const [p0, p1] = [pts[0], pts[pts.length - 1]];
+    if (Math.hypot(p1.x - p0.x, p1.y - p0.y) < 3) return;
+    const R = l.r * eye.unit;
+    for (const wide of [1.04, 0.92, 0.8, 0.68, 0.56, 0.44, 0.32, 0.2]) {
+      const al = 0.1;
+      const side = (sign: number) =>
+        pts.map((p, k) => {
+          const q = pts[Math.min(pts.length - 1, k + 1)];
+          const o = pts[Math.max(0, k - 1)];
+          const d = Math.hypot(q.x - o.x, q.y - o.y) || 1;
+          const w = R * wide * Math.pow(k / (pts.length - 1), 0.85) * sign;
+          return [p.x - ((q.y - o.y) / d) * w, p.y + ((q.x - o.x) / d) * w] as [number, number];
+        });
+      quad(ctx, [...side(1), ...side(-1).reverse()]);
+      const g = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
+      g.addColorStop(0, css(mix(a, b, 0.5), 0));
+      g.addColorStop(0.5, css(mix(a, b, 0.7), al * alpha * 0.45));
+      g.addColorStop(1, css(mix(b, WHITE, 0.25), al * alpha));
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+  };
+  const bright = 0.75 + 0.35 * look.ballGlow;
+  const since = t - hit;
+  if (since >= time) return ribbon(Math.max(l.start, t - time), t, bright);
+  ribbon(hit, t, bright * clamp(since / 0.12, 0, 1));
+  ribbon(Math.max(l.start, t - time), hit, bright * Math.pow(1 - since / time, 1.5));
+}
+
+function drawBall(target: Surface, scene: StepsScene, look: BeatStepsLook & object, clip: Clip, t: number, env: RenderEnv, eye: Eye, ball: NonNullable<ReturnType<typeof ballAt>>, size: number, level: number, colors: Rgb[], cur: number, seed: number) {
+  const { ctx } = target;
+  const l = scene.layout;
+  const [x, y] = eye.px(ball.x, ball.y, 0.1);
+  const R = l.r * eye.scale(ball.x, ball.y, 0.1) * size;
+  if (R < 1 || y < -R * 4 || y > eye.H + R * 4) return;
+  const [, B, C] = look.ballColors.map(rgb);
+  const hot = ball.since < 1 ? Math.exp(-ball.since * 6) * (0.4 + 0.6 * ball.p) : 0;
+  const g = clamp(look.ballGlow, 0, 1.5);
+  ctx.globalCompositeOperation = "lighter";
+  glow(ctx, x, y, R * (2.5 + 1.3 * hot + 0.4 * level), R * (2.5 + 1.3 * hot + 0.4 * level), B, g * (0.3 + 0.35 * hot + 0.1 * level));
+  if (look.ball === "fire") {
+    // Embers rise off it all the time.
+    const rate = 54;
+    const last = Math.floor(t * rate);
+    for (let k = last - 40; k <= last; k++) {
+      const born = k / rate;
+      const life = 0.35 + 0.4 * rnd(seed, 41, k);
+      const q = (t - born) / life;
+      if (k < 0 || q < 0 || q >= 1) continue;
+      const from = ballAt(l, Math.max(l.start, born));
+      if (!from) continue;
+      const dir = rnd(seed, 42, k) * TAU;
+      const [ex, ey] = eye.px(from.x + Math.cos(dir) * l.r * 0.8 + 0.12 * Math.sin(born * 9 + q * 5), from.y + Math.sin(dir) * l.r * 0.8 + 1.1 * q);
+      const w = eye.unit * (0.02 + 0.05 * rnd(seed, 43, k)) * (1 - q);
+      glow(ctx, ex, ey, w * 3.2, w * 3.2, mix(C, B, q), 0.9 * (1 - q) * g);
+    }
+  }
+  ctx.globalCompositeOperation = "source-over";
+  ctx.save();
+  // It flattens on the step and stretches a little when it is fast.
+  const soft = { swirl: 0.1, lightning: 0.15, fire: 0.16, ice: 0.04, disco: 0.04, photo: 0.05 }[look.ball];
+  const flat = ball.since < 0.15 ? soft * (0.5 + 0.5 * ball.p) * Math.sin((1 - ball.since / 0.15) * Math.PI * 0.5) : 0;
+  const speed = Math.hypot(ball.vx, ball.vy);
+  const long = flat || ball.rail ? 0 : clamp((speed - 4) / 90, 0, 0.09);
+  ctx.translate(x, y + R * flat);
+  if (flat) ctx.scale(1 + flat * 0.55, 1 - flat);
+  else if (long) {
+    const a = Math.atan2(-ball.vy, ball.vx);
+    ctx.rotate(a);
+    ctx.scale(1 + long, 1 - long * 0.7);
+    ctx.rotate(-a);
+  }
+  const step = cur >= 0 ? l.steps[cur] : null;
+  const light = { color: step ? colors[step.color % colors.length] : B, amount: clamp(hot * 1.2, 0, 1), level };
+  const roll = ball.x / l.r;
+  const tumble = 0.6 + t * 1.5;
+  if (look.ball === "ice") drawIce(ctx, 0, 0, R, look, roll, tumble * 0.7, light);
+  else if (look.ball === "photo") {
+    const asset = look.photo ? env.assets[look.photo] : undefined;
+    const pic = asset ? env.getFrame(clip, asset, 0) : null;
+    // A coin that swings from side to side.
+    const swing = Math.cos(Math.sin(t * 1.9) * 0.6);
+    ctx.rotate(Math.sin(t * 1.3) * 0.12);
+    ctx.scale(swing, 1);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.96, 0, TAU);
+    ctx.clip();
+    const base = ctx.createLinearGradient(-R, -R, R, R);
+    base.addColorStop(0, look.ballColors[0]);
+    base.addColorStop(1, look.ballColors[1]);
+    ctx.fillStyle = base;
+    ctx.fillRect(-R, -R, R * 2, R * 2);
+    if (pic) {
+      const k = (R * 1.94) / Math.min(pic.width, pic.height);
+      ctx.drawImage(pic.image, (-pic.width * k) / 2, (-pic.height * k) / 2, pic.width * k, pic.height * k);
+    }
+    const shine = ctx.createLinearGradient(-R, -R, R * 0.4, R);
+    shine.addColorStop(0, "rgba(255,255,255,0.4)");
+    shine.addColorStop(0.36, "rgba(255,255,255,0.06)");
+    shine.addColorStop(0.37, "rgba(255,255,255,0)");
+    ctx.fillStyle = shine;
+    ctx.fillRect(-R, -R, R * 2, R * 2);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.95, 0, TAU);
+    ctx.lineWidth = R * 0.14;
+    ctx.strokeStyle = css(mix(B, BLACK, 0.25));
+    ctx.stroke();
+    ctx.lineWidth = R * 0.07;
+    ctx.strokeStyle = css(mix(B, WHITE, 0.45 + 0.4 * hot));
+    ctx.stroke();
+  } else {
+    // Painted once at a size that is a multiple of 16: the same tables are used again and again.
+    const d = clamp(Math.ceil((R * 2) / 16) * 16, 32, env.quality === "export" ? 288 : 176);
+    const s = sideSurface(env.pool, env.factory, d, d);
+    paintBall(s, d, look, roll, tumble, t, light);
+    ctx.drawImage(s.canvas, 0, 0, d, d, (-R * d) / (d - 2), (-R * d) / (d - 2), (R * 2 * d) / (d - 2), (R * 2 * d) / (d - 2));
+  }
+  ctx.restore();
+}
+
+/** All the steps fly together into the shape, which then lights up on every beat. */
+function drawEnding(ctx: Ctx, eye: Eye, e: Ending, look: BeatStepsLook, colors: Rgb[], t: number, glowBy: number, closing: number, seed: number) {
+  const fly = (e.done - e.from) * 0.5;
+  const kind: StepsKind = look.step;
+  const beat = (k: number) => {
+    let v = 0;
+    for (const b of e.beats) {
+      const since = t - b.at - k * 0.1;
+      if (since >= 0 && since < 2) v = Math.max(v, (0.5 + 0.5 * b.p) * Math.exp(-since * 3.6));
+    }
+    return v;
+  };
+  // Three colours from the top to the bottom.
+  const n = Math.min(3, colors.length);
+  const shade = (k: number): Rgb => {
+    if (n < 2) return colors[0];
+    const q = clamp(k, 0, 1) * (n - 1);
+    const i = Math.min(n - 2, Math.floor(q));
+    return mix(colors[i], colors[i + 1], q - i);
+  };
+  for (let i = 0; i < e.pieces.length; i++) {
+    const p = e.pieces[i];
+    const k = smooth((t - p.go) / fly);
+    const side = Math.sin(k * Math.PI) * (rnd(seed, 81, i) - 0.5) * 2.6;
+    const c = mix(colors[p.color % colors.length], shade(p.k), k);
+    // It comes to its place with a flash.
+    const land = t - p.go - fly;
+    const lit = clamp(0.3 * k + (land >= 0 ? 0.6 * Math.exp(-land * 4) : 0) + 0.75 * beat(p.k), 0, 1);
+    drawBlock(ctx, eye, kind, { x: lerp(p.sx, p.x, k) + side, y: lerp(p.sy, p.y, k) + Math.sin(k * Math.PI) * 0.5, len: lerp(p.slen, p.len, k), h: lerp(0.24, p.h, k), d: lerp(1, 0.42, Math.min(1, k * 1.6)), c, lit, a: closing, since: -1, seed: seed + i }, glowBy);
+  }
+}

@@ -193,6 +193,12 @@ describe("song lyrics timing and lines (as the speech model gives them)", () => 
     for (const l of lines) expect(l.words).toHaveLength(l.text.split(" ").length);
   });
 
+  it("a pasted word keeps the moment it was heard, with a long pause inside the line", () => {
+    const heard = [{ start: 2, end: 8, text: "tum hi ho", words: [{ s: 0, e: 0.4 }, { s: 0.5, e: 0.9 }, { s: 5, e: 5.8 }] }];
+    const [line] = alignPasted("Tum hi ho", heard, 0, 15);
+    expect(line.words.map((x) => Math.round((line.start + x.s) * 10) / 10)).toEqual([2, 2.5, 7]);
+  });
+
   it("spreads pasted words over the reel when nothing was heard", () => {
     const lines = alignPasted("one\ntwo\nthree", [], 10, 22);
     expect(lines.map((l) => l.start)).toEqual([10, 14, 18]);

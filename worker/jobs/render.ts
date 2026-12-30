@@ -325,7 +325,7 @@ export async function renderFrames(
 
   // Images used in this range: decode once, downscaled to what the frame can show.
   const needed = new Set(
-    project.clips.filter((c) => c.type === "media" && c.assetId && c.start - 2 < t1s && c.start + c.duration + 2 > t0s).map((c) => c.assetId!),
+    project.clips.filter((c) => (c.type === "media" || c.type === "fx") && c.assetId && c.start - 2 < t1s && c.start + c.duration + 2 > t0s).map((c) => c.assetId!),
   );
   const images = new Map<string, FrameSource>();
   const maxSide = Math.max(W, H) * 2.2;

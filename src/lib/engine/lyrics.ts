@@ -518,7 +518,41 @@ export function alignPastedDetailed(text: string, heard: LyricLine[], from: numb
     }
     return timedLine(r, r3(t.start), r3(Math.max(t.start + 0.4, t.end)));
   });
-  return { lines: fixOverlaps(lines), matched: known.length, total: rows.length };
+  // Each word at the moment it was heard; the words between two heard ones share the time.
+  let at = 0;
+  const exact = fixOverlaps(lines).map((l) => {
+    const heard = l.words.map((_, k) => time[at + k]);
+    at += l.words.length;
+    return heard.some(Boolean) ? { ...l, words: heardTimes(l, heard) } : l;
+  });
+  return { lines: exact, matched: known.length, total: rows.length };
+}
+
+/** Word times of a line (from its start) out of the words that were heard; null = not heard. */
+function heardTimes(l: LyricLine, heard: ({ s: number; e: number } | null)[]): LyricLine["words"] {
+  const len = l.end - l.start;
+  const starts = heard.map((h) => (h ? Math.min(len, Math.max(0, h.s - l.start)) : null));
+  // Out of order (a wrong match): left to the words around it.
+  for (let i = 1, last = starts[0] ?? 0; i < starts.length; i++) {
+    const s = starts[i];
+    if (s != null && s < last) starts[i] = null;
+    else if (s != null) last = s;
+  }
+  const out: number[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const s = starts[i];
+    if (s != null) {
+      out.push(s);
+      continue;
+    }
+    let j = i;
+    while (j < starts.length && starts[j] == null) j++;
+    const from = i ? out[i - 1] : 0;
+    const to = j < starts.length ? starts[j]! : len;
+    const parts = j - i + (i ? 1 : 0);
+    out.push(from + ((to - from) * (i ? 1 : 0)) / Math.max(1, parts));
+  }
+  return out.map((s, i) => ({ s: r3(s), e: r3(Math.max(s + 0.05, Math.min(out[i + 1] ?? len, heard[i] ? heard[i]!.e - l.start : Infinity))) }));
 }
 
 function fixOverlaps(lines: LyricLine[]): LyricLine[] {

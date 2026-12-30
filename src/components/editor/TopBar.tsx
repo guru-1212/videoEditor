@@ -8,7 +8,7 @@ import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { newSeed } from "@/lib/engine/random";
 import { applyStyleChoice, STYLES, STYLE_IDS } from "@/lib/engine/styles";
-import { TRACK_IDS } from "@/lib/engine/project";
+import { TRACK_IDS, hasPicture } from "@/lib/engine/project";
 import { Logo } from "@/components/shell/Sidebar";
 import { WorkerStatus } from "@/components/shell/WorkerStatus";
 import { Button, cn, IconButton, Menu, Tip } from "@/components/ui";
@@ -61,7 +61,7 @@ export function useRegenerateItems() {
   const project = useEditor((s) => s.project)!;
   const hasSel = useEditor((s) => s.selection.length > 0);
   const range = useEditor((s) => s.range);
-  const hasClips = project.clips.some((c) => c.type === "media");
+  const hasClips = hasPicture(project.clips);
 
   const regenerate = (seed?: string) => {
     if (hasClips) S().saveVersion(`Before regenerate · ${new Date().toLocaleTimeString()}`);
@@ -74,6 +74,11 @@ export function useRegenerateItems() {
     S().generate({ mode: "clips", clipIds: ids, reroll: { media: false, motion: what === "motion", transition: what === "transition" } });
   };
 
+  if (project.steps)
+    return [
+      { label: hasClips ? "Make the reel again" : "Make my reel", hint: "Same way down", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
+      { label: "New variation", hint: "Another way down, same look", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
+    ];
   return [
             { label: hasClips ? "Regenerate entire edit" : "Generate my reel", hint: "Same seed — reproducible", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
             { label: "New variation", hint: "Fresh seed, same style", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
@@ -120,7 +125,7 @@ export function PhoneTopBar() {
       <IconButton size="lg" data-more-open label="More: screen shape, regenerate, AI editor, search" active={more} onClick={() => S().set({ mobilePanel: more ? "timeline" : "more", tool: null })}>
         {generating ? <Loader2 size={19} className="animate-spin" /> : <MoreHorizontal size={21} />}
       </IconButton>
-      <Button variant="primary" className="ml-1 h-10 px-3" icon={exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} disabled={!project.clips.some((c) => c.type === "media")} onClick={() => S().set({ exportOpen: true })}>
+      <Button variant="primary" className="ml-1 h-10 px-3" icon={exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} disabled={!hasPicture(project.clips)} onClick={() => S().set({ exportOpen: true })}>
         {exporting ? "Exporting…" : "Export"}
       </Button>
     </header>
@@ -134,7 +139,7 @@ export function TopBar() {
   const generating = useEditor((s) => s.generating);
   const exporting = useExporting();
   const pending = project.analysisStatus === "pending";
-  const hasClips = project.clips.some((c) => c.type === "media");
+  const hasClips = hasPicture(project.clips);
   const regenerateItems = useRegenerateItems();
 
   return (

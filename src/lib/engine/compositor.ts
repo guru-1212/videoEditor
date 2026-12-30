@@ -4,7 +4,9 @@
  * It is the single source of truth for what a reel looks like: the browser preview and the
  * export worker both call `renderFrame`, so exports match the preview exactly.
  */
+import { TRACK_IDS } from "./project";
 import { renderTalk } from "./ai-talk-draw";
+import { renderSteps } from "./beat-steps-draw";
 import { drawSurface, releaseSide, resetCtx, rgbSplit, sideSurface, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
 import { ease } from "./easing";
 import { fontStack } from "./fonts";
@@ -92,7 +94,8 @@ export function withoutLooks(p: RenderableProject): RenderableProject {
   if (hit && hit.tracks === p.tracks && hit.settings === p.settings) return hit;
   const fxRows = new Set(p.tracks.filter((t) => t.kind === "fx").map((t) => t.id));
   const clips = p.clips
-    .filter((c) => !fxRows.has(c.trackId) && c.type !== "fx")
+    // The falling ball is the picture itself, not an effect on one.
+    .filter((c) => c.fx?.kind === "beatSteps" || (!fxRows.has(c.trackId) && c.type !== "fx"))
     .map((c) => (c.type === "media" ? { ...c, look: "none" as const, color: { ...DEFAULT_COLOR }, effects: [], cutout: null } : c));
   const out = { ...p, clips };
   plainCache.set(p.clips, out);
@@ -125,12 +128,20 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   const byTrack = clipsByTrack(project.clips);
   const frame = Math.floor(t * 30 + 1e-6);
 
-  for (const track of renderTracks(project.tracks)) {
+  const tracks = renderTracks(project.tracks);
+  // The falling ball is the picture itself: over the main videos, under everything else (colour looks, lights, overlays).
+  let balls = tracks.filter((x) => x.kind === "fx").flatMap((x) => (byTrack.get(x.id) ?? []).filter((c) => c.fx?.kind === "beatSteps"));
+  const drawBalls = () => {
+    for (const c of balls) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
+    balls = [];
+  };
+  for (const track of tracks) {
+    if (track.id !== TRACK_IDS.main) drawBalls();
     const list = byTrack.get(track.id);
     if (!list?.length) continue;
     if (track.kind === "video") renderVideoTrack(target, list, t, env, frame);
     else if (track.kind === "fx") {
-      for (const c of list) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
+      for (const c of list) if (c.fx?.kind !== "beatSteps" && t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     } else if (track.kind === "text") {
       // Text behind the person: the person (from the picture so far) is drawn again over it.
       let front: Surface | null | undefined;
@@ -145,6 +156,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
       }
     }
   }
+  drawBalls();
   const wm = project.settings.watermark;
   if (wm?.text.trim() && (wm.corner || wm.endCard)) drawWatermark(ctx, wm, t, projectDuration(project), W, H);
   env.pool.releaseAll();
@@ -677,6 +689,10 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
   }
   if (fx.kind === "aiTalk") {
     renderTalk(target, clip, t, env, clips);
+    return;
+  }
+  if (fx.kind === "beatSteps") {
+    renderSteps(target, clip, t, env, clips);
     return;
   }
   const { ctx, width: W, height: H } = target;

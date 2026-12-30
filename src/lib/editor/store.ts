@@ -5,6 +5,7 @@
  * (dragging a clip, scrubbing a slider) wrap their updates in begin()/commit() so they become a
  * single undo step.
  */
+import { refreshSteps, staleSteps, stepsClips } from "@/lib/engine/beat-steps";
 import { produce, type Draft } from "immer";
 import { create } from "zustand";
 import { api, ApiError, uploadFile } from "@/lib/client/api";
@@ -295,6 +296,12 @@ export const useEditor = create<Editor>()((set, get) => {
     scheduleSave();
   }
 
+  /** After undo or redo brought back another song whose beats were never found (or were still being found). */
+  function hearAgain(before: Project) {
+    const p = get().project;
+    if (p?.audioAssetId && p.audioAssetId !== before.audioAssetId && !p.analysis) void get().analyze();
+  }
+
   /** Apply a finished analysis job to the project (the server never edits project.json itself). */
   function applyAnalysis(job: Job) {
     const p = get().project;
@@ -308,6 +315,9 @@ export const useEditor = create<Editor>()((set, get) => {
         d.analysisError = undefined;
         d.beats = markersFromAnalysis(analysis, p.beats);
       }, { history: false });
+      // A falling ball made for another song: made again for this one.
+      const now = get().project;
+      if (now && !get().wizardOpen && staleSteps(now)) get().generate({ mode: "full", seed: newSeed() });
       void get().refreshAssets(p.audioAssetId ? [p.audioAssetId] : undefined);
       get().notify(`Found ${analysis.beats.length} beats · ${analysis.bpm} BPM`, "ok");
       // The song's words are only found when the user asks (Song words step or Text › Song lyrics).
@@ -372,7 +382,9 @@ export const useEditor = create<Editor>()((set, get) => {
     update(recipe, opts) {
       const p = get().project;
       if (!p) return;
-      const next = produce(p, recipe);
+      let next = produce(p, recipe);
+      // The falling ball lands on the song's beats and words: when they change, so do its steps.
+      if (next.steps && (next.beats !== p.beats || next.lyrics !== p.lyrics || next.analysis !== p.analysis) && next.analysis) next = { ...next, clips: refreshSteps(next) };
       commitProject(next, opts?.history !== false);
     },
 
@@ -403,6 +415,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const prev = past[past.length - 1];
       set({ past: past.slice(0, -1), future: [project, ...future].slice(0, HISTORY_LIMIT), project: keepVolatile(prev, project), saveState: "dirty" });
       pruneSelection();
+      hearAgain(project);
       scheduleSave();
     },
     redo() {
@@ -411,6 +424,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const next = future[0];
       set({ future: future.slice(1), past: [...past, project], project: keepVolatile(next, project), saveState: "dirty" });
       pruneSelection();
+      hearAgain(project);
       scheduleSave();
     },
 
@@ -561,6 +575,12 @@ export const useEditor = create<Editor>()((set, get) => {
 
     setMusic(asset) {
       get().update((d) => {
+        if (d.steps && d.audioAssetId !== asset.id) {
+          // The correction of the landings and the chosen part belong to the last song.
+          delete d.steps.look.shift;
+          for (const c of d.clips) if (c.fx?.steps) delete c.fx.steps.shift;
+          d.style.songStart = null;
+        }
         d.audioAssetId = asset.id;
         d.analysis = null;
         d.analysisStatus = "none";
@@ -767,13 +787,15 @@ export const useEditor = create<Editor>()((set, get) => {
 
 /** Undo/redo must not roll back server-driven state (analysis results). */
 function keepVolatile(target: Project, current: Project): Project {
+  // Another song: its own beats belong to it.
+  if (target.audioAssetId !== current.audioAssetId) return { ...target, updatedAt: current.updatedAt };
   return {
     ...target,
     analysis: current.analysis,
     analysisStatus: current.analysisStatus,
     analysisError: current.analysisError,
     analysisJobId: current.analysisJobId,
-    beats: target.audioAssetId === current.audioAssetId && target.beats.length ? target.beats : current.beats,
+    beats: target.beats.length ? target.beats : current.beats,
     updatedAt: current.updatedAt,
   };
 }

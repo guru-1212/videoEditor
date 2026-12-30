@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+/**
+ * The "Beat Steps" template, tapped through in the phone build at phone size: a song → its beats and
+ * part → words → every choice of the look → make → change it on the timeline → export, then the MP4's
+ * length and sound are measured, and that the picture lights up on the beats. Then: own photo as the
+ * ball, own video behind it, a name at the end, wide.
+ *
+ *   npm run build:mobile && node scripts/e2e-steps.mjs      (E2E_HEADED=1 to watch it)
+ *
+ * Makes its own 120 BPM song; STEPS_SONG=file.mp3 uses a real one. Pictures go to samples/e2e/steps-*.png.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+const ffmpeg = createRequire(import.meta.url)("ffmpeg-static");
+const web = path.resolve(process.env.WEB ?? "out-mobile");
+const outDir = path.resolve(process.env.E2E_OUT ?? "samples/e2e");
+mkdirSync(outDir, { recursive: true });
+const tmp = mkdtempSync(path.join(os.tmpdir(), "reel-steps-"));
+
+const ff = (...a) => {
+  const r = spawnSync(ffmpeg, ["-y", "-loglevel", "error", ...a], { maxBuffer: 1 << 28 });
+  if (r.status !== 0) throw new Error(r.stderr.toString());
+  return r.stdout;
+};
+const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"];
+/** 40 s at 120 BPM: soft for 16 s, silent for 3 s, then loud. */
+const SONG = path.join(tmp, "song.wav");
+{
+  const rate = 44100;
+  const x = new Float32Array(rate * 40);
+  for (let i = 0; i < x.length; i++) {
+    const t = i / rate;
+    const b = t % 0.5;
+    const n = Math.floor(t / 0.5);
+    if (t >= 16 && t < 19) continue;
+    const loud = t >= 19 ? 1 : 0.4;
+    x[i] = loud * 0.5 * ((n % 4 === 0 ? 1 : 0.7) * Math.sin(2 * Math.PI * (50 + 90 * Math.exp(-b * 30)) * b) * Math.exp(-b * 9) + (n % 2 ? 0.35 * (Math.random() * 2 - 1) * Math.exp(-b * 22) : 0) + 0.12 * Math.sin(2 * Math.PI * [220, 174.6, 261.6, 196][Math.floor(n / 4) % 4] * t));
+  }
+  writeFileSync(`${SONG}.f32`, Buffer.from(x.buffer));
+  ff("-f", "f32le", "-ar", String(rate), "-ac", "1", "-i", `${SONG}.f32`, SONG);
+}
+const song = process.env.STEPS_SONG ? path.resolve(process.env.STEPS_SONG) : SONG;
+const film = path.join(tmp, "film.mp4");
+ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=4", "-f", "lavfi", "-i", "sine=f=300:d=4", ...x264, "-shortest", film);
+const photo = path.join(tmp, "photo.png");
+ff("-f", "lavfi", "-i", "color=c=0x20ff40:s=600x600", "-frames:v", "1", photo);
+const logo = path.join(tmp, "logo.png");
+ff("-f", "lavfi", "-i", "color=c=white:s=400x400", "-vf", "drawbox=x=60:y=60:w=280:h=70:color=black:t=fill,drawbox=x=165:y=60:w=70:h=280:color=black:t=fill", "-frames:v", "1", logo);
+
+const TYPES = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", json: "application/json", txt: "text/plain", svg: "image/svg+xml", png: "image/png", ico: "image/x-icon", woff2: "font/woff2", ttf: "font/ttf", wasm: "application/wasm" };
+const server = createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, "http://x").pathname).replace(/^\/+/, "");
+  const file = [p, `${p}.html`, `${p}/index.html`, "index.html"].slice(0, p ? 3 : 4).map((f) => path.join(web, f)).find((f) => f.startsWith(web) && existsSync(f) && statSync(f).isFile());
+  if (!file) return res.writeHead(404).end();
+  res.writeHead(200, { "content-type": TYPES[file.split(".").pop()] ?? "application/octet-stream" }).end(readFileSync(file));
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+const step = (m) => console.log(`▶ ${m}`);
+const ok = (cond, m) => {
+  if (!cond) throw new Error(`Failed: ${m}`);
+  console.log(`✔ ${m}`);
+};
+const exe = [process.env.BROWSER_PATH, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => p && existsSync(p));
+const browser = await chromium.launch({ executablePath: exe, headless: !process.env.E2E_HEADED, args: ["--autoplay-policy=no-user-gesture-required"] });
+const page = await browser.newPage({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: true });
+page.setDefaultTimeout(30000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+const shot = async (name) => {
+  await page.screenshot({ path: path.join(outDir, `steps-${name}.png`) });
+  const wide = await page.evaluate(() => [...document.querySelectorAll("[role=dialog]")].some((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollLeft > 0));
+  ok(!wide, `${name}: the step is not wider than the phone`);
+};
+
+const d = page.getByRole("dialog");
+const next = d.locator("[data-wizard-next]");
+/** The newest reel on the device, read from its saved file (after autosave). */
+const saved = async () => {
+  await page.waitForTimeout(2200);
+  return page.evaluate(async () => {
+    const out = [];
+    const walk = async (dir) => {
+      for await (const h of dir.values()) {
+        if (h.kind === "directory") await walk(h);
+        else if (h.name.endsWith(".json")) {
+          const j = JSON.parse(await (await h.getFile()).text());
+          if (j.wizardStep !== undefined && j.clips) out.push(j);
+        }
+      }
+    };
+    await walk(await navigator.storage.getDirectory());
+    return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  });
+};
+const exportReel = async (name) => {
+  await page.getByRole("button", { name: "Export" }).first().click();
+  await d.getByRole("button", { name: /Quick draft/ }).click();
+  const t0 = Date.now();
+  await d.getByRole("button", { name: "Export MP4" }).click();
+  await d.getByText("Export ready · verified").waitFor({ timeout: 180000 });
+  const took = (Date.now() - t0) / 1000;
+  const [dl] = await Promise.all([page.waitForEvent("download"), d.getByText("Download", { exact: true }).click()]);
+  const mp4 = path.join(outDir, name);
+  await dl.saveAs(mp4);
+  await page.keyboard.press("Escape");
+  const n = ff("-i", mp4, "-map", "0:v", "-vf", "scale=8:8", "-pix_fmt", "gray", "-f", "rawvideo", "-").length / 64;
+  /** Brightness (0-255) of a part of the picture at `t`: x, y, w, h in fractions. */
+  const light = (t, x, y, w, h) => ff("-ss", String(t), "-i", mp4, "-frames:v", "1", "-vf", `crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},scale=1:1:flags=area`, "-pix_fmt", "gray", "-f", "rawvideo", "-")[0];
+  const sound = (t) => {
+    const b = ff("-ss", String(t), "-t", "0.3", "-i", mp4, "-ac", "1", "-ar", "16000", "-f", "f32le", "-");
+    const s = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~3)));
+    return Math.sqrt(s.reduce((x, v) => x + v * v, 0) / s.length);
+  };
+  return { mp4, took, seconds: n / 30, light, sound };
+};
+
+const ball = (p) => p.clips.find((c) => c.fx?.kind === "beatSteps");
+const start = async () => {
+  await page.goto(BASE);
+  await page.locator("[data-start-steps]").click();
+  await page.waitForURL(/editor/);
+  await d.locator("[data-wizard-steps]").waitFor();
+};
+const ready = (ms = 90000) => page.waitForFunction(() => !document.querySelector("[data-wizard-next]").disabled, null, { timeout: ms });
+const makeIt = async () => {
+  await ready();
+  await next.click();
+  await d.getByText("Your reel is ready").waitFor({ timeout: 60000 });
+};
+const watch = async () => {
+  await d.getByRole("button", { name: "Watch it" }).click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Space");
+};
+const choose = async (id) => {
+  const b = d.locator(`[data-steps-choice="${id}"]`);
+  await b.scrollIntoViewIfNeeded();
+  await b.tap();
+};
+const tab = (name) => d.locator("[data-steps-look]").getByRole("button", { name, exact: true }).or(d.locator("[data-steps-look]").getByRole("radio", { name, exact: true })).or(d.locator("[data-steps-look]").getByRole("tab", { name, exact: true })).first().tap();
+const pictures = () => page.waitForFunction(() => [...document.querySelectorAll("[data-steps-choice]")].every((b) => b.querySelector("img")), null, { timeout: 30000 });
+
+try {
+  step("Only a song");
+  await start();
+  const names = (await d.locator("[data-wizard-steps] li").allInnerTexts()).map((x) => x.replace(/[^A-Za-z ]/g, "").trim()).join();
+  ok(names.startsWith("Song,Words,Look,Make"), `steps: ${names}`);
+  ok(await next.isDisabled(), "it asks for the song first");
+  await shot("1-song");
+  await d.locator("input[type=file]").first().setInputFiles(song);
+  const t0 = Date.now();
+  await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
+  await ready();
+  ok(true, `beats found in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const landings = async () => Number(await d.locator("[data-steps-landings]").getAttribute("data-steps-landings"));
+  await d.getByRole("radio", { name: "15s" }).or(d.getByRole("button", { name: /^15/ })).first().tap();
+  await page.waitForTimeout(300);
+  const n = await landings();
+  ok(n > 12, `${n} landings in 15 seconds`);
+  await d.locator("[data-steps-song]").scrollIntoViewIfNeeded();
+  await shot("2-part");
+  const box = await d.locator("[data-steps-part]").boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + 20, { steps: 6 });
+  await page.mouse.up();
+  ok((await saved()).style.songStart != null, "dragging the part of the song");
+  await d.getByText("Best part", { exact: true }).tap();
+  await next.click();
+
+  step("Words can be left out");
+  await d.locator("[data-steps-words]").waitFor();
+  await shot("3-words");
+  await next.click();
+
+  step("Every choice of the look");
+  await d.locator("canvas[data-steps-preview=on]").waitFor();
+  await page.waitForTimeout(600);
+  await shot("4-look");
+  for (const l of ["neon", "ice", "night"]) await choose(`look-${l}`);
+  const all = { Ball: ["lightning", "fire", "ice", "disco", "swirl"], Steps: ["neon", "piano", "disc", "laser", "crystal", "glass"], Hits: ["waves", "break", "lightning", "powder", "powder"], Wall: ["brick", "color", "sky", "plain"], End: ["note", "star", "none", "name", "heart"] };
+  const key = { Ball: "ball", Steps: "step", Hits: "hit", Wall: "wall", End: "end" };
+  for (const [name, ids] of Object.entries(all)) {
+    await tab(name);
+    await d.locator(`[data-steps-tab=${{ Ball: "ball", Steps: "steps", Hits: "hits", Wall: "wall", End: "end" }[name]}]`).waitFor();
+    await d.locator(`[data-steps-choice="${key[name]}-${ids[0]}"]`).scrollIntoViewIfNeeded();
+    await pictures();
+    await shot(`5-${name.toLowerCase()}`);
+    for (const id of ids) {
+      await choose(`${key[name]}-${id}`);
+      await page.waitForTimeout(120);
+    }
+    ok(true, `${name}: ${ids.length} choices tapped`);
+  }
+  await tab("End");
+  await choose("end-logo");
+  await d.locator("[data-steps-file=logo]").setInputFiles(logo);
+  await page.waitForTimeout(700);
+  await d.locator("[data-steps-show=end]").tap();
+  await page.waitForTimeout(3200);
+  await shot("6-logo");
+  let p = await saved();
+  ok(p.steps.look.logoGrid?.length > 4 && p.steps.look.ending === "logo", "the logo became steps");
+  await choose("end-heart");
+  await d.locator("[data-steps-surprise]").tap();
+  await choose("look-night");
+  await d.locator("[data-steps-sound]").tap();
+  await page.waitForTimeout(1500);
+  ok(await page.evaluate(() => !!document.querySelector("[data-steps-sound][aria-pressed=true]")), "Hear it");
+  await d.locator("[data-steps-sound]").tap();
+  await d.getByRole("textbox", { name: "Title above the ball" }).fill("Wait for the drop");
+  await makeIt();
+  await shot("7-done");
+  await watch();
+  await shot("8-timeline");
+  p = await saved();
+  const len = ball(p).duration;
+  ok(Math.abs(len - 15) < 0.05 && p.clips.filter((c) => c.type === "audio").length === 1 && p.clips.some((c) => c.text?.content === "Wait for the drop"), `song, ball and title, ${len} s long`);
+
+  step("Change it on the timeline");
+  await page.locator(`[data-clip="${ball(p).id}"]`).tap();
+  await page.waitForTimeout(500);
+  await shot("9-tools");
+  await page.locator("[data-tool=effect], [data-tool=fx], [data-tool=beatfx], [data-tool=look]").first().tap();
+  await page.locator("[data-steps-look]").waitFor({ timeout: 8000 });
+  await pictures();
+  await shot("10-panel");
+  await page.locator('[data-steps-choice="ball-fire"]').tap();
+  let q = await saved();
+  ok(ball(q).fx.steps.ball === "fire" && q.steps.look.ball === "fire", "another ball, in the reel and in its setup");
+  await page.locator('[data-steps-choice="ball-swirl"]').tap();
+  await page.keyboard.press("Escape");
+  q = await saved();
+
+  step("Export");
+  const out = await exportReel("steps-reel.mp4");
+  ok(Math.abs(out.seconds - len) < 0.1, `the MP4 is ${out.seconds.toFixed(2)} s, made in ${out.took.toFixed(1)} s`);
+  const from = q.clips.find((c) => c.type === "audio").sourceIn;
+  const hits = ball(q).fx.steps.song.hits.map((h) => ({ ...h, at: h.t - from })).filter((h) => h.at > 0.4 && h.at < len - 3.6);
+  // The brightness of every picture; a landing makes the next pictures brighter than the ones before it.
+  const px = ff("-i", out.mp4, "-map", "0:v", "-vf", "fps=30,scale=1:1:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-");
+  const jump = (t) => Math.max(px[Math.ceil(t * 30)], px[Math.ceil(t * 30) + 1]) - px[Math.floor(t * 30) - 1];
+  const on = hits.filter((h) => jump(h.at) >= 1).length;
+  ok(on >= hits.length * 0.85, `the picture lights up on ${on} of ${hits.length} beats`);
+  if (!process.env.STEPS_SONG) ok(Math.abs(ball(q).fx.steps.song.drop - 19) < 0.3, `the ball bursts where the song gets loud (${ball(q).fx.steps.song.drop} s)`);
+  ok(out.sound(hits[2].at) > 0.02, "the song is heard");
+  const grab = [0.02, hits[4].at + 0.06, hits[9].at + 0.2, (ball(q).fx.steps.song.drop ?? from + 7) - from + 0.15, len - 2.2, len - 0.9];
+  grab.forEach((t, i) => ff("-ss", String(t), "-i", out.mp4, "-frames:v", "1", "-vf", "scale=300:-1", path.join(tmp, `f${i}.png`)));
+  ff(...grab.flatMap((_, i) => ["-i", path.join(tmp, `f${i}.png`)]), "-filter_complex", `hstack=inputs=${grab.length}`, path.join(outDir, "steps-11-frames.png"));
+
+  step("Own photo as the ball, own video behind, a name, wide");
+  await start();
+  ok(!(await saved())?.audioAssetId, "a new reel starts without the last song");
+  await d.locator("input[type=file]").first().setInputFiles(song);
+  await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
+  await ready();
+  await next.click();
+  await next.click();
+  await d.locator("canvas[data-steps-preview=on]").waitFor();
+  await choose("ball-photo");
+  await d.locator("[data-steps-file=photo]").setInputFiles(photo);
+  await d.getByText("Another photo or logo").waitFor({ timeout: 60000 });
+  await tab("Wall");
+  await choose("wall-video");
+  await d.locator("[data-steps-tab=wall] input[type=file]").first().setInputFiles(film);
+  await page.waitForFunction(() => /film\.mp4/.test(document.querySelector("[data-steps-tab=wall] ul")?.textContent ?? ""), null, { timeout: 60000 });
+  await tab("End");
+  await choose("end-name");
+  await d.getByRole("textbox", { name: "Name at the end" }).fill("साई");
+  await page.waitForTimeout(3000);
+  await shot("12-own");
+  await d.getByRole("button", { name: "YouTube", exact: true }).or(d.getByRole("radio", { name: "YouTube", exact: true })).first().tap();
+  await makeIt();
+  await watch();
+  const w = await saved();
+  ok(w.clips.filter((c) => c.type === "media").length >= 1 && w.clips.filter((c) => c.type === "media").every((c) => c.volume === 0) && ball(w).assetId && w.settings.aspectRatio === "16:9", "own video without its sound, own ball, wide");
+  const wide = await exportReel("steps-wide.mp4");
+  const at = 4.3;
+  const rgb = ff("-ss", String(at), "-i", wide.mp4, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-");
+  let green = 0;
+  for (let i = 0; i < rgb.length; i += 3) if (rgb[i + 1] > 170 && rgb[i] < 120 && rgb[i + 2] < 130) green++;
+  ok(green > 60, `the photo is on the ball in the MP4 (${green} green dots)`);
+  [1.5, at, wide.seconds - 1].forEach((t, i) => ff("-ss", String(t), "-i", wide.mp4, "-frames:v", "1", "-vf", "scale=640:-1", path.join(tmp, `w${i}.png`)));
+  ff(...[0, 1, 2].flatMap((i) => ["-i", path.join(tmp, `w${i}.png`)]), "-filter_complex", "vstack=inputs=3", path.join(outDir, "steps-13-wide.png"));
+
+  if (errors.length) throw new Error(`Page errors:\n${errors.join("\n")}`);
+  console.log(`\nPassed. Pictures: ${outDir}`);
+} catch (e) {
+  console.error(`\n${e.message}`);
+  if (errors.length) console.error(errors.join("\n"));
+  await shot("failure").catch(() => {});
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  server.close();
+  rmSync(tmp, { recursive: true, force: true });
+}
