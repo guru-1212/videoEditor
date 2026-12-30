@@ -34,6 +34,7 @@ import { fileUrl } from "@/lib/client/api";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { keyframeTimes, sourceTimeAt } from "@/lib/engine/keyframes";
+import { LEVEL_HOP, levelAt } from "@/lib/engine/ai-talk";
 import { FX_KINDS } from "@/lib/engine/labels";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { baseBeatId, moveClip, snap, snapPoints, songPlacements, songTimeAt, swapContent, timelineBeats, timelineEnd, type TimelineBeat } from "@/lib/engine/timeline-ops";
@@ -87,7 +88,7 @@ const trackH = (id: string, phone: boolean) => (phone ? TRACK_H_PHONE : TRACK_H)
 /** Which effect row a clip (or row id) belongs to: colour layers, lights and beat effects each keep their own. */
 function fxHome(x: Clip | string): string {
   if (typeof x === "string") return x === TRACK_IDS.grade || x === TRACK_IDS.light ? x : TRACK_IDS.fx;
-  return x.fx?.kind === "adjust" ? TRACK_IDS.grade : x.fx?.kind === "light" ? TRACK_IDS.light : TRACK_IDS.fx;
+  return x.fx?.kind === "adjust" ? TRACK_IDS.grade : x.fx?.kind === "light" || x.fx?.kind === "aiTalk" ? TRACK_IDS.light : TRACK_IDS.fx;
 }
 
 const SECTION_COLORS: Record<string, string> = {
@@ -1363,7 +1364,7 @@ const ClipView = memo(function ClipView({
 }) {
   const x = clip.start * zoom;
   const w = Math.max(3, clip.duration * zoom);
-  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : clip.fx?.kind === "light" ? "light" : "fx") : clip.type;
+  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : clip.fx?.kind === "light" || clip.fx?.kind === "aiTalk" ? "light" : "fx") : clip.type;
   const st = CLIP_STYLE[kind] ?? CLIP_STYLE.fx;
   const missing = (clip.type === "media" || clip.type === "audio") && !asset;
   const tr = clip.transitionIn && clip.transitionIn.type !== "cut" ? clip.transitionIn : null;
@@ -1379,6 +1380,7 @@ const ClipView = memo(function ClipView({
         : (clip.label ?? asset?.name);
   const kfs = selected && clip.type !== "audio" ? keyframeTimes(clip.keyframes) : [];
   const editable = !clip.locked && !trackLocked;
+  const level = useEditor((s) => (clip.type === "audio" ? s.project?.talk?.voices.find((v) => v.assetId === clip.assetId)?.level : undefined));
 
   return (
     <div
@@ -1404,7 +1406,7 @@ const ClipView = memo(function ClipView({
       }}
     >
       {clip.type === "media" && asset && h > 34 && <Thumbs asset={asset} clip={clip} zoom={zoom} h={h - 8} />}
-      {clip.type === "audio" && asset?.files.waveform && <Waveform asset={asset} clip={clip} zoom={zoom} h={h - 8} />}
+      {clip.type === "audio" && asset && (asset.files.waveform || level) && <Waveform asset={asset} level={level} clip={clip} zoom={zoom} h={h - 8} />}
       <div className="relative flex h-full items-start gap-1 px-1.5 pt-0.5">
         {clip.locked && <Lock size={9} className="mt-[2px] shrink-0 text-beat" />}
         {w > 26 && <span className="truncate font-medium drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">{missing ? "Missing media" : label}</span>}
@@ -1609,16 +1611,18 @@ function loadWave(key: string) {
   return p;
 }
 
-function Waveform({ asset, clip, zoom, h }: { asset: Asset; clip: Clip; zoom: number; h: number }) {
+/** `level`: how loud a recording of an "AI Talk" reel is (it has no wave file of its own). */
+function Waveform({ asset, level, clip, zoom, h }: { asset: Asset; level?: string; clip: Clip; zoom: number; h: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [wave, setWave] = useState<{ peaks: number[]; peaksPerSecond: number } | null>(null);
   useEffect(() => {
     let alive = true;
-    void loadWave(asset.files.waveform!).then((w) => alive && setWave(w));
+    const from = asset.files.waveform ? loadWave(asset.files.waveform) : Promise.resolve({ peaks: Array.from(level ?? "", (_, i) => levelAt({ level: level! }, i * LEVEL_HOP)), peaksPerSecond: 1 / LEVEL_HOP });
+    void from.then((w) => alive && setWave(w));
     return () => {
       alive = false;
     };
-  }, [asset.files.waveform]);
+  }, [asset.files.waveform, level]);
   const w = Math.min(16000, Math.max(2, Math.round(clip.duration * zoom)));
   useEffect(() => {
     const c = ref.current;

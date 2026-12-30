@@ -151,7 +151,7 @@ interface EditorActions {
   notify(text: string, kind?: Notice["kind"]): void;
 
   refreshAssets(ids?: string[]): Promise<void>;
-  upload(files: File[], opts?: { asMusic?: boolean; addToProject?: boolean; folder?: string | null }): Promise<Asset[]>;
+  upload(files: File[], opts?: { asMusic?: boolean; /** Keep only the sound of a picked video, without making it the song. */ soundOnly?: boolean; addToProject?: boolean; folder?: string | null }): Promise<Asset[]>;
   addMedia(ids: string[]): void;
   setMusic(asset: Asset): void;
   analyze(): Promise<void>;
@@ -510,8 +510,8 @@ export const useEditor = create<Editor>()((set, get) => {
     async upload(files, opts = {}) {
       // In the order the files were picked (they finish in any order), so the media list keeps it.
       const finished: (Asset | undefined)[] = [];
-      if (opts.asMusic && files.some(isVideoFile)) {
-        // A video picked as music: its sound becomes the song.
+      if ((opts.asMusic || opts.soundOnly) && files.some(isVideoFile)) {
+        // A video picked as music (or as a recording): only its sound is used.
         get().notify("Taking the sound out of the video…");
         const out: File[] = [];
         for (const f of files) {
@@ -549,7 +549,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const visual = done.filter((a) => a.kind !== "audio");
       if (opts.addToProject !== false && visual.length) get().addMedia(visual.map((a) => a.id));
       const audio = done.find((a) => a.kind === "audio");
-      if (audio && (opts.asMusic || !get().project?.audioAssetId)) get().setMusic(audio);
+      if (audio && !opts.soundOnly && (opts.asMusic || !get().project?.audioAssetId)) get().setMusic(audio);
       return done;
     },
 

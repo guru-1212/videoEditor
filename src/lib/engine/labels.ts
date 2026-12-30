@@ -13,10 +13,11 @@ export const FX_KINDS: Record<FxKind, { label: string; description: string; beat
   letterbox: { label: "Letterbox", description: "Cinematic bars slide in", beat: false },
   adjust: { label: "Adjustment layer", description: "Colour look applied to everything below", beat: false },
   light: { label: "Light", description: "Cinematic light, neon or atmosphere over the picture", beat: false },
+  aiTalk: { label: "Talking ball", description: "A ball of energy that grows and sparks with the voices", beat: false },
 };
 
 /** Beat effects a beat-effect layer can be switched to (lights and colour layers have their own panels). */
-export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light" && k !== "blur");
+export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light" && k !== "blur" && k !== "aiTalk");
 
 export const FX_KIND_IDS = Object.keys(FX_KINDS) as FxKind[];
 

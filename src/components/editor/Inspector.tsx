@@ -11,6 +11,7 @@ import { EASING_LABELS } from "@/lib/engine/easing";
 import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
+import { TalkLookControls } from "./TalkSteps";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
 import type { AtmosKind, AtmosSpec, ChromaSpec, CutoutBg, CutoutSpec, LightBlend, LightKind, LightSpec } from "@/lib/engine/types";
@@ -1135,6 +1136,29 @@ export function FxPanel({ clips }: ForClips) {
   const mixed = (get: (x: FxSpec) => unknown) => differ(clips, (c) => get(c.fx!));
   const set = (fn: (x: NonNullable<Draft<Clip>["fx"]>) => void) => patch(clips, (c) => c.fx && fn(c.fx));
   if (fx.kind === "light") return <LightPanel clips={clips} />;
+  if (fx.kind === "aiTalk")
+    return (
+      <>
+        <Section title="Talking ball">
+          <p className="-mt-1 text-[11px] text-faint">{FX_KINDS.aiTalk.description}</p>
+          <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
+          <ClipSlider label="Lightning and sparks" value={fx.intensity} mixed={mixed((x) => x.intensity)} min={0} max={1.5} step={0.01} defaultValue={1} format={pct} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
+          {fx.talk && <TalkLookControls look={fx.talk} />}
+          <Button
+            size="sm"
+            onClick={() => {
+              S().update((d) => void (d.wizardStep = 24), { history: false });
+              S().set({ wizardOpen: true });
+            }}
+          >
+            Change who talks when
+          </Button>
+        </Section>
+        <Section title="Timing">
+          <TimingFields clips={clips} />
+        </Section>
+      </>
+    );
   return (
     <>
       <Section title={mixed((x) => x.kind) ? "Different effects" : FX_KINDS[fx.kind].label}>

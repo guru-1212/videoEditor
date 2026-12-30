@@ -12,6 +12,7 @@
  * Every decision comes from a seeded RNG, so a seed reproduces the same edit, and
  * independent streams keep regenerating one aspect from disturbing the others.
  */
+import { generateTalk } from "./ai-talk";
 import { challengePlan, EXERCISE_SECONDS, generateAsk, withSuggestedCuts } from "./ask";
 import { challengeVideo, CLOSEUP_SECONDS } from "./challenge";
 import { applyFrames, cutView, suggestCut } from "./cuts";
@@ -1732,6 +1733,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       adjust: 0,
       letterbox: 0,
       light: 0,
+      aiTalk: 0,
     };
     const d = r3(len[kind]);
     if (!d || t + d > ctx.duration || busy(t, t + d)) return false;
@@ -2036,6 +2038,7 @@ function musicClip(ctx: Ctx): Clip | null {
 const isGenerated = (c: Clip) => !!c.gen;
 
 export function generateReel(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
+  if (project.talk) return generateTalk(project, assets, opts);
   if (!project.ask) return generateCut(project, assets, opts);
   const p = { ...project, media: askMedia(project, assets) };
   return generateAsk(p, assets, opts, mediaPool(p, assets), generateCut);

@@ -18,6 +18,31 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.59",
+    title: "New template: AI Talk (two AIs and a ball that sparks with their voices)",
+    items: [
+      {
+        id: "59-ai-talk",
+        title: "New template: AI Talk",
+        what: "Add a recording of two AIs talking, in any language. The picture stays still and the ball between them grows and sparks with the voices. The AI who talks lights up and the other goes dim. Your title is at the top, and the lower part is free for captions. Nothing is cut.",
+        test: [
+          "Home › AI Talk: add your recording (sound or video).",
+          "Who talks: play it and check the two colours. Tap a block to change who talks in it, or tap an AI’s button when it starts.",
+          "Look: type the title and pick colours. The preview changes at once.",
+          "Make reel, watch it, and export.",
+        ],
+        help: "ai-talk",
+      },
+      {
+        id: "59-ai-talk-look",
+        title: "Your own colours and picture",
+        what: "Three colours for each video: AI 1, the ball and AI 2. Use your own picture (one with both AIs, or one per AI), and move or resize the ball. The next AI Talk reel starts with your last colours.",
+        test: ["Look step: tap another colour set, then change one colour yourself.", "Tap “Use my own picture” and pick one or two photos.", "After making the reel: tap “Talking ball” on the timeline and change its size."],
+        help: "ai-talk",
+      },
+    ],
+  },
+  {
     version: "1.0.58",
     title: "New template: Simple (whole video, no cuts)",
     items: [

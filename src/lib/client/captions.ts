@@ -6,6 +6,7 @@
  * model that understands Hindi, Telugu and other languages well) download once from public CDNs and
  * are kept in the browser cache; the audio never leaves the phone. Gives each word with its time.
  */
+import { hearVoice, type HeardVoice } from "@/lib/engine/ai-talk";
 import { sourceSpan, sourceTimeAt } from "@/lib/engine/keyframes";
 import { spreadWords, type HeardWord } from "@/lib/engine/captions";
 import { talkParts } from "@/lib/engine/talk";
@@ -277,6 +278,13 @@ function audioOf(asset: Asset, voice = false, from = asset.files.original): Prom
   p.catch(() => decoded.delete(k));
   decoded.set(k, p);
   return p;
+}
+
+/** Listen to a recording of an "AI Talk" reel: how loud it is and who talks when. */
+export async function hearRecording(asset: Asset): Promise<HeardVoice> {
+  const samples = await audioOf(asset, false, asset.files.original);
+  decoded.delete(asset.id);
+  return hearVoice(samples, RATE);
 }
 
 /** Where someone talks in a video, in its own seconds. Needs no speech model: it only listens for loudness. */

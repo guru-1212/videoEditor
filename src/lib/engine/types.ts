@@ -243,7 +243,7 @@ export interface ClipEffect {
 
 /** Effects placed on the FX track (they affect everything below them). */
 /** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =
@@ -318,6 +318,57 @@ export interface FxSpec {
   letterbox?: number;
   /** "buildUp": what grows over the block (default both). */
   build?: "both" | "shake" | "zoom";
+  /** "aiTalk": the ball that follows the voices (see ai-talk.ts). */
+  talk?: AiTalkLook & { voices: AiTalkVoice[] };
+}
+
+/** Which AI talks: "a" is the one on the left, "b" the one on the right. */
+export type AiSide = "a" | "b";
+
+/** How an "AI Talk" reel looks. Positions are fractions of the frame (0,0 = top left). */
+export interface AiTalkLook {
+  colorA: string;
+  colorB: string;
+  colorBall: string;
+  /** Centre of the ball. */
+  x: number;
+  y: number;
+  /** Radius of the ball, as a fraction of the frame's shorter side. */
+  size: number;
+  /** Paint the two sides of the picture in colorA and colorB. */
+  recolor: boolean;
+  /** The picture's own two colours: a side whose colour is still this one keeps its picture as it is. */
+  own?: [string, string] | null;
+  /** Hide what the picture itself shows where the ball is. */
+  cover: boolean;
+}
+
+/** A recording of the talk, listened to once: how loud it is and who talks when. */
+export interface AiTalkVoice {
+  assetId: string;
+  /** Who is heard in it. "both": `parts` says who talks when. */
+  who: AiSide | "both";
+  /** How loud the voice is, one letter per 0.04 s (see encodeLevels). */
+  level: string;
+  /** The talking parts, in the recording's seconds. */
+  parts: { s: number; e: number; who: AiSide }[];
+}
+
+/** The setup of an "AI Talk" reel. */
+export interface AiTalkSetup {
+  /** In playing order. */
+  voices: AiTalkVoice[];
+  /** Two recordings of the same talk, one per AI: they play at the same time instead of one after the other. */
+  together: boolean;
+  /** The still picture, made for the reel's shape (`shape`). */
+  picture: string | null;
+  shape?: AspectRatio;
+  /** The user's own picture files it was made from (none = the picture that comes with the template). */
+  sources: string[];
+  /** Small line above the title. */
+  line: string;
+  title: string;
+  look: AiTalkLook;
 }
 
 /** How text enters. "smallZoom": starts tiny and slowly grows (the "small text zoom" reel trend). */
@@ -1047,6 +1098,8 @@ export interface Project {
   lyrics?: SongLyrics | null;
   /** Set for an "Ask ChatGPT" reel. */
   ask?: AskSetup | null;
+  /** Set for an "AI Talk" reel. */
+  talk?: AiTalkSetup | null;
   generation: GenerationInfo | null;
   exportSettings: ExportSettings;
   versions: ProjectVersion[];

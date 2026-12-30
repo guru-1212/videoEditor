@@ -4,6 +4,7 @@
  * It is the single source of truth for what a reel looks like: the browser preview and the
  * export worker both call `renderFrame`, so exports match the preview exactly.
  */
+import { renderTalk } from "./ai-talk-draw";
 import { drawSurface, releaseSide, resetCtx, rgbSplit, sideSurface, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
 import { ease } from "./easing";
 import { fontStack } from "./fonts";
@@ -129,7 +130,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
     if (!list?.length) continue;
     if (track.kind === "video") renderVideoTrack(target, list, t, env, frame);
     else if (track.kind === "fx") {
-      for (const c of list) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame);
+      for (const c of list) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     } else if (track.kind === "text") {
       // Text behind the person: the person (from the picture so far) is drawn again over it.
       let front: Surface | null | undefined;
@@ -666,11 +667,16 @@ function snapshot(target: Surface, env: RenderEnv): Surface {
   return copy;
 }
 
-export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, frame: number) {
+/** `clips`: the whole timeline, for effects that follow its sound. */
+export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, frame: number, clips: Clip[] = []) {
   const fx = clip.fx;
   if (!fx || fx.off) return;
   if (fx.kind === "light") {
     renderLight(target, clip, t, env);
+    return;
+  }
+  if (fx.kind === "aiTalk") {
+    renderTalk(target, clip, t, env, clips);
     return;
   }
   const { ctx, width: W, height: H } = target;

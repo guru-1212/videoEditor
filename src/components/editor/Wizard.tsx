@@ -33,6 +33,8 @@ import { LOOKS } from "@/lib/engine/looks";
 import { rememberAsk } from "@/lib/client/ask-prefs";
 import { challengeVideo } from "@/lib/engine/challenge";
 import { StepChallenge, StepCount, StepReaction } from "./ChallengeSteps";
+import { StepTalkLook, StepVoices, StepWhoTalks, useTalkBusy } from "./TalkSteps";
+import { rememberTalk } from "@/lib/client/talk-prefs";
 import { validCut } from "@/lib/engine/cuts";
 import type { Asset, Project } from "@/lib/engine/types";
 import { StepChat, StepClips, StepList, StepSongLook } from "./AskSteps";
@@ -59,7 +61,8 @@ let straightToTimeline = false;
  */
 type StepName =
   | "Name" | "Music" | "Beats" | "Media" | "Cut" | "Order" | "Steady" | "Filter" | "Beat FX" | "Style" | "Text" | "Details" | "Words" | "Generate" | "Done"
-  | "Chat" | "List" | "Clips" | "Song & look" | "Challenge" | "Count" | "Reaction";
+  | "Chat" | "List" | "Clips" | "Song & look" | "Challenge" | "Count" | "Reaction"
+  | "Voices" | "Who talks" | "Look";
 type Step = { id: number; name: StepName; label?: string };
 /** The normal way: four steps. "Done" is the end of "Make" (it has no number of its own). */
 const STEPS: Step[] = [
@@ -77,8 +80,17 @@ const SIMPLE_STEPS: Step[] = [
   { id: 6, name: "Generate", label: "Make" },
   { id: 7, name: "Done" },
 ];
-type Flow = Pick<Project, "ask" | "style">;
-const isSimple = (p: Flow) => !p.ask && keepsWhole(p.style);
+/** An "AI Talk" reel. "Who talks" only for a recording with both voices in it. */
+const TALK_STEPS: Step[] = [
+  { id: 23, name: "Voices" },
+  { id: 24, name: "Who talks" },
+  { id: 25, name: "Look" },
+  { id: 6, name: "Generate", label: "Make" },
+  { id: 7, name: "Done" },
+];
+const TALK_STEPS_KNOWN = TALK_STEPS.filter((s) => s.name !== "Who talks");
+type Flow = Pick<Project, "ask" | "talk" | "style">;
+const isSimple = (p: Flow) => !p.ask && !p.talk && keepsWhole(p.style);
 
 /** Everything else is optional: a page opened from "More options" in the step it belongs to. */
 type Extra = Step & { of: "Media" | "Music" | "Style"; label: string; icon: React.ReactNode };
@@ -94,7 +106,7 @@ const EXTRAS: Extra[] = [
   { id: 8, name: "Text", of: "Style", label: "Text on the reel", icon: <Type size={16} /> },
   { id: 5, name: "Details", of: "Style", label: "Length and feel", icon: <SlidersHorizontal size={16} /> },
 ];
-const extraOf = (p: Flow & Pick<Project, "wizardStep">) => (p.ask || flowOf(p).some((s) => s.id === p.wizardStep) ? undefined : EXTRAS.find((e) => e.id === p.wizardStep));
+const extraOf = (p: Flow & Pick<Project, "wizardStep">) => (p.ask || p.talk || flowOf(p).some((s) => s.id === p.wizardStep) ? undefined : EXTRAS.find((e) => e.id === p.wizardStep));
 /** The step whose "More options" has the pages of `of`: "Simple" has Text where the others have Style. */
 const homeOf = (p: Flow, of: Extra["of"]): StepName => (of === "Style" && isSimple(p) ? "Text" : of);
 /** "More options" stays open while going in and out of its pages. */
@@ -124,7 +136,7 @@ const CHALLENGE_STEPS: Step[] = [
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Flow) => (p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
+const flowOf = (p: Flow) => (p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const extra = extraOf(p);
@@ -150,7 +162,7 @@ export function Wizard() {
   const setStep = (n: number) => go(flow[Math.max(0, Math.min(flow.length - 1, n))]);
   const numbered = project.ask ? flow : flow.filter((s) => s.name !== "Done");
   const simple = isSimple(project);
-  useLongVideoPlaysOn(open && !simple && step < at("Generate"));
+  useLongVideoPlaysOn(open && !simple && !project.talk && step < at("Generate"));
   const close = () => S().set({ wizardOpen: false });
 
   return (
@@ -203,6 +215,9 @@ export function Wizard() {
             {cur === "Count" && <StepCount />}
             {cur === "Reaction" && <StepReaction />}
             {cur === "Clips" && <StepClips />}
+            {cur === "Voices" && <StepVoices />}
+            {cur === "Who talks" && <StepWhoTalks />}
+            {cur === "Look" && <StepTalkLook />}
             {cur === "Song & look" && <StepSongLook />}
             {cur === "Cut" && <StepCut />}
             {cur === "Order" && <StepOrder />}
@@ -217,6 +232,7 @@ export function Wizard() {
               <StepGenerate
                 onDone={() => {
                   if (S().project?.ask) rememberAsk(S().project!);
+                  rememberTalk(S().project!);
                   setStep(at("Done"));
                   if (straightToTimeline) {
                     straightToTimeline = false;
@@ -240,6 +256,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   const assets = useEditor((s) => s.assets);
   const readyMedia = project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
   const processing = project.media.some((m) => assets[m.assetId]?.status === "processing");
+  const talkBusy = useTalkBusy();
   const at = indexIn(project);
   const extra = extraOf(project);
   const cur = extra?.name ?? flowOf(project)[step].name;
@@ -272,6 +289,15 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   if (cur === "Count") hint = project.ask?.challenge?.result === "fail" ? "Result: failed" : "Result: passed";
   if (cur === "Cut" && videos > 1) hint = `Video ${cutAt + 1} of ${videos}`;
   if (cur === "Song & look" && !project.audioAssetId) hint = "No song: the clips change on a steady beat";
+  const voicesReady = !!project.talk?.voices.length && !talkBusy.listening.length;
+  if (cur === "Voices" && !voicesReady) {
+    canNext = false;
+    hint = talkBusy.listening.length ? "Listening…" : "Add the recording first";
+  }
+  if (cur === "Look" && (!voicesReady || talkBusy.picture || !project.talk?.picture || !assets[project.talk.picture] || project.talk.shape !== project.settings.aspectRatio)) {
+    canNext = false;
+    hint = voicesReady ? "Making the picture…" : "Add the recording first";
+  }
   if (step >= at("Generate")) return null;
   // A page of "More options" goes back to the step it was opened from.
   const next = () => {
@@ -315,7 +341,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
         </Button>
       )}
       <Button variant="primary" disabled={!canNext} onClick={next} data-wizard-next>
-        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" || cur === "Text" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
+        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" || cur === "Text" || cur === "Look" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
       </Button>
     </div>
   );
@@ -1002,7 +1028,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
   const project = useEditor((s) => s.project)!;
   const [phase, setPhase] = useState(0);
   const [failed, setFailed] = useState(false);
-  const phases = isSimple(project) ? ["Laying out your video", "Reading the song’s beats", "Adding beat effects", "Adding your text"] : ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
+  const phases = project.talk ? ["Placing your recording", "Placing the picture", "Teaching the ball to listen", "Adding your title"] : isSimple(project) ? ["Laying out your video", "Reading the song’s beats", "Adding beat effects", "Adding your text"] : ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
   useEffect(() => {
     if (project.analysisStatus === "pending") return;
     let i = 0;
@@ -1024,7 +1050,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
       {failed ? (
         <>
           <p className="text-sm text-bad">Generation failed — see the message in the corner. Check that media finished processing.</p>
-          <Button onClick={() => S().update((d) => void (d.wizardStep = d.ask ? 17 : 3), { history: false })}>Back to media</Button>
+          <Button onClick={() => S().update((d) => void (d.wizardStep = d.talk ? 23 : d.ask ? 17 : 3), { history: false })}>Back to media</Button>
         </>
       ) : project.analysisStatus === "pending" ? (
         <>
@@ -1063,7 +1089,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : isSimple(project) ? `Nothing was cut · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && !isSimple(project) && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
+          {project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : project.talk || isSimple(project) ? `Nothing was cut · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && !project.talk && !isSimple(project) && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
@@ -1095,9 +1121,11 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
         </Button>
       </div>
       <ul className="mt-2 max-w-md space-y-1.5 text-left text-xs text-muted">
+        {project.talk && <li>• Captions: Text › add your words, or put your captions in with another app after the export. The lower part is kept free for them.</li>}
+        {project.talk && <li>• Colours and ball: tap “Talking ball” on the timeline.</li>}
         {isSimple(project) && <li>• To cut: stop the white line where you want it, tap the video, then Split.</li>}
         <li>• Everything is editable: drag clips, trim, swap shots, change any transition or keyframe.</li>
-        <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>
+        {!project.talk && <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>}
         <li>• Every previous edit is kept in Versions.</li>
       </ul>
     </div>
