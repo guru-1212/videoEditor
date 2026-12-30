@@ -39,7 +39,7 @@ import { matchReferenceSound, type SoundMatch } from "./reference";
 import { hasSubjects, lookOf, subjectFocus } from "./shot-look";
 import { matchShots, type MatchPick } from "./shot-match";
 import { averageTone, toneMatch, toneOfScore } from "./tone";
-import { autoStyle, findStyle, fitToTempo, resolveStyle, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
+import { autoStyle, findStyle, fitToTempo, resolveStyle, styleOf, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { lyricClips } from "./lyrics";
 import { TRANSITIONS } from "./transitions";
@@ -74,6 +74,8 @@ export interface GenerateOptions {
   /** Clip ids for mode "clips". */
   clipIds?: string[];
   reroll?: { media: boolean; motion: boolean; transition: boolean };
+  /** "Simple" template: lay the videos out again instead of keeping the clips as the user cut them. */
+  fresh?: boolean;
 }
 
 export interface GenerateResult {
@@ -204,11 +206,17 @@ export function mediaUses(project: Project, pool: Asset[]): { uses: Map<string, 
  * The part of the song a full Generate uses: the reference's part for a template copied from a
  * reel with this song, as long as the videos for "Continue video", otherwise the reel length.
  */
-function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, same: SoundMatch | null): { start: number; end: number } {
+function fullSongWindow(project: Project, pool: Asset[], style: StylePreset, same: SoundMatch | null, wholeSecs = continueLength(pool, style)): { start: number; end: number } {
   const a = project.analysis!;
   if (same && project.style.songStart == null) {
     // The part of the song the reference used.
     return { start: r3(clamp(same.offset, 0, Math.max(0, a.duration - 1))), end: r3(Math.min(a.duration, same.offset + style.cues!.duration)) };
+  }
+  // "Simple": the videos decide the length, to the end (no snapping to a beat).
+  if (style.whole) {
+    const len = wholeSecs;
+    const { start } = chooseSongWindow({ ...project, style: { ...project.style, reelLength: Math.max(1, len) } });
+    return { start, end: r3(Math.min(a.duration, start + len)) };
   }
   // "Continue video": as much song as the videos last (all of it at most: the song plays once).
   const cont = project.style.orderMode === "continue" ? continueLength(pool, style) : 0;
@@ -299,7 +307,12 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
   const styleId: StyleId = opts.styleId === "auto" ? autoStyle(bpm, meanE, opts.seed) : opts.styleId;
   // A reference template counts in the song's beats, in half or double time when the tempos differ a lot.
-  const style = fitToTempo(resolveStyle(styleId, opts.seed, project.style.custom), bpm);
+  // New motion or transitions asked for by hand on "Simple" clips: it has none of its own to pick from.
+  const asked = opts.mode === "clips" && styleOf(styleId, project.style.custom).whole;
+  const style = fitToTempo(resolveStyle(asked ? "trending" : styleId, opts.seed, project.style.custom), bpm);
+  // "Simple": how long the reel is. Clips already on the timeline (with the cuts made by hand) stay.
+  const row = rowEnd(project);
+  const wholeSecs = opts.mode !== "full" && row ? row : keepsRow(project, styleId, opts) ? row + continueLength(notOnRow(project, pool), style) : continueLength(pool, style);
   // The reference's own song: copy its edit at the same moments of the song.
   const same = hasMusic && style.exact && style.cues ? matchReferenceSound(style.cues, a!) : null;
 
@@ -312,7 +325,7 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
       songStart = project.generation.songStart;
       songEnd = project.generation.songEnd;
     } else {
-      const w = fullSongWindow(project, pool, style, same);
+      const w = fullSongWindow(project, pool, style, same, wholeSecs);
       songStart = w.start;
       songEnd = w.end;
     }
@@ -320,16 +333,23 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
     if (!project.beats.length) warnings.push("No beats were detected; using an even grid.");
   } else {
     const len =
-      project.style.orderMode === "continue"
+      style.whole
+        ? r3(wholeSecs)
+        : project.style.orderMode === "continue"
         ? Math.round(clamp(continueLength(pool, style), 2, 600))
         : typeof project.style.reelLength === "number"
           ? project.style.reelLength
           : Math.round(clamp(pool.length * 1.8, 6, 60));
     songEnd = len;
     markers = syntheticBeats(len, 120);
-    warnings.push("No music: using a 120 BPM grid.");
+    warnings.push(style.whole ? "No song: your video keeps its own sound, without beat effects." : "No music: using a 120 BPM grid.");
   }
-  const duration = r3(songEnd - songStart);
+  let duration = r3(songEnd - songStart);
+  if (style.whole) {
+    // The videos run on when the song is shorter.
+    duration = r3(wholeSecs);
+    if (hasMusic && opts.mode === "full" && duration > songEnd - songStart + 0.5) warnings.push("The song is shorter than your video: the last part has no music.");
+  }
 
   const beats: TBeat[] = markers
     .filter((m) => m.time >= songStart - 1e-3 && m.time <= songEnd + 1e-3)
@@ -911,6 +931,34 @@ export function planContinueGap(ctx: Ctx, a: number, b: number, rng: Rng, st: Co
   return { cuts, media, timings };
 }
 
+const onRow = (project: Project) => project.clips.filter((c) => c.trackId === TRACK_IDS.main);
+const rowEnd = (project: Project) => Math.max(0, ...onRow(project).map((c) => c.start + c.duration));
+/** Media of the reel that has no clip on the timeline yet. */
+const notOnRow = (project: Project, pool: Asset[]) => pool.filter((a) => !onRow(project).some((c) => c.assetId === a.id));
+/** Making a "Simple" reel again keeps the clips as the user cut them; only the guided setup starts over. */
+const keepsRow = (project: Project, styleId: StyleId, opts: GenerateOptions) =>
+  opts.mode === "full" && !opts.fresh && !!styleOf(styleId, project.style.custom).whole && project.generation?.styleId === styleId && onRow(project).length > 0;
+
+/** "Simple": every video from its first to its last second in one piece, then the next one. */
+function planWhole(ctx: Ctx, a: number, b: number, st: ContinueState): { cuts: number[]; media: Asset[]; timings: { sourceIn: number; speed: number }[] } {
+  const plan = { cuts: [r3(a)], media: [] as Asset[], timings: [] as { sourceIn: number; speed: number }[] };
+  for (let pos = a; st.item < ctx.pool.length && b - pos > 0.02; ) {
+    const asset = ctx.pool[st.item];
+    const left = continueLength([asset], ctx.style) - st.done;
+    const len = Math.min(left, b - pos);
+    plan.media.push(asset);
+    plan.timings.push({ sourceIn: asset.kind === "video" ? r3(st.done) : 0, speed: 1 });
+    pos += len;
+    plan.cuts.push(r3(pos));
+    if (len < left - 0.02) st.done += len;
+    else {
+      st.item++;
+      st.done = 0;
+    }
+  }
+  return plan;
+}
+
 /**
  * Where a video that plays in one piece ends: a downbeat (else the strongest beat) in the last
  * 0.6 s of its footage, so the next one comes in on a hit and hardly any of the cut is lost.
@@ -1129,6 +1177,7 @@ function chooseTransition(
   copied?: RefShot,
 ): TransitionSpec | null {
   const { style } = ctx;
+  if (style.whole) return null;
   if (!prev) {
     // Gentle fade-in from black for calm styles.
     if (style.transitionRate >= 0.55 && slot.energy < 0.6 && rng.chance(0.6)) {
@@ -1209,6 +1258,7 @@ const ROTATING: MotionPreset[] = ["rotateCW", "rotateCCW", "tilt", "perspective"
 
 function chooseMotion(ctx: Ctx, rng: Rng, slot: Slot, asset: Asset, fit: FitMode, prev: MotionPreset | undefined): MotionPreset {
   const { style } = ctx;
+  if (style.whole) return "none";
   const dur = slot.end - slot.start;
   const isVideo = asset.kind === "video";
   const ar = assetAR(asset);
@@ -1499,7 +1549,8 @@ function buildMainClips(
       duration: dur,
       sourceIn: timing.sourceIn,
       speed: timing.speed,
-      volume: 0,
+      // "Simple" without a song: the video is heard.
+      volume: ctx.style.whole && !ctx.project.audioAssetId ? 1 : 0,
       fit,
       transitionIn,
       ...(copied?.speed && copied.speed < 1 && asset.kind === "video" ? { smoothSlow: true } : {}),
@@ -1652,6 +1703,8 @@ function templateSpeed(ctx: Ctx, main: Clip[], speed: NonNullable<CutRecipe["spe
 const IMPACT: FxKind[] = ["zoomPunch", "shake", "blurPulse"];
 
 function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, existing: Clip[]): Clip[] {
+  // No song: no beats to hit.
+  if (ctx.style.whole && !ctx.project.audioAssetId) return [];
   const kinds = Object.entries(ctx.style.beatFx).filter(([, p]) => (p ?? 0) > 0) as [FxKind, number][];
   if (ctx.project.style.beatRecipe) return recipeFx(ctx, rng, main, from, to, existing, kinds);
   const out: Clip[] = [];
@@ -1721,7 +1774,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
     // One take: the beat effects ARE the edit, so quieter passages get them too. Some templates
     // build tension with effects before the reveal.
     const introFx = !!recipe?.introFx && ctx.reveal != null && b.t < ctx.reveal;
-    if (!ctx.style.continuous && !introFx && e < 0.45) continue;
+    if (!ctx.style.continuous && !ctx.style.whole && !introFx && e < 0.45) continue;
     // Bass hits get an impact first (scale punch or shake), other big beats any effect.
     const order = b.bass ? [...kinds].sort(([a], [c]) => Number(IMPACT.includes(c)) - Number(IMPACT.includes(a))) : rng.shuffle(kinds);
     for (const [kind, p] of order) {
@@ -1937,7 +1990,8 @@ function titleClip(ctx: Ctx): Clip | null {
     trackId: TRACK_IDS.text,
     type: "text",
     start: 0,
-    duration: r3(Math.max(1, end)),
+    // "Simple": the words stay for the whole reel.
+    duration: ctx.style.whole ? ctx.duration : r3(Math.max(1, end)),
     text: {
       content: text,
       font: t.font,
@@ -1965,7 +2019,7 @@ function musicClip(ctx: Ctx): Clip | null {
     type: "audio",
     assetId: id,
     start: 0,
-    duration: ctx.duration,
+    duration: ctx.style.whole ? r3(Math.min(ctx.duration, ctx.songEnd - ctx.songStart)) : ctx.duration,
     sourceIn: r3(ctx.songStart),
     volume: 1,
     fadeIn: ctx.songStart > 0.5 ? 0.2 : 0,
@@ -2016,12 +2070,13 @@ function generateCore(project: Project, assets: Record<string, Asset>, opts: Gen
   let clips: Clip[];
 
   if (opts.mode === "full") {
-    const locked = main.filter((c) => c.locked);
+    const kept = keepsRow(project, ctx.styleId, opts);
+    const locked = kept ? main : main.filter((c) => c.locked);
     // Plan around locked clips: each gap between them is generated independently.
     const gaps: [number, number][] = [];
     let cursor = 0;
     for (const c of locked) {
-      if (c.start - cursor > 0.2) gaps.push([cursor, c.start]);
+      if (!kept && c.start - cursor > 0.2) gaps.push([cursor, c.start]);
       cursor = Math.max(cursor, c.start + c.duration);
     }
     if (ctx.duration - cursor > 0.2) gaps.push([cursor, ctx.duration]);
@@ -2030,11 +2085,14 @@ function generateCore(project: Project, assets: Record<string, Asset>, opts: Gen
     let slotOffset = 0;
     // "Continue video" runs through every gap in turn, each video from where it stopped.
     const cont = ctx.project.style.orderMode === "continue" && (!ctx.style.continuous || ctx.project.style.onePiece) ? continueState() : null;
+    const whole = ctx.style.whole ? continueState() : null;
     gaps.forEach(([a, b], gi) => {
-      const plan: { cuts: number[]; media?: Asset[]; timings?: { sourceIn: number; speed: number }[] } = cont
+      const plan: { cuts: number[]; media?: Asset[]; timings?: { sourceIn: number; speed: number }[] } = whole
+        ? planWhole(kept ? { ...ctx, pool: notOnRow(project, ctx.pool) } : ctx, a, b, whole)
+        : cont
         ? planContinueGap(ctx, a, b, rng.fork(`cuts${gi}`), cont)
         : planGap(ctx, a, b, rng.fork(`cuts${gi}`));
-      if (cont && plan.cuts.length > 1 && b - plan.cuts[plan.cuts.length - 1] > 0.05) {
+      if (cont && !whole && plan.cuts.length > 1 && b - plan.cuts[plan.cuts.length - 1] > 0.05) {
         if (gi === gaps.length - 1) {
           // The videos ran out before the song window: the reel (and its song) ends with them.
           const endT = plan.cuts[plan.cuts.length - 1];
@@ -2046,7 +2104,7 @@ function generateCore(project: Project, assets: Record<string, Asset>, opts: Gen
         }
       }
       if (plan.cuts.length < 2) {
-        if (cont && gi === gaps.length - 1 && a > 0.5) {
+        if (cont && !whole && gi === gaps.length - 1 && a > 0.5) {
           ctx.duration = r3(a);
           ctx.songEnd = r3(ctx.songStart + a);
         }
@@ -2067,7 +2125,7 @@ function generateCore(project: Project, assets: Record<string, Asset>, opts: Gen
     // A slow-motion template is chosen for its speed, so it keeps it.
     const templated = ctx.style.recipe?.speed;
     if (speedOn(ctx.project.style) && !ctx.cues && templated) templateSpeed(ctx, newMain, templated);
-    else if (speedOn(ctx.project.style) && !ctx.cues && !cont) autoSpeed(ctx, newMain, rng.fork("speed"));
+    else if (speedOn(ctx.project.style) && !ctx.cues && !cont && !whole) autoSpeed(ctx, newMain, rng.fork("speed"));
     const fx = beatFx(ctx, rng.fork("beatfx"), allMain, 0, ctx.duration, keepOther.filter((c) => c.trackId === TRACK_IDS.fx));
     const extras: Clip[] = [];
     const grade = gradeClip(ctx, rng.fork("grade"));
@@ -2118,6 +2176,12 @@ function generateCore(project: Project, assets: Record<string, Asset>, opts: Gen
     clips = [...keep, ...text];
   } else if (opts.mode === "section") {
     const [ra, rb] = opts.range ?? [0, ctx.duration];
+    // "Simple": the video and the user's own cuts stay; only the beat effects of this part are new.
+    if (ctx.style.whole) {
+      const keep = project.clips.filter((c) => !(c.trackId === TRACK_IDS.fx && isGenerated(c) && !c.locked && c.start >= ra && c.start < rb));
+      const fx = beatFx(ctx, rng.fork("beatfx"), main, ra, rb, keep.filter((c) => c.trackId === TRACK_IDS.fx));
+      return { clips: [...keep, ...fx], generation: { ...(project.generation as GenerationInfo) }, warnings };
+    }
     const affected = main.filter((c) => !c.locked && c.start < rb && c.start + c.duration > ra);
     if (!affected.length) throw new Error("No unlocked clips in the selected range.");
     // Contiguous runs of affected clips form the gaps to regenerate.

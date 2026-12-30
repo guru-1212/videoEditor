@@ -733,6 +733,8 @@ export type BuiltinStyleId =
   | "fashion"
   | "documentary"
   | "oneTake"
+  // Whole videos with a song, beat effects and text: never cut by auto-edit.
+  | "simple"
   | "random"
   // Reel templates: a style plus a cut recipe (see CutRecipe in styles.ts).
   | "photoDump"

@@ -11,7 +11,7 @@ import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { newSeed } from "@/lib/engine/random";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
 import { shakeLabel, steadyOn } from "@/lib/engine/stabilize";
-import { applyStyleChoice, styleOf } from "@/lib/engine/styles";
+import { applyStyleChoice, keepsWhole, styleOf } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type AspectRatio, type Feel, type ReelLength, type StyleSettings } from "@/lib/engine/types";
 import { FEEL_IDS, FEELS } from "@/lib/engine/feel";
 import { AssetTile } from "@/components/library/AssetTile";
@@ -69,6 +69,17 @@ const STEPS: Step[] = [
   { id: 6, name: "Generate", label: "Make" },
   { id: 7, name: "Done" },
 ];
+/** The "Simple" template: the videos stay whole, so there is no style to pick, only the words. */
+const SIMPLE_STEPS: Step[] = [
+  { id: 3, name: "Media", label: "Video" },
+  { id: 1, name: "Music", label: "Song" },
+  { id: 8, name: "Text" },
+  { id: 6, name: "Generate", label: "Make" },
+  { id: 7, name: "Done" },
+];
+type Flow = Pick<Project, "ask" | "style">;
+const isSimple = (p: Flow) => !p.ask && keepsWhole(p.style);
+
 /** Everything else is optional: a page opened from "More options" in the step it belongs to. */
 type Extra = Step & { of: "Media" | "Music" | "Style"; label: string; icon: React.ReactNode };
 const EXTRAS: Extra[] = [
@@ -83,7 +94,9 @@ const EXTRAS: Extra[] = [
   { id: 8, name: "Text", of: "Style", label: "Text on the reel", icon: <Type size={16} /> },
   { id: 5, name: "Details", of: "Style", label: "Length and feel", icon: <SlidersHorizontal size={16} /> },
 ];
-const extraOf = (p: Pick<Project, "ask" | "wizardStep">) => (p.ask ? undefined : EXTRAS.find((e) => e.id === p.wizardStep));
+const extraOf = (p: Flow & Pick<Project, "wizardStep">) => (p.ask || flowOf(p).some((s) => s.id === p.wizardStep) ? undefined : EXTRAS.find((e) => e.id === p.wizardStep));
+/** The step whose "More options" has the pages of `of`: "Simple" has Text where the others have Style. */
+const homeOf = (p: Flow, of: Extra["of"]): StepName => (of === "Style" && isSimple(p) ? "Text" : of);
 /** "More options" stays open while going in and out of its pages. */
 const useMoreOpen = create<{ open: boolean }>()(() => ({ open: false }));
 /** An "Ask ChatGPT" reel has its own, shorter way. */
@@ -111,16 +124,16 @@ const CHALLENGE_STEPS: Step[] = [
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Pick<Project, "ask">) => (p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : STEPS);
+const flowOf = (p: Flow) => (p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const extra = extraOf(p);
-  if (extra) return flow.findIndex((s) => s.name === extra.of);
+  if (extra) return flow.findIndex((s) => s.name === homeOf(p, extra.of));
   const i = flow.findIndex((s) => s.id === p.wizardStep);
   if (i < 0 && p.ask && SONG_LOOK_IDS.includes(p.wizardStep)) return flow.findIndex((s) => s.name === "Song & look");
   return Math.max(0, i);
 }
-const indexIn = (p: Pick<Project, "ask">) => (name: StepName) => flowOf(p).findIndex((s) => s.name === name);
+const indexIn = (p: Flow) => (name: StepName) => flowOf(p).findIndex((s) => s.name === name);
 
 export function Wizard() {
   const open = useEditor((s) => s.wizardOpen);
@@ -136,7 +149,8 @@ export function Wizard() {
   };
   const setStep = (n: number) => go(flow[Math.max(0, Math.min(flow.length - 1, n))]);
   const numbered = project.ask ? flow : flow.filter((s) => s.name !== "Done");
-  useLongVideoPlaysOn(open && step < at("Generate"));
+  const simple = isSimple(project);
+  useLongVideoPlaysOn(open && !simple && step < at("Generate"));
   const close = () => S().set({ wizardOpen: false });
 
   return (
@@ -180,7 +194,7 @@ export function Wizard() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 md:px-8 md:py-6">
             {cur === "Name" && <StepName />}
-            {cur === "Music" && <StepMusic onSkip={() => setStep(at("Style"))} />}
+            {cur === "Music" && <StepMusic onSkip={() => setStep(step + 1)} />}
             {cur === "Beats" && <StepBeats />}
             {cur === "Media" && <StepMedia />}
             {cur === "Chat" && <StepChat />}
@@ -196,7 +210,7 @@ export function Wizard() {
             {cur === "Filter" && <StepFilter />}
             {cur === "Beat FX" && <StepBeatFx />}
             {cur === "Style" && <StepStyle more={<MoreOptions of="Style" onOpen={go} />} />}
-            {cur === "Text" && <StepText />}
+            {cur === "Text" && <StepText more={simple ? <MoreOptions of="Style" onOpen={go} /> : null} />}
             {cur === "Details" && <StepDetails />}
             {cur === "Words" && <StepWords />}
             {cur === "Generate" && (
@@ -233,7 +247,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   const cutAt = Math.min(useCutAt((s) => s.at), Math.max(0, videos - 1));
   let canNext = true;
   let hint = "";
-  if (cur === "Music" && !project.audioAssetId) hint = "No song? The cuts then follow a steady beat";
+  if (cur === "Music" && !project.audioAssetId) hint = isSimple(project) ? "No song? Your video keeps its own sound" : "No song? The cuts then follow a steady beat";
   if ((cur === "Media" || cur === "Clips") && readyMedia === 0) {
     canNext = false;
     hint = processing ? "Processing your files…" : cur === "Clips" ? "Add at least one clip" : "Add at least one photo or video";
@@ -301,7 +315,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
         </Button>
       )}
       <Button variant="primary" disabled={!canNext} onClick={next} data-wizard-next>
-        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
+        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" || cur === "Text" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
       </Button>
     </div>
   );
@@ -324,10 +338,10 @@ function useExtraValues(): Partial<Record<StepName, string | null>> {
     Steady: videos.length ? (job ? "Checking…" : checked ? `${checked} of ${videos.length} checked` : "Not checked") : null,
     Beats: !song ? null : project.analysisStatus === "done" && project.analysis ? `${Math.round(project.analysis.bpm)} BPM · ${project.beats.length} beats` : project.analysisStatus === "error" ? "Didn’t work" : project.analysisStatus === "pending" ? "Listening…" : "Not yet",
     Words: !song ? null : st.lyrics?.on && songLyrics(project)?.lines.length ? "On" : "Off",
-    Filter: !st.look || st.look === "auto" ? "The style picks" : LOOKS[st.look].label,
-    "Beat FX": st.beatRecipe ? "Your own" : st.beatFx ? "The style picks" : "Off",
+    Filter: !st.look || st.look === "auto" ? (isSimple(project) ? "None" : "The style picks") : LOOKS[st.look].label,
+    "Beat FX": st.beatRecipe ? "Your own" : !st.beatFx ? "Off" : isSimple(project) ? "Zoom and shake on the big beats" : "The style picks",
     Text: getTextTemplate(st.textTemplate ?? "none")?.name ?? (st.title.trim() || "None"),
-    Details: st.orderMode === "continue" ? "As long as your videos" : st.reelLength === "full" ? "The full song" : `${st.reelLength} seconds`,
+    Details: isSimple(project) || st.orderMode === "continue" ? "As long as your videos" : st.reelLength === "full" ? "The full song" : `${st.reelLength} seconds`,
   };
 }
 
@@ -335,7 +349,9 @@ function useExtraValues(): Partial<Record<StepName, string | null>> {
 function MoreOptions({ of, onOpen }: { of: Extra["of"]; onOpen: (e: Extra) => void }) {
   const open = useMoreOpen((s) => s.open);
   const values = useExtraValues();
-  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null);
+  const project = useEditor((s) => s.project)!;
+  const simple = isSimple(project);
+  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null && !(simple && (e.name === "Order" || e.name === "Text")));
   if (!rows.length) return null;
   return (
     <div className={cn("border-line", of === "Style" ? "mb-4 border-b pb-3" : "mt-6 border-t pt-3")} data-more-options>
@@ -436,7 +452,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
   const [showLib, setShowLib] = useState(false);
   return (
     <>
-      <Hero icon={<Music4 size={20} />} title="Add your music" text="The edit is built around the song: cuts land on beats, energy drives the pace, and the drop gets your best shots." />
+      <Hero icon={<Music4 size={20} />} title="Add your music" text={isSimple(project) ? "Your video is not cut. The effects hit on the song’s big beats, and the beats are marked on the timeline." : "The edit is built around the song: cuts land on beats, energy drives the pace, and the drop gets your best shots."} />
       {music && (
         <div className="mb-4 flex items-center gap-3 rounded-xl border border-audio/40 bg-audio/10 p-3">
           <AudioLines size={20} className="text-audio" />
@@ -463,7 +479,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           </Button>
         )}
         <button type="button" onClick={onSkip} className="ml-auto text-xs text-muted hover:text-fg hover:underline">
-          No music — use a steady 120 BPM grid
+          {isSimple(project) ? "No song: keep the video’s own sound" : "No music — use a steady 120 BPM grid"}
         </button>
       </div>
       {showLib && (
@@ -752,9 +768,9 @@ function StepMedia() {
   const [showLib, setShowLib] = useState(false);
   return (
     <>
-      <Hero icon={<ImagePlus size={20} />} title="Add photos & videos" text="Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop." />
+      <Hero icon={<ImagePlus size={20} />} title={isSimple(project) ? "Add your video" : "Add photos & videos"} text={isSimple(project) ? "It plays whole, from start to end. Add more than one and they play one after the other, in this order." : "Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop."} />
       <DropZone onFiles={(f) => void S().upload(f).then(askUsesFor)} accept={ACCEPT.media} title={touch ? "Tap to add photos and videos" : "Drop photos and videos here or click to browse"} hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
-      {project.audioAssetId && <BeatPlanCard className="mt-3" />}
+      {project.audioAssetId && !isSimple(project) && <BeatPlanCard className="mt-3" />}
       {uploads.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {uploads.map((u) => (
@@ -843,7 +859,7 @@ function useSettled<T>(value: T, ms = 450): T {
   return v;
 }
 
-function StepText() {
+function StepText({ more: options }: { more?: React.ReactNode }) {
   const project = useEditor((s) => s.project)!;
   const st = project.style;
   const tplId = st.textTemplate ?? "none";
@@ -852,13 +868,22 @@ function StepText() {
   const preview = st.presetId === "auto" ? "dynamic" : st.presetId;
   const words = useSettled(JSON.stringify([tplId, tpl ? templateValues(st.templateText, tpl.id) : st.title]));
   const onText = (k: string, v: string) => S().update((d) => void (d.style.templateText = { ...(d.style.templateText ?? {}), [k]: v }));
+  // "Simple" is mostly your words: the box for them comes first, before the preview and the text styles.
+  const simple = isSimple(project);
+  const title = (
+    <Field label={simple ? "Your words (stay on the whole video)" : "Title (optional)"}>
+      <TextInput value={st.title} placeholder="e.g. Summer ’26" className="h-11 text-base" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
+    </Field>
+  );
   return (
     <>
       <Hero
         icon={<Type size={20} />}
-        title={tpl ? "Add your words" : "Text on your reel"}
-        text={tpl ? "These words go on your reel, timed to the music. Change them to your own." : "Pick a text style for your reel, or just add a title."}
+        title={tpl || simple ? "Add your words" : "Text on your reel"}
+        text={tpl ? "These words go on your reel, timed to the music. Change them to your own." : simple ? "Type them here, or pick a text style that changes with the beats. No words? Leave it empty." : "Pick a text style for your reel, or just add a title."}
       />
+      {simple && !tpl && <div className="mb-2">{title}</div>}
+      {options}
       <div className="flex flex-col gap-5 sm:flex-row-reverse sm:items-start">
         <div className="shrink-0 self-center text-center sm:self-start">
           <ScenePreview
@@ -875,9 +900,7 @@ function StepText() {
           {tpl ? (
             <TextTemplateFields big template={tplId} values={st.templateText ?? {}} onText={onText} />
           ) : (
-            <Field label="Title (optional)">
-              <TextInput value={st.title} placeholder="e.g. Summer ’26" className="h-11 text-base" onChange={(e) => S().update((d) => void (d.style.title = e.target.value))} />
-            </Field>
+            !simple && title
           )}
           <div>
             {tpl && (
@@ -935,14 +958,15 @@ function StepDetails() {
   const project = useEditor((s) => s.project)!;
   const st = project.style;
   const a = project.analysis;
-  const cont = st.orderMode === "continue";
+  const simple = isSimple(project);
+  const cont = simple || st.orderMode === "continue";
   return (
     <>
       <Hero icon={<Sparkles size={20} />} title="Length and feel" text={cont ? "The reel is as long as your videos (Continue video). The song plays from its start, as is, unless you pick its best part." : "How long should it be? The song plays from its start, as is, unless you pick its best part."} />
       <div className="max-w-lg space-y-5">
         {cont ? (
           <p className="rounded-xl border border-line bg-panel-2 p-3 text-xs text-muted" data-continue-length>
-            Length: as long as your videos. To change it, open Clips › More options › How videos play.
+            {simple ? "Length: as long as your video. Trim it on the timeline to make it shorter." : "Length: as long as your videos. To change it, open Clips › More options › How videos play."}
           </p>
         ) : (
           <Field label="Length" hint={a ? `song is ${formatTime(a.duration)}` : undefined}>
@@ -967,7 +991,7 @@ function StepDetails() {
         ) : (
           <Toggle label="Beat effects — flashes, zoom punches and shakes on big hits" checked={st.beatFx} onChange={(v) => S().update((d) => void (d.style.beatFx = v))} />
         )}
-        <Toggle label="Best moments — use the most interesting part of each video" checked={st.smartMoments !== false} onChange={(v) => S().update((d) => void (d.style.smartMoments = v))} />
+        {!simple && <Toggle label="Best moments — use the most interesting part of each video" checked={st.smartMoments !== false} onChange={(v) => S().update((d) => void (d.style.smartMoments = v))} />}
         <Toggle label="Match colour — even out brightness and colour between clips" checked={st.autoColor !== false} onChange={(v) => S().update((d) => void (d.style.autoColor = v))} />
       </div>
     </>
@@ -978,7 +1002,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
   const project = useEditor((s) => s.project)!;
   const [phase, setPhase] = useState(0);
   const [failed, setFailed] = useState(false);
-  const phases = ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
+  const phases = isSimple(project) ? ["Laying out your video", "Reading the song’s beats", "Adding beat effects", "Adding your text"] : ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
   useEffect(() => {
     if (project.analysisStatus === "pending") return;
     let i = 0;
@@ -988,7 +1012,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
       if (i >= phases.length) {
         clearInterval(t);
         if (project.clips.some((c) => c.gen)) S().saveVersion(`Before guided generate · ${new Date().toLocaleTimeString()}`);
-        if (S().generate({ mode: "full", seed: project.clips.length ? newSeed() : project.style.seed })) onDone();
+        if (S().generate({ mode: "full", fresh: true, seed: project.clips.length ? newSeed() : project.style.seed })) onDone();
         else setFailed(true);
       }
     }, 420);
@@ -1039,7 +1063,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
+          {project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : isSimple(project) ? `Nothing was cut · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && !isSimple(project) && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
@@ -1071,6 +1095,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
         </Button>
       </div>
       <ul className="mt-2 max-w-md space-y-1.5 text-left text-xs text-muted">
+        {isSimple(project) && <li>• To cut: stop the white line where you want it, tap the video, then Split.</li>}
         <li>• Everything is editable: drag clips, trim, swap shots, change any transition or keyframe.</li>
         <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>
         <li>• Every previous edit is kept in Versions.</li>

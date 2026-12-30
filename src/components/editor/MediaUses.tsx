@@ -6,6 +6,7 @@ import { usePrefs } from "@/lib/client/prefs";
 import { fileUrl } from "@/lib/client/api";
 import { useEditor } from "@/lib/editor/store";
 import { autoUses, beatPlan } from "@/lib/engine/beat-plan";
+import { keepsWhole } from "@/lib/engine/styles";
 import type { Asset } from "@/lib/engine/types";
 import { Button, cn, Modal } from "@/components/ui";
 
@@ -134,7 +135,9 @@ export const useUsesSheet = create<{ ids: string[] | null }>(() => ({ ids: null 
 /** After an upload: ask how many times to use the new photos/videos (unless turned off). */
 export function askUsesFor(assets: Asset[]) {
   const ids = assets.filter((a) => a.kind === "image" || a.kind === "video").map((a) => a.id);
-  if (!ids.length || !usePrefs.getState().askUses) return;
+  const project = useEditor.getState().project;
+  // "Simple" plays every video once, whole.
+  if (!ids.length || !usePrefs.getState().askUses || (project && keepsWhole(project.style))) return;
   useUsesSheet.setState({ ids });
 }
 

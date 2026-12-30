@@ -1,5 +1,5 @@
 "use client";
-import { Clapperboard, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { Clapperboard, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createAskReel, createReel } from "@/lib/client/actions";
@@ -51,6 +51,18 @@ export default function TemplatesPage() {
       <MyTemplates busy={busy} onUse={(id) => use(id)} />
 
       <div className="mb-10 space-y-3">
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-simple-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Film size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Simple</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">{STYLES.simple.description}</p>
+          </div>
+          <Button variant="primary" disabled={!!busy} icon={busy === "simple" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />} onClick={() => use("simple")}>
+            Use template
+          </Button>
+        </div>
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-ask-template>
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
             <MessageCircle size={20} />

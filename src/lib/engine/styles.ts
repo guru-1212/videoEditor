@@ -37,6 +37,11 @@ export interface StylePreset {
   title: { font: string; animation: TextAnimation; weight: number; uppercase: boolean; letterSpacing: number };
   /** Play each video in one piece (no beat cuts inside it); the beat drives effects instead. */
   continuous?: boolean;
+  /**
+   * "Simple": the videos play whole, one after the other, exactly as they are (no cuts, moves or
+   * transitions). Auto-edit only adds the song, the beat effects and the text; cuts are the user's.
+   */
+  whole?: boolean;
   /** Reel templates only: the structure of the edit. */
   recipe?: CutRecipe;
   /** Reel templates only: the text template that goes with it. */
@@ -394,6 +399,31 @@ export const STYLES: Record<BuiltinStyleId, StylePreset> = {
     videoSpeed: [1, 1],
     title: { font: "Anton", animation: "pop", weight: 400, uppercase: true, letterSpacing: 0.02 },
     continuous: true,
+  }),
+  simple: P({
+    id: "simple",
+    name: "Simple",
+    description: "Your whole video with a song, beat effects and your text. Nothing is cut: you cut by hand if you want to.",
+    accent: "#38bdf8",
+    pace: { min: 2, target: 30, max: 600 },
+    energyResponse: 0,
+    beatSync: 1,
+    transitionRate: 0,
+    transitions: {},
+    transitionLength: 1,
+    motionIntensity: 0,
+    zoomIntensity: 0,
+    rotationIntensity: 0,
+    motions: {},
+    motionEasing: ["easeOut"],
+    beatFx: { zoomPunch: 0.6, shake: 0.2, flash: 0.1 },
+    looks: { none: 1 },
+    clipEffects: {},
+    blurFill: 1,
+    letterbox: 0,
+    videoSpeed: [1, 1],
+    title: { font: "Montserrat", animation: "pop", weight: 800, uppercase: false, letterSpacing: 0 },
+    whole: true,
   }),
   random: P({
     id: "random",
@@ -824,7 +854,7 @@ export const STYLES: Record<BuiltinStyleId, StylePreset> = {
 
 export const STYLE_IDS = Object.keys(STYLES) as BuiltinStyleId[];
 /** Plain styles (pacing, motion, colour). */
-export const PLAIN_STYLE_IDS = STYLE_IDS.filter((id) => !STYLES[id].recipe);
+export const PLAIN_STYLE_IDS = STYLE_IDS.filter((id) => !STYLES[id].recipe && !STYLES[id].whole);
 /** Reel templates (a style plus a cut recipe and matching text). */
 export const TEMPLATE_IDS = STYLE_IDS.filter((id) => !!STYLES[id].recipe);
 /** Templates built around slow motion: every video gets a speed edit on the beat. */
@@ -980,6 +1010,11 @@ export function styleCandidates(bpm: number, meanEnergy: number, seed: string): 
   const rest = rng.shuffle(PLAIN_STYLE_IDS.filter((s) => s !== "random" && s !== "oneTake" && !fits.includes(s)));
   const order = [autoStyle(bpm, meanEnergy, seed), ...rng.shuffle(fits), ...rest];
   return order.filter((s, i) => order.indexOf(s) === i);
+}
+
+/** Whether the chosen template keeps every video whole ("Simple"): nothing is cut by auto-edit. */
+export function keepsWhole(style: { presetId: StyleId | "auto"; custom?: StylePreset | null }): boolean {
+  return style.presetId !== "auto" && !!findStyle(style.presetId, style.custom)?.whole;
 }
 
 /** "Auto": pick a style from the music's tempo and energy. */

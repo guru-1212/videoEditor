@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, AudioLines, Download, FolderOpen, ImagePlus, MessageCircle, Trophy, Music4, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, AudioLines, Download, Film, FolderOpen, ImagePlus, MessageCircle, Trophy, Music4, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -116,6 +116,16 @@ export default function Dashboard() {
         </div>
         <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-faint">Templates</p>
         <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            onClick={() => start("simple")}
+            disabled={!!busy}
+            data-start-simple
+            title={STYLES.simple.description}
+            className="flex items-center gap-2 rounded-full border border-accent bg-accent-soft px-3.5 py-1.5 text-sm text-fg transition-colors hover:bg-accent/30 disabled:opacity-50"
+          >
+            {busy === "simple" ? <Spinner className="h-3 w-3" /> : <Film size={14} className="text-accent-2" />}
+            Simple (no cuts)
+          </button>
           <button
             onClick={() => start("ask")}
             disabled={!!busy}

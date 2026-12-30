@@ -20,6 +20,7 @@ import {
 } from "@/lib/engine/beat-recipe";
 import { plannedSongWindow } from "@/lib/engine/generator";
 import { newSeed } from "@/lib/engine/random";
+import { keepsWhole } from "@/lib/engine/styles";
 import { ASPECT_RATIOS, type BeatGroupFx, type BeatRecipe, type BeatRecipeInst, type FxKind } from "@/lib/engine/types";
 import { Button, cn, Segmented, Select, Slider, TextInput, Toggle } from "@/components/ui";
 import { BeatPreview, type StripBeat } from "./BeatPreview";
@@ -347,7 +348,7 @@ export function StepBeatFx() {
               <Slider label="Shortest gap between effects" value={recipe.gap} min={0.1} max={1.5} step={0.05} format={(v) => `${v.toFixed(2)} s`} onChange={(gap) => edit((r) => ({ ...r, gap }))} />
               <Toggle checked={recipe.follow} onChange={(follow) => edit((r) => ({ ...r, follow }))} label="Louder beats hit harder" />
               <Toggle checked={recipe.drop} onChange={(drop) => edit((r) => ({ ...r, drop }))} label="Big combo hit on the drop" />
-              <Toggle checked={recipe.cutBig} onChange={(cutBig) => edit((r) => ({ ...r, cutBig }))} label="Change clip on the big hits" />
+              {!keepsWhole(project.style) && <Toggle checked={recipe.cutBig} onChange={(cutBig) => edit((r) => ({ ...r, cutBig }))} label="Change clip on the big hits" />}
               {recipe.cutBig && project.style.orderMode === "continue" && <p className="text-[11px] text-muted">With “Continue video” the clips change on their own beats, so this has no effect.</p>}
               <label className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-muted">Tapped moments get</span>

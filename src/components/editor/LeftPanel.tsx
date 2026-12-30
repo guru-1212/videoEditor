@@ -486,6 +486,7 @@ export const LENGTHS: { value: string; label: string }[] = [
   { value: "full", label: "Full" },
 ];
 
+/** `compact`: the Style panel. "Simple" is only there: the guided setup of a new reel has its own way for it. */
 export function StylePicker({ value, onChange, compact }: { value: StyleId | "auto"; onChange: (v: StyleId | "auto") => void; compact?: boolean }) {
   // The user's own templates (from reference reels), saved on this device.
   const mine = useMyTemplates();
@@ -507,7 +508,7 @@ export function StylePicker({ value, onChange, compact }: { value: StyleId | "au
       </div>
       <div>
         <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Styles</p>
-        <StyleGrid ids={["auto", ...PLAIN_STYLE_IDS]} value={value} onChange={onChange} compact={compact} />
+        <StyleGrid ids={["auto", ...(compact || value === "simple" ? (["simple"] as const) : []), ...PLAIN_STYLE_IDS]} value={value} onChange={onChange} compact={compact} />
       </div>
     </div>
   );

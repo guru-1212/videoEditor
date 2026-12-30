@@ -22,6 +22,13 @@ export const RELEASES: Release[] = [
     title: "An easier editor: swipe, tap, split, and a cleaner screen",
     items: [
       {
+        id: "57-simple",
+        title: "New template: Simple",
+        what: "Your whole video with a song, effects on the big beats, and your text. Nothing is cut and nothing moves on its own. Cut by hand if you want to: making the reel again keeps your cuts and only changes the beat effects.",
+        test: ["Home › Simple: add a video, a song and your words, then Make reel.", "On the timeline there is one clip, as long as your video.", "Stop the line, tap the video, Split: only your cut is there."],
+        help: "simple",
+      },
+      {
         id: "57-timeline",
         title: "Swipe the timeline, cut at the line",
         what: "The white line stays in the middle and the video moves under it. Tapping a clip no longer moves the line, so Split cuts exactly where you stopped. To move a clip, hold it until it lifts, then drag. Hold and let go to select several. Tapping an empty place closes the tools.",
