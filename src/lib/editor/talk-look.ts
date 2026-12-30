@@ -16,11 +16,11 @@ export function setTalkLook(fn: (l: AiTalkLook) => void, opts?: { history?: bool
 }
 
 /** Who talks when, in one of the recordings. */
-export function setTalkVoice(assetId: string, fn: (v: AiTalkVoice) => void) {
+export function setTalkVoice(assetId: string, fn: (v: AiTalkVoice) => void, opts?: { history?: boolean }) {
   useEditor.getState().update((d) => {
     for (const list of [d.talk?.voices, ...d.clips.map((c) => c.fx?.talk?.voices)]) {
       const v = list?.find((x) => x.assetId === assetId);
       if (v) fn(v as AiTalkVoice);
     }
-  });
+  }, opts);
 }

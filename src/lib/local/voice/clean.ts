@@ -1,8 +1,8 @@
 /**
- * Makes recorded talking sound clear, in one go: steady background noise (a fan, an air
- * conditioner, hum) goes down, the voice gets a little bass and clarity, and a quiet voice (ChatGPT
- * from a phone's speaker) is brought up to a loud one. Loud music or other people talking can't be
- * taken out this way: they sound like the voice does. Pure, mono in and mono out, same length.
+ * Makes recorded talking sound clear: the voice gets a little bass and clarity, and a quiet voice
+ * (ChatGPT from a phone's speaker) is brought up to a loud one. The noise is normally gone already
+ * (deepfilter.ts, `denoised`). On a phone that can't run that, steady noise (a fan, hum) is taken
+ * down here; music or other people talking stay then. Pure, mono in and mono out, same length.
  */
 import { ComplexFFT } from "../analyzer/dsp";
 
@@ -18,11 +18,11 @@ const db = (x: number) => 20 * Math.log10(Math.max(1e-9, x));
 const undb = (x: number) => Math.pow(10, x / 20);
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
-export function cleanVoice(input: Float32Array, rate: number, onProgress: (f: number) => void = () => {}): Float32Array {
+export function cleanVoice(input: Float32Array, rate: number, onProgress: (f: number) => void = () => {}, denoised = false): Float32Array {
   if (input.length < N * 2) return Float32Array.from(input);
   const x = Float32Array.from(input);
   biquad(x, highpass(75, rate));
-  const quiet = reduceNoise(x, rate, (f) => onProgress(0.05 + f * 0.8));
+  const quiet = denoised ? x : reduceNoise(x, rate, (f) => onProgress(0.05 + f * 0.8));
   biquad(quiet, peaking(180, 0.8, 3, rate)); // body
   biquad(quiet, peaking(420, 1, -2, rate)); // less "in a box"
   biquad(quiet, peaking(3000, 0.8, 3.5, rate)); // clearer words
@@ -187,8 +187,12 @@ function level(x: Float32Array, rate: number) {
     power[i] = s / step;
   }
   const sorted = Float64Array.from(power).sort();
-  const top = sorted[Math.floor((n - 1) * 0.95)];
-  if (top < 1e-8) return; // silence
+  // Loud talking. Measured in what is near the loudest half second: when there are only a few words,
+  // most of the recording is what is left of the noise, and that must not be made louder.
+  const loudest = sorted[Math.max(0, n - 1 - Math.min(25, Math.ceil(n * 0.05)))];
+  if (loudest < 1e-8) return; // silence
+  const near = sorted.findIndex((p) => p >= loudest * undb(-30) ** 2);
+  const top = sorted[Math.floor(near + (n - 1 - near) * 0.9)];
   // Talking: within 26 dB of the loudest parts, so a quiet second voice counts too.
   const gate = Math.max(top * undb(-26) ** 2, 1e-8);
   const W = Math.round(0.6 / 0.02);

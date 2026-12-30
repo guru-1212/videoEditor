@@ -7,16 +7,17 @@
  *
  *   npm run build:mobile && node scripts/e2e-talk.mjs      (E2E_HEADED=1 to watch it)
  *
- * Makes its own voices (two buzzes); TALK_AUDIO=file.wav uses a real recording instead, whose
+ * Makes its own voices (two throats saying vowels, in the noise of a fan); TALK_AUDIO=file.wav uses a real recording instead, whose
  * speakers are given as TALK_WHO=ababa. Pictures go to samples/e2e/talk-*.png.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { RATE, voice } from "./test-voice.mjs";
 
 const ffmpeg = createRequire(import.meta.url)("ffmpeg-static");
 const web = path.resolve("out-mobile");
@@ -30,19 +31,22 @@ const ff = (...a) => {
   return r.stdout;
 };
 const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"];
-/** A buzz in syllables, heard in the given turns [from, to]. */
-const voice = (hz, turns) => `(${turns.map(([a, b]) => `between(t,${a},${b})`).join("+")})*0.4*(0.3+0.7*abs(sin(8*t)))*(2*mod(t*${hz},1)-1)`;
-const LOW = voice(112, [[0.2, 2.2], [5.2, 7.2]]);
-const HIGH = voice(205, [[2.7, 4.7], [7.7, 9.2]]);
-const wav = (name, expr) => {
+const LONG = 9.6;
+const LOW = voice(LONG, 112, 1, [[0.2, 2.2], [5.2, 7.2]]);
+const HIGH = voice(LONG, 205, 1.16, [[2.7, 4.7], [7.7, 9.2]]);
+let fan = 0;
+const FAN = LOW.map(() => (fan += 0.05 * (Math.random() * 2 - 1 - fan)) * 0.35 + (Math.random() * 2 - 1) * 0.012);
+const wav = (name, ...sounds) => {
   const f = path.join(tmp, name);
-  ff("-f", "lavfi", "-i", `aevalsrc='${expr}':s=44100:d=9.6`, f);
+  const x = Float32Array.from(LOW, (_, i) => sounds.reduce((s, y) => s + y[i], 0));
+  writeFileSync(`${f}.f32`, Buffer.from(x.buffer));
+  ff("-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", `${f}.f32`, f);
   return f;
 };
-const mixed = process.env.TALK_AUDIO ? path.resolve(process.env.TALK_AUDIO) : wav("talk.wav", `${LOW}+${HIGH}`);
+const mixed = process.env.TALK_AUDIO ? path.resolve(process.env.TALK_AUDIO) : wav("talk.wav", LOW, HIGH, FAN);
 const WHO = process.env.TALK_WHO ?? "abab";
 const [one, two] = [wav("one.wav", LOW), wav("two.wav", HIGH)];
-const silent = wav("silent.wav", "0");
+const silent = wav("silent.wav");
 const film = path.join(tmp, "film.mp4");
 ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=9.6", "-i", one, ...x264, "-shortest", film);
 const photo = path.join(tmp, "photo.png");
@@ -147,6 +151,23 @@ try {
   await start(mixed);
   ok((await steps()).startsWith("Voices,Who talks,Look,Make"), `steps: ${await steps()}`);
   await shot("1-voices");
+  step("The noise goes while the user goes on");
+  const cleaned = () => d.locator("[data-clean-voice-switch=ready]").waitFor({ timeout: 90000 });
+  const c0 = Date.now();
+  await cleaned();
+  ok(true, `cleaned (${((Date.now() - c0) / 1000).toFixed(1)} s more)`);
+  const sound = () => d.locator("[data-talk-voice] audio").evaluate((a) => a.src);
+  const after = await sound();
+  await d.getByRole("button", { name: "Listen", exact: true }).tap();
+  await page.waitForFunction(() => document.querySelector("[data-talk-voice] audio").currentTime > 0.8, null, { timeout: 10000 });
+  await d.locator("[data-clean-voice-switch] [role=switch]").tap();
+  await page.waitForTimeout(700);
+  const before = await d.locator("[data-talk-voice] audio").evaluate((a) => ({ src: a.src, t: a.currentTime, paused: a.paused }));
+  ok(before.src !== after && !before.paused && before.t > 0.8, `switched off while playing: the noisy sound goes on from the same place (${before.t.toFixed(1)} s)`);
+  await d.locator("[data-clean-voice-switch] [role=switch]").tap();
+  await page.waitForTimeout(500);
+  ok((await sound()) === after, "and on again");
+  await shot("1b-clean");
   await next.click();
   const strip = d.locator("[data-talk-strip] [data-who]");
   await strip.first().waitFor();
@@ -189,6 +210,7 @@ try {
   const p = await saved();
   const len = audio(p)[0].duration;
   ok(audio(p).length === 1 && p.clips.length === 5 && p.clips.every((c) => c.start === 0 && Math.abs(c.duration - len) < 0.01), `sound, picture, ball and two lines, all ${len} s long, nothing cut`);
+  ok(audio(p)[0].voice === true && p.talk.clean === true, "the reel plays the cleaned voices");
   ok(p.clips.some((c) => c.text?.content === "Will AI take our jobs?") && p.clips.some((c) => c.text?.content === "AI vs AI"), "the title and the small line");
 
   step("Change the ball on the timeline");
@@ -215,6 +237,21 @@ try {
   const side = (t) => out.light(t, 0.03, 0.38, 0.25, 0.18) / out.light(t, 0.72, 0.38, 0.25, 0.18);
   ok(side(a) > side(b) * 1.5, `the one who talks is lit (left/right ${side(a).toFixed(2)} for AI 1, ${side(b).toFixed(2)} for AI 2)`);
   ok(out.sound(a) > 0.01 && out.sound(b) > 0.01, "both voices are heard");
+  if (!process.env.TALK_AUDIO) {
+    const now = out.sound(4.8) / out.sound(a);
+    ok(now < 0.03, `the fan is gone between the words (${(20 * Math.log10(now)).toFixed(0)} dB under the voice)`);
+  }
+
+  step("Clean voice on the timeline");
+  const say = audio(changed)[0];
+  await page.locator(`[data-clip="${say.id}"]`).tap();
+  await page.locator("[data-tool=volume]").tap();
+  await page.locator("[data-clean-voice-switch=ready]").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400);
+  await shot("9b-volume");
+  await page.locator("[data-clean-voice-switch] [role=switch]").tap();
+  ok(audio(await saved())[0].voice === false, "off: the clip plays the recording as it was");
+  await page.keyboard.press("Escape");
   [0.05, a, (a + b) / 2, b].forEach((t, i) => ff("-ss", String(t), "-i", out.mp4, "-frames:v", "1", "-vf", "scale=360:-1", path.join(tmp, `f${i}.png`)));
   ff(...[0, 1, 2, 3].flatMap((i) => ["-i", path.join(tmp, `f${i}.png`)]), "-filter_complex", "hstack=inputs=4", path.join(outDir, "talk-9-frames.png"));
 

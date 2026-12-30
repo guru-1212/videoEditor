@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.60",
+    title: "Clean voice: a much stronger noise remover and voice enhancer",
+    items: [
+      {
+        id: "60-clean-voice",
+        title: "Clean voice for every clip with talking",
+        what: "Takes away traffic, a fan, typing, wind and gym music around a voice, makes the words clearer and evens out the loudness. It runs on your phone, without internet: your recording is not sent anywhere. You can go on editing meanwhile, and the export waits for it.",
+        test: ["Tap a clip with talking, then Volume › Clean voice.", "Wait for the bar, then play and switch it off and on to hear the difference."],
+        help: "clean-voice",
+      },
+      {
+        id: "60-ai-talk-clean",
+        title: "AI Talk and Simple use it too",
+        what: "In AI Talk it is on from the start: the ball follows the voices and no longer the noise, and the two AIs are told apart better. In Simple without a song there is a switch in the Song step. The ChatGPT reels use the new remover too. Also fixed: your own picture in AI Talk is no longer lost when you add it while another picture is being made.",
+        test: ["Home › AI Talk: add a recording with noise in it. Tap Listen, and switch Clean voice off and on.", "Home › Simple, no song: switch on Clean voice in the Song step."],
+        help: "clean-voice",
+      },
+    ],
+  },
+  {
     version: "1.0.59",
     title: "New template: AI Talk (two AIs and a ball that sparks with their voices)",
     items: [

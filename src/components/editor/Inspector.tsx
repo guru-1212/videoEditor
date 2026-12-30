@@ -1,4 +1,6 @@
 "use client";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { CleanVoice } from "./CleanVoice";
 import type { Draft } from "immer";
 import { ChevronLeft, ChevronRight, Diamond, Dices, Link2, Link2Off, Lock, RefreshCw, RotateCcw, Trash2, Unlock } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -22,7 +24,7 @@ import { shakeLabel, steadyOn } from "@/lib/engine/stabilize";
 import { SPEED_EDIT_IDS, SPEED_EDITS, smoothOn, speedEditOf, type SpeedEdit } from "@/lib/engine/speed";
 import { LOOKS, LOOK_IDS } from "@/lib/engine/looks";
 import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
-import { styleOf } from "@/lib/engine/styles";
+import { keepsWhole, styleOf } from "@/lib/engine/styles";
 import { localBeats, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Asset, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type FxSpec, type Project, type TextAnimation, type TextOutAnimation, type TextSpec } from "@/lib/engine/types";
@@ -320,12 +322,23 @@ export function CropSection({ clips }: ForClips) {
   );
 }
 
+function setCleanVoice(clips: Clip[], on: boolean) {
+  const ids = new Set(clips.map((c) => c.id));
+  S().update((d) => {
+    for (const c of d.clips) if (ids.has(c.id)) c.voice = on;
+    // A "Simple" reel without a song remembers it for when it is made again.
+    if (keepsWhole(d.style) && !d.ask && !d.talk && !d.audioAssetId) d.cleanVoice = d.clips.some((c) => c.type === "media" && c.voice);
+  });
+}
+
 /** Sound of videos and of clips on the sound rows, together. */
 export function VolumeSection({ clips }: ForClips) {
   const assets = useEditor((s) => s.assets);
   const heard = clips.filter((c) => c.type === "audio" || (c.assetId && assets[c.assetId] && hasSound(assets[c.assetId])));
   const videos = heard.filter((c) => c.type === "media");
-  const cleaned = videos.filter((c) => assets[c.assetId!]?.files.voice);
+  // Not for the reel's song: it would be taken for noise.
+  const song = useEditor((s) => s.project?.audioAssetId);
+  const voices = heard.filter((c) => c.assetId && c.assetId !== song && assets[c.assetId]);
   const over = videos.filter((c) => c.duck != null);
   if (!heard.length) return <p className="text-[11px] text-faint">{clips.length > 1 ? "These clips have no sound." : "This clip has no sound."}</p>;
   const allMuted = heard.every((c) => c.volume < 0.005);
@@ -336,7 +349,7 @@ export function VolumeSection({ clips }: ForClips) {
       <Button size="sm" data-mute={allMuted ? "on" : "off"} onClick={() => patch(heard, (c) => void (c.volume = allMuted ? 1 : 0))}>
         {allMuted ? "Turn sound on (100%)" : "Mute"}
       </Button>
-      {cleaned.length > 0 && <Toggle label="Cleaned voice" checked={cleaned.every((c) => c.voice)} onChange={(v) => patch(cleaned, (c) => void (c.voice = v))} />}
+      {LOCAL_MODE && voices.length > 0 && <CleanVoice ids={[...new Set(voices.map((c) => c.assetId!))]} checked={voices.every((c) => c.voice)} onChange={(v) => setCleanVoice(voices, v)} hint={voices.every((c) => c.volume < 0.005) ? "The sound is off here. Turn it on to hear the voice." : undefined} />}
       {over.length > 0 && <ClipSlider label="Song under this clip" value={over[0].duck!} mixed={differ(over, (c) => c.duck)} min={0} max={1} step={0.01} format={pct} defaultValue={0.28} onChange={(v) => patch(over, (c) => void (c.duck = r3(v)))} />}
     </>
   );

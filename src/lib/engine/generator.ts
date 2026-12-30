@@ -1552,6 +1552,7 @@ function buildMainClips(
       speed: timing.speed,
       // "Simple" without a song: the video is heard.
       volume: ctx.style.whole && !ctx.project.audioAssetId ? 1 : 0,
+      ...(ctx.style.whole && !ctx.project.audioAssetId && ctx.project.cleanVoice && { voice: true }),
       fit,
       transitionIn,
       ...(copied?.speed && copied.speed < 1 && asset.kind === "video" ? { smoothSlow: true } : {}),

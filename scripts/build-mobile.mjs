@@ -46,4 +46,9 @@ if (!existsSync("out-mobile/models/mediapipe/pose_landmarker_lite.task")) {
   console.error("build:mobile: the pose model is missing from out-mobile/models/mediapipe/");
   process.exit(1);
 }
+for (const f of ["deepfilternet3.wasm", "deepfilternet3.bin"])
+  if (!existsSync(`out-mobile/models/voice/${f}`)) {
+    console.error(`build:mobile: the noise remover is missing: out-mobile/models/voice/${f}`);
+    process.exit(1);
+  }
 console.log("Phone build ready in out-mobile/");

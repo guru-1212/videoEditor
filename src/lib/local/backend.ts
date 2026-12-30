@@ -520,6 +520,9 @@ export async function localUpload(file: File, opts: { folder?: string | null; re
       width: undefined,
       height: undefined,
       duration: undefined,
+      voiceMade: undefined,
+      voiceHeard: undefined,
+      voiceFailed: undefined,
     });
     await createJob("probe", { assetId: old.id, payload: { assetId: old.id } });
     opts.onProgress?.(1);

@@ -26,7 +26,7 @@ export async function whenReady(id: string, seconds = 90): Promise<Asset> {
 export async function listenTo(asset: Asset): Promise<{ voice: AiTalkVoice; sure: boolean }> {
   const heard = await hearRecording(asset);
   if (!heard.parts.length) throw new Error("No voice is heard in this recording. If it is a screen recording, record it again with sound.");
-  return { voice: { assetId: asset.id, who: "both", level: heard.level, parts: heard.parts }, sure: heard.sure };
+  return { voice: { assetId: asset.id, who: "both", level: heard.level, parts: heard.parts, marked: false }, sure: heard.sure };
 }
 
 async function loadPicture(url: string): Promise<PictureSource> {

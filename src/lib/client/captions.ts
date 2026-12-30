@@ -7,6 +7,7 @@
  * are kept in the browser cache; the audio never leaves the phone. Gives each word with its time.
  */
 import { hearVoice, type HeardVoice } from "@/lib/engine/ai-talk";
+import { isCleaned } from "@/lib/engine/clean-voice";
 import { sourceSpan, sourceTimeAt } from "@/lib/engine/keyframes";
 import { spreadWords, type HeardWord } from "@/lib/engine/captions";
 import { talkParts } from "@/lib/engine/talk";
@@ -282,7 +283,8 @@ function audioOf(asset: Asset, voice = false, from = asset.files.original): Prom
 
 /** Listen to a recording of an "AI Talk" reel: how loud it is and who talks when. */
 export async function hearRecording(asset: Asset): Promise<HeardVoice> {
-  const samples = await audioOf(asset, false, asset.files.original);
+  if (isCleaned(asset) && asset.voiceHeard) return asset.voiceHeard;
+  const samples = await audioOf(asset, false, asset.files.voice ?? asset.files.original);
   decoded.delete(asset.id);
   return hearVoice(samples, RATE);
 }

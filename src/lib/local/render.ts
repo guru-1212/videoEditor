@@ -18,6 +18,8 @@ import { FastVideo, type FastFrame } from "./fast-video";
 import { Mp4Writer } from "./mp4";
 import { openWritable, prepareUrls, readFile, urlFor } from "./opfs";
 import { clipEnlargement, readyCopyFits } from "./ready-copy";
+import { followClean, hearsNoise, isCleaned } from "@/lib/engine/clean-voice";
+import { makeCleanVoice } from "./voice";
 
 const BITRATE_MBPS = { draft: 5, standard: 8, high: 12, max: 20 } as const;
 const AUDIO_RATE = 48000;
@@ -108,8 +110,8 @@ async function mixAudio(project: Project, assets: Record<string, Asset>, total: 
     const isMusic = c.type === "audio" && a.kind === "audio";
     const isVideoSound = c.type === "media" && a.kind === "video" && a.hasAudio;
     if (!isMusic && !isVideoSound) continue;
-    // A talk with its cleaned sound; the video's own when that file is gone.
-    const voice = isVideoSound && c.voice ? a.files.voice : undefined;
+    // A voice with its cleaned sound; the file's own when that one is missing.
+    const voice = c.voice ? a.files.voice : undefined;
     const from = voice ?? a.files.original;
     if (!decoded.has(from)) {
       const f = (await readFile(from)) ?? (voice ? await readFile(a.files.original) : null);
@@ -165,6 +167,18 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
   progress(0.01, "Preparing media", null);
   await prepareUrls(Object.values(assets).flatMap((a) => [a.files.original, a.files.preview, a.files.master]));
   await loadFonts(project);
+  // "Clean voice" that isn't finished yet (or was lost): made now.
+  for (const id of new Set(project.clips.flatMap((c) => (c.voice && c.volume > 0.001 && c.assetId && !isCleaned(assets[c.assetId]) && !assets[c.assetId]?.voiceFailed ? [c.assetId] : [])))) {
+    if (signal.aborted) throw new Cancelled();
+    if (!assets[id]) continue;
+    const say = (f: number) => !signal.aborted && progress(0.01, `Cleaning the voice: ${Math.round(f * 100)}%`, null);
+    say(0);
+    // Cancelled: the export ends at once; the cleaning goes on for the next time.
+    const cancelled = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(new Cancelled()), { once: true }));
+    const made = await Promise.race([makeCleanVoice(assets[id], { onProgress: say }).catch(() => null), cancelled]);
+    if (made) assets = { ...assets, [id]: { ...assets[id], files: { ...assets[id].files, voice: made.files.voice }, voiceMade: made.voiceMade, voiceHeard: made.voiceHeard } };
+  }
+  if (hearsNoise(project, assets)) followClean(project, assets);
   const cutouts = projectNeedsMask(project.clips);
   if (cutouts) {
     progress(0.015, "Preparing the person cut-out", null);

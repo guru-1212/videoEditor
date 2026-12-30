@@ -352,6 +352,8 @@ export interface AiTalkVoice {
   level: string;
   /** The talking parts, in the recording's seconds. */
   parts: { s: number; e: number; who: AiSide }[];
+  /** The user said who talks when. False: `parts` is what the app heard, and may be heard again in the cleaned sound. Missing: a reel from before this was noted. */
+  marked?: boolean;
 }
 
 /** The setup of an "AI Talk" reel. */
@@ -360,6 +362,8 @@ export interface AiTalkSetup {
   voices: AiTalkVoice[];
   /** Two recordings of the same talk, one per AI: they play at the same time instead of one after the other. */
   together: boolean;
+  /** Play the cleaned sound of the recordings (noise away, clearer, evenly loud). */
+  clean?: boolean;
   /** The still picture, made for the reel's shape (`shape`). */
   picture: string | null;
   shape?: AspectRatio;
@@ -519,7 +523,7 @@ export interface Clip {
   cutout?: CutoutSpec | null;
   /** "Ask ChatGPT" reels: which part of the format this clip is (missing = the workout, or the user's own). */
   ask?: AskPart;
-  /** Plays the cleaned sound of its video (files.voice) instead of the video's own. */
+  /** Plays the cleaned sound of its file (files.voice) instead of the file's own; its own while there is none. */
   voice?: boolean;
   /** While this clip plays the song is this loud (0..1; missing = as set). */
   duck?: number;
@@ -679,11 +683,17 @@ export interface Asset {
     filmstrip?: string;
     wav?: string;
     waveform?: string;
-    /** Phone build: the cleaned sound of a talking video (see lib/local/voice). */
+    /** Phone build: the cleaned sound of a recording or a talking video (see lib/local/voice). */
     voice?: string;
     /** Phone build: a 1440p copy of a bigger video, which the export reads when it's sharp enough. */
     ready?: string;
   };
+  /** How files.voice was made: "net" = the noise remover, "simple" = without it (an old phone). Missing = by a version before it: made again. */
+  voiceMade?: "net" | "simple";
+  /** What is heard in the voice alone, without the noise: how loud, and who talks when (as AiTalkVoice). */
+  voiceHeard?: Pick<AiTalkVoice, "level" | "parts"> & { sure: boolean };
+  /** No talking was found in it, so there is no cleaned sound: not tried again by itself. */
+  voiceFailed?: boolean;
   /** Size of the ready copy (files.ready). */
   ready?: { width: number; height: number; bytes: number };
   /** Why making the ready copy failed (it isn't tried again; the export reads the original). */
@@ -1100,6 +1110,8 @@ export interface Project {
   ask?: AskSetup | null;
   /** Set for an "AI Talk" reel. */
   talk?: AiTalkSetup | null;
+  /** "Simple" reel without a song: the videos play their cleaned sound. */
+  cleanVoice?: boolean;
   generation: GenerationInfo | null;
   exportSettings: ExportSettings;
   versions: ProjectVersion[];

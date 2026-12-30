@@ -7,20 +7,21 @@ import type { AiTalkLook, AiTalkSetup, Project } from "@/lib/engine/types";
 
 interface TalkPrefs {
   line: string | null;
+  clean?: boolean;
   colors: Partial<Pick<AiTalkLook, "colorA" | "colorB" | "colorBall">>;
 }
 
 const useTalkPrefs = create<TalkPrefs>()(persist((): TalkPrefs => ({ line: null, colors: {} }), { name: "reel-talk", version: 1 }));
 
 export function nextTalk(): AiTalkSetup {
-  const { line, colors } = useTalkPrefs.getState();
+  const { line, colors, clean } = useTalkPrefs.getState();
   const t = newTalk();
-  return { ...t, line: line ?? t.line, look: { ...t.look, ...colors } };
+  return { ...t, line: line ?? t.line, clean: clean ?? t.clean, look: { ...t.look, ...colors } };
 }
 
 /** Called when a reel is made. */
 export function rememberTalk(p: Project): void {
   if (!p.talk) return;
   const { colorA, colorB, colorBall } = p.talk.look;
-  useTalkPrefs.setState({ line: p.talk.line, colors: { colorA, colorB, colorBall } });
+  useTalkPrefs.setState({ line: p.talk.line, ...(p.talk.clean !== undefined && { clean: p.talk.clean }), colors: { colorA, colorB, colorBall } });
 }

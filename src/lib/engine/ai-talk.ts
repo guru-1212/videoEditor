@@ -38,7 +38,7 @@ export function newTalkLook(): AiTalkLook {
 }
 
 export function newTalk(): AiTalkSetup {
-  return { voices: [], together: false, picture: null, sources: [], line: DEFAULT_LINE, title: DEFAULT_TITLE, look: newTalkLook() };
+  return { voices: [], together: false, clean: true, picture: null, sources: [], line: DEFAULT_LINE, title: DEFAULT_TITLE, look: newTalkLook() };
 }
 
 /* ------------------------------------------------------------------ */
@@ -359,7 +359,7 @@ export function generateTalk(project: Project, assets: Record<string, Asset>, op
   voices.forEach((v, i) => {
     const duration = r3(assets[v.assetId].duration!);
     const at = setup.together ? 0 : total;
-    clips.push(makeClip({ trackId: setup.together && i % 2 ? TRACK_IDS.audio2 : TRACK_IDS.music, type: "audio", assetId: v.assetId, start: r3(at), duration, label: assets[v.assetId].name, gen }));
+    clips.push(makeClip({ trackId: setup.together && i % 2 ? TRACK_IDS.audio2 : TRACK_IDS.music, type: "audio", assetId: v.assetId, start: r3(at), duration, label: assets[v.assetId].name, gen, ...(setup.clean && { voice: true }) }));
     total = setup.together ? Math.max(total, duration) : r3(at + duration);
   });
 

@@ -1,7 +1,7 @@
 "use client";
 /** The steps only an "AI Talk" reel has: the recordings, who talks when, and the look (picture, colours, title). */
 import { ArrowDown, ArrowUp, ImagePlus, Loader2, Mic2, Palette, Pause, Play, Trash2, Undo2, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { listenTo, makePicture, whenReady } from "@/lib/client/talk-media";
@@ -11,8 +11,10 @@ import { generateTalk, looksTogether, markSpeaker, PICTURE_COLORS, speakerAt, TA
 import { renderFrame } from "@/lib/engine/compositor";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { ASPECT_RATIOS, type AiSide, type AiTalkLook, type AiTalkSetup, type AiTalkVoice, type AspectRatio, type Asset } from "@/lib/engine/types";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
+import { CleanVoice } from "./CleanVoice";
 import { useFileUrl } from "./SongTools";
 import { Hero, Uploads } from "./WizardParts";
 
@@ -41,7 +43,6 @@ async function addRecordings(files: File[]) {
     useTalkBusy.setState((s) => ({ listening: [...s.listening, a.name] }));
     try {
       const { voice, sure } = await listenTo(await whenReady(a.id));
-      await S().refreshAssets([a.id]);
       if (S().project?.id !== project) return;
       setTalk((t) => {
         if (t.voices.some((v) => v.assetId === voice.assetId)) return;
@@ -54,6 +55,7 @@ async function addRecordings(files: File[]) {
         t.voices.push(voice);
         t.together = t.voices.length === 2 && t.voices.every((v) => v.who !== "both") && looksTogether(t.voices[0], t.voices[1]);
       });
+      await S().refreshAssets([a.id]); // now it may be cleaned
     } catch (e) {
       S().notify(`${a.name}: ${(e as Error).message}`, "error");
     } finally {
@@ -89,6 +91,11 @@ export function StepVoices() {
             <VoiceRow key={v.assetId} voice={v} asset={assets[v.assetId]} index={i} count={talk.voices.length} />
           ))}
         </ul>
+        {LOCAL_MODE && talk.voices.length > 0 && (
+          <div className="rounded-xl border border-line bg-panel-2 p-3">
+            <CleanVoice ids={talk.voices.map((v) => v.assetId)} checked={!!talk.clean} onChange={setTalkClean} />
+          </div>
+        )}
         {two && (
           <div className="rounded-xl border border-line bg-panel-2 p-3" data-talk-together>
             <Toggle label="Both files are the same talk (play them together)" checked={talk.together} onChange={(v) => setTalk((t) => void (t.together = v))} />
@@ -100,7 +107,40 @@ export function StepVoices() {
   );
 }
 
+/** For the setup and for the recordings that lie on the timeline already. */
+function setTalkClean(on: boolean) {
+  S().update((d) => {
+    if (!d.talk) return;
+    d.talk.clean = on;
+    const ids = new Set(d.talk.voices.map((v) => v.assetId));
+    for (const c of d.clips) if (c.type === "audio" && c.assetId && ids.has(c.assetId)) c.voice = on;
+  });
+}
+
+/** A recording's sound, cleaned when that is on and done. Changing over keeps the place and goes on playing. */
+function useTalkSound(asset: Asset | undefined) {
+  const clean = useEditor((s) => !!s.project?.talk?.clean) && LOCAL_MODE;
+  const src = useFileUrl(asset && ((clean && asset.files.voice) || asset.files.original));
+  const was = useRef({ t: 0, playing: false });
+  return {
+    src: src || undefined,
+    onTimeUpdate: (e: SyntheticEvent<HTMLAudioElement>) => {
+      const el = e.currentTarget;
+      if (el.readyState > 1) was.current = { t: el.currentTime, playing: !el.paused };
+    },
+    onLoadedMetadata: (e: SyntheticEvent<HTMLAudioElement>) => {
+      const el = e.currentTarget;
+      if (was.current.t < 0.05) return;
+      el.currentTime = Math.min(was.current.t, el.duration || Infinity);
+      if (was.current.playing) void el.play().catch(() => {});
+    },
+  };
+}
+
 function VoiceRow({ voice, asset, index, count }: { voice: AiTalkVoice; asset: Asset | undefined; index: number; count: number }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const sound = useTalkSound(asset);
+  const [playing, setPlaying] = useState(false);
   const move = (by: number) =>
     setTalk((t) => {
       const [x] = t.voices.splice(index, 1);
@@ -108,7 +148,11 @@ function VoiceRow({ voice, asset, index, count }: { voice: AiTalkVoice; asset: A
     });
   return (
     <li className="space-y-2 rounded-xl border border-line bg-panel-2 p-3" data-talk-voice>
+      <audio ref={audio} {...sound} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
       <div className="flex items-center gap-1">
+        <IconButton label={playing ? "Stop listening" : "Listen"} disabled={!sound.src} onClick={() => (playing ? audio.current?.pause() : void audio.current?.play().catch(() => {}))}>
+          {playing ? <Pause size={16} /> : <Play size={16} />}
+        </IconButton>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{asset?.name ?? "This file is gone"}</span>
           <span className="text-xs text-muted">{formatTime(asset?.duration ?? 0)}</span>
@@ -183,7 +227,7 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
   const audio = useRef<HTMLAudioElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
-  const src = useFileUrl(asset.files.original);
+  const sound = useTalkSound(asset);
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState<AiSide>(() => speakerAt(voice, 0));
   /** Earlier markings, for "Take back". */
@@ -209,7 +253,10 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
 
   const change = (parts: AiTalkVoice["parts"]) => {
     setPast((p) => [...p.slice(-30), voice.parts]);
-    setTalkVoice(voice.assetId, (v) => void (v.parts = parts.map((x) => ({ ...x }))));
+    setTalkVoice(voice.assetId, (v) => {
+      v.parts = parts.map((x) => ({ ...x }));
+      v.marked = true;
+    });
   };
   const toggle = () => {
     const el = audio.current;
@@ -219,7 +266,7 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
   };
   return (
     <div className="max-w-2xl space-y-3" data-talk-who>
-      <audio ref={audio} src={src || undefined} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+      <audio ref={audio} {...sound} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
       <div className="relative">
         {/* The line in the middle is "now"; the strip moves under it. */}
         <div
@@ -301,11 +348,17 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
 /* The look                                                            */
 /* ------------------------------------------------------------------ */
 
+/** Asked for while another picture is being made (a photo picked right after changing the shape): made next. */
+let nextPicture: (() => void) | null = null;
+
 /** Make the picture for the reel's shape, and put the ball where it belongs on it. */
 async function preparePicture(sources: string[], shape: AspectRatio) {
-  if (useTalkBusy.getState().picture) return;
-  useTalkBusy.setState({ picture: true, pictureError: null });
   const project = S().project?.id;
+  if (useTalkBusy.getState().picture) {
+    nextPicture = () => void (S().project?.id === project && preparePicture(sources, shape));
+    return;
+  }
+  useTalkBusy.setState({ picture: true, pictureError: null });
   try {
     const files = sources.map((id) => S().assets[id]);
     if (files.some((f) => !f)) throw new Error("Your picture is no longer in the library. Pick it again.");
@@ -325,6 +378,9 @@ async function preparePicture(sources: string[], shape: AspectRatio) {
     useTalkBusy.setState({ pictureError: (e as Error).message });
   } finally {
     useTalkBusy.setState({ picture: false });
+    const next = nextPicture;
+    nextPicture = null;
+    next?.();
   }
 }
 

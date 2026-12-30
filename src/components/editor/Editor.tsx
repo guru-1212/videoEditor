@@ -1,4 +1,5 @@
 "use client";
+import { useCleanVoices } from "@/lib/client/clean-voice";
 import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import { VariantBar } from "./VariantBar";
 import { Wizard } from "./Wizard";
 
 export function Editor({ id }: { id: string }) {
+  useCleanVoices(id);
   const loaded = useEditor((s) => s.project?.id === id);
   const loadError = useEditor((s) => s.loadError);
   const [timelineH, setTimelineH] = useState(300);

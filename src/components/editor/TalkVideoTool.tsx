@@ -5,6 +5,8 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { hearTalk } from "@/lib/client/captions";
 import { useMediaQuery } from "@/lib/client/media-query";
+import { putClean } from "@/lib/client/clean-voice";
+import { isCleaned } from "@/lib/engine/clean-voice";
 import { useEditor } from "@/lib/editor/store";
 import { validCut } from "@/lib/engine/cuts";
 import { ACCEPT, FORMATS } from "@/lib/engine/formats";
@@ -42,11 +44,11 @@ async function prepare(which: Which, asset: Asset, clean: boolean) {
   progress(asset.id, 0);
   let cur = asset;
   try {
-    if (clean && !asset.files.voice && !failed.has(asset.id)) {
+    if (clean && !isCleaned(asset) && !asset.voiceFailed && !failed.has(asset.id)) {
       try {
         const { makeCleanVoice } = await import("@/lib/local/voice");
-        cur = await makeCleanVoice(asset, (f) => progress(asset.id, f));
-        useEditor.setState((s) => ({ assets: { ...s.assets, [cur.id]: { ...s.assets[cur.id], files: { ...s.assets[cur.id]?.files, ...cur.files } } } }));
+        cur = await makeCleanVoice(asset, { onProgress: (f) => progress(asset.id, f) });
+        putClean(cur);
       } catch (e) {
         failed.add(asset.id);
         S().notify(`Couldn't clean this sound (${(e as Error).message}). The video's own sound is used.`, "info");
@@ -82,7 +84,7 @@ export function TalkVideoTool({ which, title, hint, long: tooLong }: { which: Wh
   const ready = asset?.status === "ready";
   const sound = asset?.hasAudio !== false;
   const clean = !!video?.clean && LOCAL_MODE;
-  const todo = ready && sound && (!video?.talk || (clean && !asset.files.voice && !failed.has(asset.id)));
+  const todo = ready && sound && (!video?.talk || (clean && !isCleaned(asset) && !asset.voiceFailed && !failed.has(asset.id)));
   useEffect(() => {
     if (todo && asset) void prepare(which, asset, clean);
   }, [todo, which, asset, clean]);
@@ -136,10 +138,10 @@ export function TalkVideoTool({ which, title, hint, long: tooLong }: { which: Wh
                 {LOCAL_MODE && (
                   <div data-clean-toggle>
                     <Toggle label="Clean the voices" checked={!!video.clean} onChange={(v) => setTalk(which, (x) => void (x.clean = v))} />
-                    <p className="mt-1 text-[11px] text-faint">Less background noise, clearer words, and both voices equally loud. Turn it off and on while it plays to hear the difference.</p>
+                    <p className="mt-1 text-[11px] text-faint">Takes away the noise (a fan, traffic, music in the gym), makes the words clearer, and both voices equally loud. Turn it off and on while it plays to hear the difference.</p>
                   </div>
                 )}
-                {clean && !asset.files.voice && busy !== undefined ? (
+                {clean && !isCleaned(asset) && busy !== undefined ? (
                   <div className="space-y-1.5">
                     <p className="flex items-center gap-2 text-muted">
                       <Sparkles size={14} className="text-accent-2" /> Cleaning the voices…

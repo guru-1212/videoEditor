@@ -9,12 +9,13 @@
  * Makes its own test videos. Pictures go to samples/e2e/challenge-*.png.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { RATE, voice } from "./test-voice.mjs";
 
 const ffmpeg = createRequire(import.meta.url)("ffmpeg-static");
 const web = path.resolve("out-mobile");
@@ -28,12 +29,12 @@ const ff = (...a) => {
   return r.stdout;
 };
 const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"];
-/** A talk in a noisy room: a loud voice (300 Hz) at 1-4 s, a quiet one (500 Hz) at 6-9 s, hiss all the time. */
+/** A talk in a noisy room: a loud voice, one 14 dB quieter, hiss all the time. */
 const talk = (name, d, loud, quiet) => {
   const f = path.join(tmp, name);
-  const on = ([a, b], v) => `volume='if(between(t,${a},${b}),${v},0)':eval=frame`;
-  ff("-f", "lavfi", "-i", `testsrc2=s=540x960:r=30:d=${d}`, "-f", "lavfi", "-i", `sine=f=300:r=48000:d=${d}`, "-f", "lavfi", "-i", `sine=f=500:r=48000:d=${d}`, "-f", "lavfi", "-i", `anoisesrc=a=0.012:c=white:r=48000:d=${d}`,
-    "-filter_complex", `[1:a]${on(loud, 3)},tremolo=f=4:d=0.6[l];[2:a]${on(quiet, 0.5)},tremolo=f=4:d=0.6[q];[l][q][3:a]amix=inputs=3:normalize=0[a]`, "-map", "0:v", "-map", "[a]", ...x264, f);
+  const [a, b] = [voice(d, 130, 1, [loud]), voice(d, 210, 1.16, [quiet])];
+  writeFileSync(`${f}.f32`, Buffer.from(a.map((v, i) => v * 1.5 + b[i] * 0.3 + (Math.random() - 0.5) * 0.024).buffer));
+  ff("-f", "lavfi", "-i", `testsrc2=s=540x960:r=30:d=${d}`, "-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", `${f}.f32`, "-map", "0:v", "-map", "1:a", ...x264, f);
   return f;
 };
 const chat = talk("chat.mp4", 11, [1, 4], [6, 9]);
@@ -217,7 +218,7 @@ try {
   const dares = row.filter((c) => c.ask === "chat");
   const loud = rms(dares[0].start + 0.5, dares[0].start + 2.5, voices);
   const quiet = rms(dares.at(-1).start + 0.6, dares.at(-1).start + 2.6, voices);
-  ok(loud > 0.05 && quiet > 0.05 && Math.max(loud / quiet, quiet / loud) < 1.6, `both voices are as loud (${loud.toFixed(3)} and ${quiet.toFixed(3)}; recorded 6 times apart)`);
+  ok(loud > 0.05 && quiet > 0.05 && Math.max(loud / quiet, quiet / loud) < 1.6, `both voices are as loud (${loud.toFixed(3)} and ${quiet.toFixed(3)}; recorded 5 times apart)`);
   const hiss = rms(dares[0].start + 0.5, dares[0].start + 2.5, high);
   ok(hiss < loud * 0.12, `little hiss under the voices (${hiss.toFixed(4)})`);
   const songOn = rms(work[0].start + 0.2, reps.start - 0.1, high);

@@ -36,6 +36,8 @@ interface VideoSlot {
 interface AudioSlot {
   el: HTMLAudioElement;
   assetId: string;
+  /** The file it plays. */
+  key: string;
   lastUsed: number;
 }
 
@@ -49,11 +51,11 @@ function trackAudible(project: Project, trackId: string): boolean {
   return true;
 }
 
-/** The sound file a clip plays by itself: a song, or the cleaned voice of a talking video. Null = the video's own sound. */
+/** The sound file a clip plays by itself: a song, a recording, or a cleaned voice. Null = the video's own sound. */
 function soundKey(c: Clip, a: Asset | undefined): string | null {
   if (!a) return null;
-  if (c.type === "audio") return a.files.original;
-  return c.type === "media" && c.voice && a.files.voice ? a.files.voice : null;
+  if (c.voice && a.files.voice) return a.files.voice;
+  return c.type === "audio" ? a.files.original : null;
 }
 
 function fadeGain(c: Clip, lt: number): number {
@@ -265,15 +267,22 @@ export class PreviewMedia {
     for (const c of project.clips) {
       const a = c.assetId ? this.assets[c.assetId] : undefined;
       const key = soundKey(c, a);
+      let slot = this.audios.get(c.id);
+      if (slot && slot.key !== key) {
+        // Cleaned voice switched on or off, or just made: the other file from here on.
+        slot.el.pause();
+        slot.el.removeAttribute("src");
+        this.audios.delete(c.id);
+        slot = undefined;
+      }
       if (!a || !key) continue;
       const lt = t - c.start;
       const active = playing && lt >= 0 && lt < c.duration && trackAudible(project, c.trackId) && c.volume > 0.001;
-      let slot = this.audios.get(c.id);
       if (!slot && (active || (lt > -LOOKAHEAD && lt < c.duration))) {
         const el = new Audio();
         el.preload = "auto";
         el.src = fileUrl(key);
-        slot = { el, assetId: a.id, lastUsed: now };
+        slot = { el, assetId: a.id, key, lastUsed: now };
         this.audios.set(c.id, slot);
       }
       if (!slot) continue;
@@ -281,15 +290,17 @@ export class PreviewMedia {
       const el = slot.el;
       if (!active) {
         if (!el.paused) el.pause();
+        // Waiting for its turn: at its first moment already, so what was trimmed off isn't heard.
+        if (lt < 0 && el.readyState > 0 && !el.seeking && Math.abs(el.currentTime - c.sourceIn) > 0.03) el.currentTime = c.sourceIn;
         continue;
       }
       const want = sourceTimeAt(c, lt);
       el.volume = Math.max(0, Math.min(1, c.volume * fadeGain(c, lt) * (c.type === "audio" ? songLevel(quiet, t) : 1) * this.masterVolume));
-      const speed = Math.max(0.0625, Math.min(16, c.speed * this.rate));
+      const speed = Math.max(0.0625, Math.min(16, valueAt(c, "speed", lt) * this.rate));
       if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
       // The playback clock follows the music (see masterTime), so a gap here means a scrub or a
       // second audio clip; small drift is left alone because every seek is an audible skip.
-      if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want;
+      if (Math.abs(el.currentTime - want) > (el.paused ? 0.08 : 0.3)) el.currentTime = want;
       if (el.paused) void el.play().catch(() => {});
     }
 

@@ -1,4 +1,7 @@
 "use client";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { CleanVoice } from "./CleanVoice";
+import { ownSound } from "@/lib/client/clean-voice";
 import { ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown, ChevronRight, Crosshair, Download, Film, FolderOpen, ImagePlus, ListOrdered, Loader2, Palette, Mic2, Music4, PartyPopper, RefreshCw, Scissors, Shuffle, SlidersHorizontal, Sparkles, Type, Wand2, X, Zap } from "lucide-react";
 import { Dialog as D } from "radix-ui";
 import { useEffect, useState } from "react";
@@ -90,6 +93,13 @@ const TALK_STEPS: Step[] = [
 ];
 const TALK_STEPS_KNOWN = TALK_STEPS.filter((s) => s.name !== "Who talks");
 type Flow = Pick<Project, "ask" | "talk" | "style">;
+/** Clean voice for the whole "Simple" reel: also for the one that is on the timeline already. */
+const cleanOwnSound = (on: boolean) =>
+  useEditor.getState().update((d) => {
+    d.cleanVoice = on;
+    for (const c of d.clips) if (c.type === "media" && c.assetId) c.voice = on;
+  });
+
 const isSimple = (p: Flow) => !p.ask && !p.talk && keepsWhole(p.style);
 
 /** Everything else is optional: a page opened from "More options" in the step it belongs to. */
@@ -498,6 +508,11 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
       <div className="mt-3">
         <SongFromLink compact={!!music} />
       </div>
+      {LOCAL_MODE && isSimple(project) && !music && ownSound(project, assets).length > 0 && (
+        <div className="mt-4 rounded-xl border border-line bg-panel-2 p-3">
+          <CleanVoice ids={ownSound(project, assets)} checked={!!project.cleanVoice} onChange={cleanOwnSound} hint="Without a song your video keeps its own sound. This takes the noise away and makes the words clearer." />
+        </div>
+      )}
       <div className="mt-3 flex items-center gap-3">
         {library.length > 0 && (
           <Button variant="ghost" size="sm" icon={<FolderOpen size={14} />} onClick={() => setShowLib(!showLib)}>
