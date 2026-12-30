@@ -18,16 +18,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: "1.0.57",
-    title: "An easier editor: swipe, tap, split, and a cleaner screen",
+    version: "1.0.58",
+    title: "New template: Simple (whole video, no cuts)",
     items: [
       {
-        id: "57-simple",
+        id: "58-simple",
         title: "New template: Simple",
         what: "Your whole video with a song, effects on the big beats, and your text. Nothing is cut and nothing moves on its own. Cut by hand if you want to: making the reel again keeps your cuts and only changes the beat effects.",
         test: ["Home › Simple: add a video, a song and your words, then Make reel.", "On the timeline there is one clip, as long as your video.", "Stop the line, tap the video, Split: only your cut is there."],
         help: "simple",
       },
+    ],
+  },
+  {
+    version: "1.0.57",
+    title: "An easier editor: swipe, tap, split, and a cleaner screen",
+    items: [
       {
         id: "57-timeline",
         title: "Swipe the timeline, cut at the line",
