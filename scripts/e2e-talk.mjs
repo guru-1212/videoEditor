@@ -255,11 +255,141 @@ try {
   [0.05, a, (a + b) / 2, b].forEach((t, i) => ff("-ss", String(t), "-i", out.mp4, "-frames:v", "1", "-vf", "scale=360:-1", path.join(tmp, `f${i}.png`)));
   ff(...[0, 1, 2, 3].flatMap((i) => ["-i", path.join(tmp, `f${i}.png`)]), "-filter_complex", "hstack=inputs=4", path.join(outDir, "talk-9-frames.png"));
 
+  step("Crop the sound on the timeline");
+  /** The picture, the ball and the words are all as long as the sound, which starts at 0 and has no hole. */
+  const together = (q) => {
+    const s = audio(q);
+    let t = 0;
+    for (const c of s) {
+      if (Math.abs(c.start - t) > 0.03) return `hole at ${t}`;
+      t = c.start + c.duration;
+    }
+    const off = q.clips.filter((c) => c.type !== "audio" && (c.start > 0.01 || Math.abs(c.duration - t) > 0.03));
+    return off.length ? `${off.length} rows of another length than ${t}` : "";
+  };
+  await page.locator(`[data-clip="${say.id}"]`).tap();
+  await page.locator("[data-tool=sound]").tap();
+  const cutter = page.locator("[data-tool-sheet=sound] [data-sound-cutter]");
+  await cutter.waitFor();
+  await cutter.locator("svg rect").first().waitFor({ state: "attached" });
+  await page.waitForTimeout(400);
+  await shot("14-crop");
+  /** Drag an edge with a finger to a second of the file. */
+  const cdp = await page.context().newCDPSession(page);
+  const dragEdge = async (box, edge, to, long) => {
+    const s = await box.locator("[data-sound-strip]").boundingBox();
+    const h = await box.locator(`[data-sound-edge=${edge}]`).boundingBox();
+    // On the yellow part, which begins at the edge itself.
+    const x0 = edge === "from" ? h.x + h.width - 6 : h.x + 6;
+    const y = h.y + h.height / 2;
+    const dx = (to / long) * s.width + s.x - (edge === "from" ? h.x + h.width : h.x);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+    for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + (dx * i) / 8, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(300);
+  };
+  await dragEdge(cutter, "from", 2.45, len);
+  await shot("15-cropped");
+  let q1 = await saved();
+  ok(Math.abs(audio(q1)[0].sourceIn - 2.45) < 0.12 && audio(q1)[0].start === 0, `the start dragged to 2.45 s: it begins at ${audio(q1)[0].sourceIn} s of the recording`);
+  ok(!together(q1), `everything is as long as the talk ${together(q1)}`);
+  await cutter.getByRole("button", { name: "Play", exact: true }).tap();
+  await page.waitForFunction(() => document.querySelector("[data-sound-cutter] audio").currentTime > 4.9, null, { timeout: 15000 });
+  await cutter.locator("[data-sound-here=to]").tap();
+  q1 = await saved();
+  const stop = audio(q1)[0].sourceIn + audio(q1)[0].duration;
+  ok(stop > 4.8 && stop < 6 && !together(q1), `“End here” while it plays: it ends at ${stop.toFixed(2)} s ${together(q1)}`);
+  await cutter.locator("[data-sound-all]").tap();
+  q1 = await saved();
+  ok(Math.abs(audio(q1)[0].duration - len) < 0.02 && !together(q1), "“Use all” brings everything back");
+  await dragEdge(cutter, "from", 2.45, len);
+  await page.keyboard.press("Escape");
+
+  step("Make it again: the crop stays");
+  await page.locator("[data-reel-tool=music], [data-tool=back]").first().tap();
+  if (await page.locator("[data-tool=back]").count()) await page.locator("[data-tool=back]").tap();
+  if (!(await page.locator("[data-talk-clip]").count())) await page.locator("[data-reel-tool=music]").tap();
+  await page.locator("[data-talk-clip]").waitFor();
+  await page.waitForTimeout(300);
+  await shot("16-music-panel");
+  await page.getByRole("button", { name: "Who talks when" }).tap();
+  await d.locator("[data-talk-strip]").waitFor();
+  await page.waitForTimeout(500);
+  ok((await d.locator("[data-talk-gone]").count()) === 1, "who talks when: what was cropped is shown as cut out");
+  await shot("17-who-cropped");
+  await next.click();
+  await makeIt();
+  await watch();
+  q1 = await saved();
+  ok(Math.abs(audio(q1)[0].sourceIn - 2.45) < 0.12 && !together(q1), "made again: still cropped, still matched");
+  const cropOut = await exportReel("talk-cropped.mp4");
+  const from = audio(q1)[0].sourceIn;
+  ok(Math.abs(cropOut.seconds - (len - from)) < 0.12, `the MP4 is ${cropOut.seconds.toFixed(2)} s`);
+  const sideOf = (o, t) => o.light(t, 0.03, 0.38, 0.25, 0.18) / o.light(t, 0.72, 0.38, 0.25, 0.18);
+  if (!process.env.TALK_AUDIO) {
+    const [b1, a2] = [3.7 - from, 6.2 - from];
+    ok(sideOf(cropOut, a2) > sideOf(cropOut, b1) * 1.5 && cropOut.sound(b1) > 0.01 && cropOut.sound(a2) > 0.01, `in the MP4 AI 2 is lit first, then AI 1 (${sideOf(cropOut, b1).toFixed(2)}, ${sideOf(cropOut, a2).toFixed(2)})`);
+
+    step("A piece cut in another app takes the place of the recording");
+    const piece = path.join(tmp, "piece.m4a");
+    ff("-ss", "2.5", "-t", "4.9", "-i", mixed, piece);
+    const addSound = async (file, use) => {
+      if (!(await page.locator("[data-talk-match]").count())) await page.locator("[data-reel-tool=music]").tap();
+      await page.locator("[data-help=ai-talk-sound]").waitFor();
+      await page.locator("section:has-text('Add a sound') input[type=file]").setInputFiles(file);
+      await page.locator("[data-new-sound]").waitFor({ timeout: 30000 });
+      await page.waitForTimeout(300);
+      if (use === "instead") await shot("18-what-is-it");
+      await page.locator(`[data-sound-use=${use}]`).tap();
+    };
+    await addSound(piece, "instead");
+    await page.getByText(/^Matched/).first().waitFor({ timeout: 60000 });
+    await page.waitForTimeout(600);
+    await shot("19-replaced");
+    const q2 = await saved();
+    ok(audio(q2).length === 1 && Math.abs(audio(q2)[0].duration - 4.9) < 0.15 && !together(q2), `the reel is ${audio(q2)[0].duration} s now ${together(q2)}`);
+    const said = q2.clips.find((c) => c.fx?.talk).fx.talk.voices;
+    ok(said.length === 1 && said[0].parts.map((x) => x.who).join("").replace(/(.)\1+/g, "$1") === "ba", `AI 2 is still AI 2, though it talks first now: ${said[0].parts.map((x) => x.who).join("")}`);
+
+    step("Music under it, then “Match again”");
+    await addSound(one, "music");
+    await page.getByText(/^Quiet music/).first().waitFor({ timeout: 30000 });
+    const q3 = await saved();
+    const under = audio(q3).find((c) => c.volume < 0.2);
+    ok(audio(q3).length === 2 && under && under.duration < 5.1 && q3.clips.find((c) => c.fx?.talk).fx.talk.voices.length === 1, "it is quiet, no longer than the reel, and the ball doesn't follow it");
+    await page.locator("[data-reel-tool=music], [data-tool=back]").first().tap();
+    if (!(await page.locator("[data-talk-again]").count())) await page.locator("[data-reel-tool=music]").tap();
+    await page.locator("[data-talk-again]").tap();
+    await page.getByText(/^Matched/).first().waitFor({ timeout: 60000 });
+    const q4 = await saved();
+    ok(q4.clips.find((c) => c.fx?.talk).fx.talk.voices[0].parts.map((x) => x.who).join("").replace(/(.)\1+/g, "$1") === "ba", "matched again: the same AIs");
+    const cut = await exportReel("talk-piece.mp4");
+    ok(sideOf(cut, 3.7) > sideOf(cut, 1.2) * 1.5, `in the MP4 AI 2 is lit first, then AI 1 (${sideOf(cut, 1.2).toFixed(2)}, ${sideOf(cut, 3.7).toFixed(2)})`);
+  }
+
   step("Two files of one talk, the first one a video; own picture; wide");
   await start(film, two);
   ok((await steps()).startsWith("Voices,Look,Make"), `no “Who talks” step: ${await steps()}`);
   ok(await d.locator("[data-talk-together] [role=switch], [data-talk-together] input").first().evaluate((e) => e.checked ?? e.getAttribute("aria-checked") === "true"), "the app sees they belong together");
   await shot("10-two-files");
+  await d.locator("[data-talk-voice] [data-talk-crop]").first().tap();
+  await d.locator("[data-sound-cutter] svg rect").first().waitFor({ state: "attached" });
+  await d.locator("[data-sound-cutter]").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  if (!process.env.TALK_AUDIO) {
+    const cdp2 = await page.context().newCDPSession(page);
+    const strip2 = await d.locator("[data-sound-strip]").boundingBox();
+    const grip = await d.locator("[data-sound-edge=from]").boundingBox();
+    const y = grip.y + grip.height / 2;
+    const x0 = grip.x + grip.width - 6;
+    await cdp2.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+    for (let i = 1; i <= 6; i++) await cdp2.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((2 / LONG) * strip2.width * i) / 6, y }] });
+    await cdp2.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(400);
+    const used = await d.locator("[data-talk-used]").allInnerTexts();
+    ok(used.length === 2 && used.every((x) => /^0:07\.\d of/.test(x)), `Crop in the setup: both files of the talk alike (${used.join(" · ")})`);
+  }
+  await shot("10b-crop-setup");
   await next.click();
   await ready();
   ok((await d.getByRole("textbox", { name: "Title", exact: true }).inputValue()) !== "Will AI take our jobs?", "a new video starts without the last title");
@@ -275,8 +405,19 @@ try {
   ok(audio(q).length === 2 && audio(q).every((c) => c.start === 0) && q.settings.aspectRatio === "16:9", "both sounds start together, on two rows");
   ok(q.clips.filter((c) => c.trackId === "v1").length === 1 && q.clips.every((c) => c.type !== "video") && q.clips.find((c) => c.trackId === "v1").assetId === q.talk.picture, "the video's own picture isn't used");
   const wide = await exportReel("talk-wide.mp4");
-  ok(Math.abs(wide.seconds - 9.6) < 0.15, `the MP4 is ${wide.seconds.toFixed(2)} s`);
+  ok(Math.abs(wide.seconds - (process.env.TALK_AUDIO ? 9.6 : 7.6)) < 0.15, `the MP4 is ${wide.seconds.toFixed(2)} s`);
   ff("-ss", "1", "-i", wide.mp4, "-frames:v", "1", path.join(outDir, "talk-12-wide.png"));
+
+  if (!process.env.TALK_AUDIO) {
+    step("Trim the picture: the talk goes along");
+    await page.locator(`[data-clip="${q.clips.find((c) => c.trackId === "v1").id}"]`).tap();
+    await page.locator("[data-tool=trim]").tap();
+    for (let i = 0; i < 5; i++) await page.locator("[data-nudge=start-on]").tap();
+    const t = await saved();
+    const cutBy = audio(t)[0].sourceIn - audio(q)[0].sourceIn;
+    ok(cutBy > 0.4 && audio(t).length === 2 && !together(t.clips.length ? { clips: t.clips.filter((c) => c.trackId !== "a2") } : t) && audio(t).every((c) => c.start === 0 && Math.abs(c.sourceIn - audio(t)[0].sourceIn) < 0.01), `the start of the picture ${cutBy.toFixed(2)} s later: both voices too`);
+    await page.keyboard.press("Escape");
+  }
 
   step("A file nobody is heard in");
   await start();

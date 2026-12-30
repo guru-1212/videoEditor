@@ -15,6 +15,7 @@ import { EASING_LABELS } from "@/lib/engine/easing";
 import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
+import { CropSoundSection, FollowToggle, TalkMatch } from "./TalkSound";
 import { TalkLookControls } from "./TalkSteps";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
@@ -1200,15 +1201,7 @@ export function FxPanel({ clips }: ForClips) {
           <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
           <ClipSlider label="Lightning and sparks" value={fx.intensity} mixed={mixed((x) => x.intensity)} min={0} max={1.5} step={0.01} defaultValue={1} format={pct} onChange={(v) => set((x) => void (x.intensity = r3(v)))} />
           {fx.talk && <TalkLookControls look={fx.talk} />}
-          <Button
-            size="sm"
-            onClick={() => {
-              S().update((d) => void (d.wizardStep = 24), { history: false });
-              S().set({ wizardOpen: true });
-            }}
-          >
-            Change who talks when
-          </Button>
+          <TalkMatch />
         </Section>
         <Section title="Timing">
           <TimingFields clips={clips} />
@@ -1705,12 +1698,11 @@ function AudioPanel({ clips }: ForClips) {
       <Section title="Audio">
         {clips.length === 1 && <p className="-mt-1 truncate text-[11px] text-faint">{asset?.name ?? "Missing audio"}</p>}
         <VolumeSection clips={clips} />
+        <FollowToggle clips={clips} />
         <FadeSection clips={clips} />
-        {clips.length === 1 && (
-          <Field label="Song starts at" hint="which part of the song plays">
-            <NumberInput value={clip.sourceIn} min={0} max={asset?.duration} step={0.1} suffix="s" onChange={(v) => patch(clips, (c) => void (c.sourceIn = r3(v)))} />
-          </Field>
-        )}
+      </Section>
+      <Section title="Crop the sound" help="crop-sound">
+        <CropSoundSection clips={clips} />
       </Section>
       <Section title="Timing">
         <TimingFields clips={clips} />

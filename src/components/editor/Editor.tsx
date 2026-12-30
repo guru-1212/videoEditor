@@ -18,6 +18,7 @@ import { AiPanel } from "./AiPanel";
 import { Notices, RecoveryBanner } from "./Notices";
 import { Preview } from "./Preview";
 import { ShortcutsDialog, useShortcuts } from "./Shortcuts";
+import { NewSoundDialog } from "./TalkSound";
 import { Timeline } from "./Timeline";
 import { TRY_KEY } from "@/lib/releases";
 import { MorePanel, ReelBar } from "./PhonePanels";
@@ -79,6 +80,7 @@ export function Editor({ id }: { id: string }) {
     <>
       <Wizard />
       <UsesSheet />
+      <NewSoundDialog />
       <AskSearch />
       <AiPanel />
       <ExportDialog />

@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileUrl } from "@/lib/client/api";
-import { cmd } from "@/lib/editor/commands";
+import { cmd, withTalk } from "@/lib/editor/commands";
 import { useEditor } from "@/lib/editor/store";
 import { keyframeTimes, sourceTimeAt } from "@/lib/engine/keyframes";
 import { LEVEL_HOP, levelAt } from "@/lib/engine/ai-talk";
@@ -455,7 +455,7 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
           // Move in an order that doesn't let moved clips overwrite each other.
           const order = [...d.ids].sort((a, b) => (d.dt > 0 ? d.starts[b] - d.starts[a] : d.starts[a] - d.starts[b]));
           for (const id of order) out = moveClip(out, id, d.starts[id] + d.dt, d.trackId ?? undefined);
-          return out;
+          return withTalk(clips, out, { how: "ends" });
         });
       } else if (d.kind === "trim") {
         dragMoved.current = true;
@@ -1811,7 +1811,7 @@ function ClipMenu({ x, y, clipId, onClose, onSelectRow }: { x: number; y: number
           { label: "Delete, leave a gap", hint: "Shift+Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
         ]
       : [
-          { label: "Delete", hint: "Del", danger: true, onClick: () => cmd.deleteSelected("gap") },
+          { label: "Delete", hint: "Del", danger: true, onClick: () => cmd.deleteSelected() },
           { label: "Delete & close gap", danger: true, onClick: () => cmd.deleteSelected("ripple") },
         ]),
     ...(clip.type === "media" ? [{ label: "Delete & extend previous (keep beats)", danger: true, onClick: cmd.deleteFill }] : []),

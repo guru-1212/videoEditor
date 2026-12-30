@@ -40,6 +40,7 @@ import {
   trackClips,
   baseBeatId,
 } from "@/lib/engine/timeline-ops";
+import { cropSound, followTalk, talkClips, talkIds, type TalkEdit } from "@/lib/engine/talk-fit";
 import { familyOf, pasteSettings } from "@/lib/engine/clip-settings";
 import { deleteAndRefit, moveAndRefit, refitContext, setLengths, slowAndStretch, trimClips, type RefitOptions, type SlowLength } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
@@ -114,12 +115,29 @@ export function beatPeriod(p: Project): number {
   return p.analysis?.bpm ? 60 / p.analysis.bpm : 0.5;
 }
 
+/**
+ * In an "AI Talk" reel the picture, the ball and the words follow the talk; other reels are left
+ * as they are. `before`: how the clips were.
+ */
+export function withTalk(before: Clip[], after: Clip[], edit: TalkEdit): Clip[] {
+  const p = S().project;
+  return p?.talk ? followTalk(before, after, talkIds({ clips: before, talk: p.talk }), edit) : after;
+}
+let toldTalk = false;
+/** Once per visit: why the other rows changed too. */
+function tellTalk(before: Clip[]) {
+  const p = S().project;
+  if (!p?.talk || toldTalk || Math.abs(timelineEnd(before) - timelineEnd(p.clips)) < 0.05) return;
+  toldTalk = true;
+  S().notify("The talk, picture, ball and words were cut together, so they stay matched");
+}
+
 export const cmd = {
   splitAtPlayhead() {
     const { project, time, selection } = S();
     if (!project) return;
     let ids = editableSelection().map((c) => c.id);
-    if (!ids.length) ids = project.clips.filter((c) => !c.locked && !trackLocked(project, c.trackId) && time > c.start && time < c.start + c.duration && c.type !== "audio").map((c) => c.id);
+    if (!ids.length) ids = project.clips.filter((c) => !c.locked && !trackLocked(project, c.trackId) && time > c.start && time < c.start + c.duration && (project.talk ? c.trackId === TRACK_IDS.main || talkClips([c], talkIds(project)).length > 0 : c.type !== "audio")).map((c) => c.id);
     if (!ids.length) return S().notify("Move the line over a clip, then tap Split");
     // Nothing to cut: say so instead of doing nothing.
     if (splitAt(project.clips, ids, time).length === project.clips.length) return S().notify(selection.length ? "The line isn’t inside the selected clip. Move it there, then tap Split" : "The line is right on a cut. Move it a little, then tap Split");
@@ -141,8 +159,13 @@ export const cmd = {
     const ids = sel.map((c) => c.id);
     const onMain = sel.some((c) => c.trackId === TRACK_IDS.main && c.type === "media");
     const mode = how ?? (onMain ? "refit" : S().rippleDelete ? "ripple" : "gap");
-    if (mode === "refit") S().setClips((clips) => deleteAndRefit(clips, ids, refitOptions()));
-    else S().setClips((clips) => deleteClips(clips, ids, mode));
+    const before = S().project!.clips;
+    S().setClips((clips) => {
+      const out = mode === "refit" ? deleteAndRefit(clips, ids, refitOptions()) : deleteClips(clips, ids, mode);
+      // Not when a gap was asked for.
+      return how === "gap" ? out : withTalk(clips, out, { how: "cut", of: ids });
+    });
+    tellTalk(before);
     S().select([]);
   },
 
@@ -166,7 +189,9 @@ export const cmd = {
     const cut = picked.length ? picked : under ? [under] : [];
     if (!cut.length) return S().notify("Move the white line inside the clip first (not right on its edge)");
     if (cut.every((c) => c.locked || trackLocked(project, c.trackId))) return S().notify("That clip is locked");
-    S().setClips((clips) => cut.reduce((all, c) => trimClips(all, [c.id], edge, time - (edge === "start" ? c.start : c.start + c.duration), refitOptions), clips));
+    const ids = cut.map((c) => c.id);
+    S().setClips((clips) => withTalk(clips, cut.reduce((all, c) => trimClips(all, [c.id], edge, time - (edge === "start" ? c.start : c.start + c.duration), refitOptions), clips), { how: "cut", of: ids, edge }));
+    tellTalk(project.clips);
     tellContinued(project.clips, cut.map((c) => c.id), edge);
     const lead = S().project?.clips.find((c) => c.id === cut[0].id);
     if (lead) S().setTime(edge === "start" ? lead.start : Math.min(time, lead.start + lead.duration - 0.03));
@@ -177,17 +202,39 @@ export const cmd = {
    * Call begin() first and endTrim() when the finger lifts, so the whole drag is one undo step.
    */
   trimTo(from: Clip[], ids: string[], edge: "start" | "end", by: number) {
-    S().setClips(() => (Math.abs(by) < 1e-3 ? from : trimClips(from, ids, edge, by, refitOptions)));
+    S().setClips(() => (Math.abs(by) < 1e-3 ? from : withTalk(from, trimClips(from, ids, edge, by, refitOptions), { how: "ends" })));
+  },
+
+  /** The edge was moved by a button, not dragged. */
+  nudgeEdge(ids: string[], edge: "start" | "end", by: number) {
+    const from = S().project!.clips;
+    S().setClips((clips) => withTalk(clips, trimClips(clips, ids, edge, by, refitOptions), { how: "cut", of: ids, edge }));
+    tellTalk(from);
+  },
+
+  /** Use only the seconds [from, to] of a sound's file. */
+  cropSound(id: string, from: number, to: number) {
+    const p = S().project;
+    if (!p) return;
+    S().setClips((clips) => cropSound(clips, id, from, to, S().assets, p.talk ? talkIds(p) : new Set()));
+    tellTalk(p.clips);
   },
 
   endTrim(from: Clip[], ids: string[], edge: "start" | "end") {
+    const p = S().project;
+    if (p?.talk && p.clips !== from) {
+      S().setClips((clips) => withTalk(from, clips, { how: "cut", of: ids, edge }));
+      const first = S().project!.clips.find((c) => c.id === ids[0]);
+      if (first) S().setTime(edge === "start" ? first.start : first.start + first.duration - 1 / 30);
+    }
     S().commit();
+    tellTalk(from);
     tellContinued(from, ids, edge);
   },
 
   /** Give each of these clips the same length. */
   setLength(ids: string[], seconds: number) {
-    S().setClips((clips) => setLengths(clips, ids, seconds, refitOptions));
+    S().setClips((clips) => withTalk(clips, setLengths(clips, ids, seconds, refitOptions), { how: "cut", of: ids, edge: "end" }));
   },
 
   /** Beat snap: on, cuts land on the beats; off, clips end exactly where you let go. Remembered. */
@@ -202,7 +249,7 @@ export const cmd = {
     const { project, selection, time, setTime, set } = S();
     const clips = project?.clips.filter((c) => selection.includes(c.id)) ?? [];
     set({ tool, mobilePanel: "timeline" });
-    if (!clips.length || tool === "trim" || tool === "volume" || tool === "more") return;
+    if (!clips.length || tool === "trim" || tool === "sound" || tool === "volume" || tool === "more") return;
     if (tool === "transition" && clips.length === 1) return setTime(clips[0].start);
     if (clips.some((c) => time >= c.start && time < c.start + c.duration)) return;
     const c = clips[0];
@@ -263,7 +310,7 @@ export const cmd = {
     S().setClips((clips) => {
       const r = duplicateClips(clips, ids);
       newIds = r.newIds;
-      return r.clips;
+      return withTalk(clips, r.clips, { how: "ends" });
     });
     S().select(newIds);
   },
@@ -290,7 +337,7 @@ export const cmd = {
     S().setClips((clips) => {
       let out = clips;
       for (const c of sel) out = moveClip(out, c.id, c.start + dt);
-      return out;
+      return withTalk(clips, out, { how: "ends" });
     });
   },
 

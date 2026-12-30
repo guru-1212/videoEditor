@@ -50,6 +50,7 @@ import { TextTemplatePicker } from "./TextTemplatePicker";
 import { BeatPlanCard } from "./BeatPlan";
 import { askUsesFor, setUses, UsesBadge, removeFromReel } from "./MediaUses";
 import { SongFromLink, SongPlayer } from "./SongTools";
+import { TalkSoundPanel } from "./TalkSound";
 import { LyricsPanel } from "./Lyrics";
 
 /** What "Continue video" does (media order). */
@@ -338,6 +339,13 @@ function MusicTab() {
   const a = project.analysis;
   const status = project.analysisStatus;
 
+  if (project.talk)
+    return (
+      <>
+        <TalkSoundPanel onLibrary={() => setLibOpen(true)} />
+        <LibraryPicker open={libOpen} onOpenChange={setLibOpen} kind="audio" />
+      </>
+    );
   return (
     <>
       <Section help="music" title="Music">

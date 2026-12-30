@@ -319,7 +319,7 @@ export interface FxSpec {
   /** "buildUp": what grows over the block (default both). */
   build?: "both" | "shake" | "zoom";
   /** "aiTalk": the ball that follows the voices (see ai-talk.ts). */
-  talk?: AiTalkLook & { voices: AiTalkVoice[] };
+  talk?: AiTalkLook & { voices: AiTalkVoice[]; /** The picture the ball lies on: moved, zoomed or cropped, the ball goes along. */ picture?: string | null };
   /** "beatSteps": the ball that falls from step to step on the song's beats (see beat-steps.ts). */
   steps?: BeatStepsLook & { song: BeatStepsSong };
 }
@@ -449,6 +449,8 @@ export interface AiTalkVoice {
   level: string;
   /** The talking parts, in the recording's seconds. */
   parts: { s: number; e: number; who: AiSide }[];
+  /** The parts of the recording that are used, in its own seconds (missing: all of it). */
+  keep?: [number, number][];
   /** The user said who talks when. False: `parts` is what the app heard, and may be heard again in the cleaned sound. Missing: a reel from before this was noted. */
   marked?: boolean;
 }
@@ -461,6 +463,8 @@ export interface AiTalkSetup {
   together: boolean;
   /** Play the cleaned sound of the recordings (noise away, clearer, evenly loud). */
   clean?: boolean;
+  /** What the sound on the timeline was laid out from (see soundPlan in talk-fit.ts): unchanged, it is kept when the reel is made again. */
+  laid?: string;
   /** The still picture, made for the reel's shape (`shape`). */
   picture: string | null;
   shape?: AspectRatio;

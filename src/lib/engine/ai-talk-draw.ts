@@ -10,6 +10,9 @@ import { talkSeed, talkSound } from "./ai-talk";
 import { resetCtx, sideSurface, type Ctx, type Surface } from "./canvas";
 import type { RenderEnv } from "./compositor";
 import { lightEnvelope } from "./lights";
+import { transformAt } from "./keyframes";
+import { TRACK_IDS } from "./project";
+import { placeMatrix, sourceToFrame } from "./tracking";
 import type { AiSide, Clip } from "./types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -76,6 +79,19 @@ function bolt(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, c: Rgb, 
 const SPARK_RATE = 170;
 const SPARK_LIFE = 0.85;
 
+/** Where the ball is and how big: it lies on the picture, so a picture that was moved, zoomed or cropped takes it along. */
+export function ballPlace(clip: Clip, t: number, clips: Clip[], assets: RenderEnv["assets"], W: number, H: number): { x: number; y: number; size: number } {
+  const { x, y, size, picture } = clip.fx!.talk!;
+  const on = picture ? clips.find((c) => c.assetId === picture && c.trackId === TRACK_IDS.main && t >= c.start - 1e-3 && t < c.start + c.duration + 1e-3) : undefined;
+  const a = picture ? assets[picture] : undefined;
+  if (!on || !a?.width || !a.height) return { x, y, size };
+  const tr = transformAt(on, t - on.start);
+  const at = sourceToFrame(on.fit, tr, W, H, a.width, a.height, x, y);
+  const { m } = placeMatrix(on.fit, tr, W, H, a.width, a.height);
+  const zoom = (Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) * Math.min(a.width, a.height)) / Math.min(W, H);
+  return { x: at.x + 0.5, y: at.y + 0.5, size: size * zoom };
+}
+
 /** Draw the talk layer of `clip` at timeline time t. `clips`: the whole timeline (its recordings are what the ball follows). */
 export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[]) {
   const talk = clip.fx?.talk;
@@ -91,10 +107,11 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
   const talking = sound.talking(t);
   const level = Math.max(now.a, now.b);
   const [A, B, C] = [rgb(talk.colorA), rgb(talk.colorB), rgb(talk.colorBall)];
-  const bx = talk.x * W;
-  const by = talk.y * H;
+  const place = ballPlace(clip, t, clips, env.assets, W, H);
+  const bx = place.x * W;
+  const by = place.y * H;
   // Calm: small and slowly breathing. Loud: well over its size.
-  const R = talk.size * m * (0.72 + 0.03 * Math.sin(t * 1.7) + 0.42 * level * (0.4 + 0.6 * power));
+  const R = place.size * m * (0.72 + 0.03 * Math.sin(t * 1.7) + 0.42 * level * (0.4 + 0.6 * power));
 
   ctx.save();
   resetCtx(ctx);
@@ -109,7 +126,7 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
     const s = sideSurface(env.pool, env.factory, w, h);
     paint(s.ctx);
     s.ctx.globalCompositeOperation = "destination-in";
-    const v = s.ctx.createLinearGradient(0, (talk.y - far) * h, 0, (talk.y + far) * h);
+    const v = s.ctx.createLinearGradient(0, (place.y - far) * h, 0, (place.y + far) * h);
     for (const [at, al] of shape) v.addColorStop(at, `rgba(0,0,0,${al})`);
     s.ctx.fillStyle = v;
     s.ctx.fillRect(0, 0, w, h);
@@ -122,7 +139,7 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
   if (pa || pb)
     over((c) => {
       // From left to right one colour turns into the other.
-      const g = c.createLinearGradient((talk.x - 0.2) * w, 0, (talk.x + 0.2) * w, 0);
+      const g = c.createLinearGradient((place.x - 0.2) * w, 0, (place.x + 0.2) * w, 0);
       g.addColorStop(0, css(A, pa));
       g.addColorStop(0.5, css(mix(A, B, pa && pb ? 0.5 : pa ? 0 : 1), 0.5 * (pa + pb)));
       g.addColorStop(1, css(B, pb));
@@ -136,7 +153,7 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
   if (da > 0.005 || db > 0.005)
     over((c) => {
       const g = c.createLinearGradient(0, 0, w, 0);
-      const at = (v: number) => clamp(talk.x + v, 0, 1);
+      const at = (v: number) => clamp(place.x + v, 0, 1);
       g.addColorStop(0, `rgba(2,6,14,${da.toFixed(3)})`);
       g.addColorStop(at(-0.17), `rgba(2,6,14,${da.toFixed(3)})`);
       g.addColorStop(at(0), "rgba(2,6,14,0)");
@@ -146,7 +163,7 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
       c.fillRect(0, 0, w, h);
     }, "source-over");
   if (talk.cover) {
-    const r = talk.size * m * 1.75;
+    const r = place.size * m * 1.75;
     const g = ctx.createRadialGradient(bx, by, 0, bx, by, r);
     g.addColorStop(0, "rgba(4,12,24,1)");
     g.addColorStop(0.58, "rgba(4,12,24,0.97)");
@@ -237,9 +254,9 @@ export function renderTalk(target: Surface, clip: Clip, t: number, env: RenderEn
     const side = l.a >= l.b ? Math.PI : 0;
     // Most fly towards the AI who talks, some anywhere.
     const a = rnd(seed + 13, k) < 0.72 ? side + (rnd(seed + 14, k) - 0.5) * 2.6 : rnd(seed + 14, k) * TAU;
-    const fly = talk.size * m * (0.7 + 2.1 * rnd(seed + 15, k)) * (0.5 + 0.7 * loud);
+    const fly = place.size * m * (0.7 + 2.1 * rnd(seed + 15, k)) * (0.5 + 0.7 * loud);
     const at = (q: number) => {
-      const d = talk.size * m * 0.95 + fly * (1 - Math.pow(1 - q, 2.2));
+      const d = place.size * m * 0.95 + fly * (1 - Math.pow(1 - q, 2.2));
       return [bx + Math.cos(a) * d, by + Math.sin(a) * d + m * 0.05 * q * q] as const;
     };
     const [x1, y1] = at(p);

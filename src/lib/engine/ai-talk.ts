@@ -10,6 +10,7 @@ import type { GenerateOptions, GenerateResult } from "./generator";
 import { sourceTimeAt } from "./keyframes";
 import { makeClip, TRACK_IDS } from "./project";
 import { hashString } from "./random";
+import { keptParts, soundPlan, talkClips, union, without, type Range } from "./talk-fit";
 import { BASE_TEXT } from "./text-templates";
 import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type AiSide, type AiTalkLook, type AiTalkSetup, type AiTalkVoice, type Asset, type AspectRatio, type Clip, type Project, type TextSpec } from "./types";
 
@@ -270,6 +271,73 @@ export function looksTogether(a: AiTalkVoice, b: AiTalkVoice): boolean {
   return one > 0 && both < one * 0.2;
 }
 
+const decode = (level: string) => Float32Array.from(level, (c) => VALUE.get(c) ?? 0);
+
+/** How alike two stretches of loudness are: 1 = the same shape. */
+function alike(x: Float32Array, i: number, y: Float32Array, k: number, n: number): number {
+  let [sx, sy, sxx, syy, sxy] = [0, 0, 0, 0, 0];
+  for (let j = 0; j < n; j++) {
+    const a = x[i + j];
+    const b = y[k + j];
+    sx += a;
+    sy += b;
+    sxx += a * a;
+    syy += b * b;
+    sxy += a * b;
+  }
+  const v = (sxx - (sx * sx) / n) * (syy - (sy * sy) / n);
+  return v < 1e-6 ? 0 : (sxy - (sx * sy) / n) / Math.sqrt(v);
+}
+const ALIKE = 0.9;
+
+/**
+ * A recording that was cut in another app: find each of its parts in the recordings the reel had,
+ * and take over who talks there (also what the user marked by hand). Null: it is another talk.
+ */
+export function carrySpeakers(old: AiTalkVoice[], now: Pick<HeardVoice, "level" | "parts">): Pick<AiTalkVoice, "who" | "parts"> | null {
+  const x = decode(now.level);
+  const from = old.map((v) => decode(v.level));
+  let last = { v: 0, by: 0 };
+  let found = 0;
+  let all = 0;
+  const used = new Set<AiTalkVoice["who"]>();
+  const parts: AiTalkVoice["parts"] = [];
+  for (const p of now.parts) {
+    all += p.e - p.s;
+    // At least 2.4 s of it, or a single word would fit in many places.
+    const mid = (p.s + p.e) / 2;
+    const half = Math.min(3, Math.max(1.2, (p.e - p.s) / 2 + 0.2));
+    const i = Math.max(0, Math.min(Math.round((mid - half) / LEVEL_HOP), x.length - Math.round((2 * half) / LEVEL_HOP)));
+    const n = Math.min(x.length - i, Math.round((2 * half) / LEVEL_HOP));
+    let best = { r: 0, v: 0, by: 0 };
+    const look = (v: number, lo: number, hi: number) => {
+      for (let k = Math.max(0, lo); k <= Math.min(from[v].length - n, hi); k++) {
+        const r = alike(x, i, from[v], k, n);
+        if (r > best.r) best = { r, v, by: (k - i) * LEVEL_HOP };
+      }
+    };
+    // Most cuts leave long stretches in place: look there first.
+    const near = i + Math.round(last.by / LEVEL_HOP);
+    if (n >= 20 && from.length) {
+      look(last.v, near - 4, near + 4);
+      if (best.r < ALIKE) from.forEach((_, v) => look(v, 0, Infinity));
+    }
+    if (best.r < ALIKE) {
+      parts.push({ ...p, who: parts[parts.length - 1]?.who ?? p.who });
+      continue;
+    }
+    found += p.e - p.s;
+    last = best;
+    const v = old[best.v];
+    used.add(v.who);
+    const said = v.who === "both" ? v.parts.flatMap((q) => (Math.min(q.e, p.e + best.by) - Math.max(q.s, p.s + best.by) > 0.08 ? [{ s: r3(Math.max(q.s - best.by, p.s)), e: r3(Math.min(q.e - best.by, p.e)), who: q.who }] : [])) : [];
+    parts.push(...(said.length ? said : [{ ...p, who: speakerAt(v, mid + best.by) }]));
+  }
+  if (!all || found < all * 0.6) return null;
+  const [only] = used;
+  return { who: used.size === 1 ? only : "both", parts };
+}
+
 /* ------------------------------------------------------------------ */
 /* What the ball follows                                               */
 /* ------------------------------------------------------------------ */
@@ -285,7 +353,7 @@ export interface TalkSound {
 export function talkSound(voices: AiTalkVoice[], clips: Clip[]): TalkSound {
   const byId = new Map(voices.map((v) => [v.assetId, v]));
   const list = clips.flatMap((c) => {
-    const voice = c.type === "audio" && c.assetId && c.volume > 0.001 ? byId.get(c.assetId) : undefined;
+    const voice = (c.type === "audio" || c.type === "media") && c.assetId && c.volume > 0.001 ? byId.get(c.assetId) : undefined;
     return voice ? [{ c, voice }] : [];
   });
   const at = (t: number) => {
@@ -330,7 +398,22 @@ function titleSize(title: string, ratio: number): number {
 /** Where the small line sits: clear of Instagram's bar at the top (from the middle, in frame heights). The title starts under it. */
 const LINE_Y: Record<AspectRatio, number> = { "9:16": -0.385, "4:5": -0.44, "1:1": -0.445, "16:9": -0.45 };
 
-/** The reel: the picture, the recording (never cut), the ball and the words, all as long as the talk. */
+/** The recordings as the setup wants them: one after the other, or both from the start; only the parts that are kept. */
+function laySound(setup: AiTalkSetup, voices: AiTalkVoice[], assets: Record<string, Asset>, gen: Clip["gen"]): Clip[] {
+  const kept = voices.map((v) => keptParts(v, assets[v.assetId].duration!));
+  // Two recordings of one talk stay beside each other: what only one of them leaves out is a pause in it.
+  const both = union(kept.flat().map((x): Range => [...x]));
+  let total = 0;
+  return voices.flatMap((v, i) =>
+    kept[i].map(([a, b]) => {
+      const start = setup.together ? a - without([[0, a]], both).reduce((s, [x, y]) => s + y - x, 0) : total;
+      total += b - a;
+      return makeClip({ trackId: setup.together && i % 2 ? TRACK_IDS.audio2 : TRACK_IDS.music, type: "audio", assetId: v.assetId, start: r3(start), sourceIn: r3(a), duration: r3(b - a), label: assets[v.assetId].name, gen, ...(setup.clean && { voice: true }) });
+    }),
+  );
+}
+
+/** The reel: the picture, the recording (cut only where the user did), the ball and the words, all as long as the talk. */
 export function generateTalk(project: Project, assets: Record<string, Asset>, opts: Pick<GenerateOptions, "seed" | "mode" | "fresh">): GenerateResult {
   const setup = project.talk!;
   const info: GenerateResult["generation"] = {
@@ -354,18 +437,14 @@ export function generateTalk(project: Project, assets: Record<string, Asset>, op
   if (!setup.picture || !assets[setup.picture]) throw new Error("The picture is missing. Pick it again in the Look step.");
 
   const gen = { seed: `${SEED}-${opts.seed}`, slot: -1 };
-  const clips: Clip[] = [];
-  let total = 0;
-  voices.forEach((v, i) => {
-    const duration = r3(assets[v.assetId].duration!);
-    const at = setup.together ? 0 : total;
-    clips.push(makeClip({ trackId: setup.together && i % 2 ? TRACK_IDS.audio2 : TRACK_IDS.music, type: "audio", assetId: v.assetId, start: r3(at), duration, label: assets[v.assetId].name, gen, ...(setup.clean && { voice: true }) }));
-    total = setup.together ? Math.max(total, duration) : r3(at + duration);
-  });
+  // The recordings are the same as on the timeline: they stay as they were cut and moved there.
+  const there = talkClips(project.clips, new Set(voices.map((v) => v.assetId)));
+  const clips = there.length && setup.laid === soundPlan(setup) ? there : laySound(setup, voices, assets, gen);
+  const total = r3(Math.max(...clips.map((c) => c.start + c.duration)));
 
   const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
   clips.push(makeClip({ trackId: TRACK_IDS.main, type: "media", assetId: setup.picture, start: 0, duration: total, gen }));
-  clips.push(makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: total, label: "Talking ball", gen, fx: { kind: "aiTalk", intensity: 1, talk: { ...setup.look, voices } } }));
+  clips.push(makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: total, label: "Talking ball", gen, fx: { kind: "aiTalk", intensity: 1, talk: { ...setup.look, voices, picture: setup.picture } } }));
   const words = (content: string, y: number, spec: Partial<TextSpec>) => {
     if (!content.trim()) return;
     clips.push(
@@ -389,7 +468,7 @@ export function generateTalk(project: Project, assets: Record<string, Asset>, op
   words(title, r3(lineY + 0.026 + (rows * size * 1.18) / 2), { size, weight: 900 });
 
   // What the user added by hand (their captions, for example) stays.
-  return { clips: [...clips, ...project.clips.filter((c) => !mine(c))], generation: { ...info, songEnd: total }, warnings: [] };
+  return { clips: [...clips, ...project.clips.filter((c) => !mine(c) && !there.includes(c))], generation: { ...info, songEnd: total }, warnings: [] };
 }
 
 /** A number per reel, so two reels don't spark alike. */

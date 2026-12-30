@@ -289,6 +289,20 @@ export async function hearRecording(asset: Asset): Promise<HeardVoice> {
   return hearVoice(samples, RATE);
 }
 
+/** How loud a file is along its length (0..1, 25 values a second), to draw it. */
+export async function decodedPeaks(asset: Asset, from: string): Promise<number[]> {
+  const samples = await audioOf(asset, false, from);
+  decoded.delete(asset.id);
+  const step = RATE / 25;
+  const out = Array.from({ length: Math.ceil(samples.length / step) }, (_, i) => {
+    let m = 0;
+    for (let k = Math.round(i * step), e = Math.min(samples.length, Math.round((i + 1) * step)); k < e; k++) m = Math.max(m, Math.abs(samples[k]));
+    return m;
+  });
+  const top = Math.max(1e-6, ...out);
+  return out.map((v) => v / top);
+}
+
 /** Where someone talks in a video, in its own seconds. Needs no speech model: it only listens for loudness. */
 export async function hearTalk(asset: Asset): Promise<[number, number][]> {
   // With the room's noise gone the pauses are easier to hear.

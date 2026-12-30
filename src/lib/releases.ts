@@ -18,6 +18,40 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.62",
+    title: "Crop any sound, and AI Talk stays matched after every cut",
+    items: [
+      {
+        id: "62-crop-sound",
+        title: "Crop for sounds",
+        what: "Tap a song, voice or recording on the timeline, then Crop. You see the whole sound: drag its yellow ends, or play it and tap “Start here” and “End here”. AI Talk has the same Crop in its first step.",
+        test: ["Tap a sound on the timeline › Crop.", "Drag a yellow end, then tap Play: only that part is heard.", "Tap “Use all”: the whole sound is back."],
+        help: "crop-sound",
+      },
+      {
+        id: "62-talk-follows",
+        title: "AI Talk: everything is cut together",
+        what: "Trim, crop, split or delete a part of the recording or of the picture, and the same moment goes from the sound, the picture, the ball and the words. No silent holes, and AI 1 and AI 2 light up at the right time. Making the reel again keeps your cuts.",
+        test: ["In an AI Talk reel, trim the start of the sound.", "Play it: the talk starts at once, and the right AI lights up.", "Trim the picture: the sound gets shorter too."],
+        help: "ai-talk-sound",
+      },
+      {
+        id: "62-talk-new-sound",
+        title: "AI Talk: use a recording you cut in another app",
+        what: "Add it in Music and say it is the new recording. The app listens to it, and takes over who talks when from your old recording. You can also add more of the talk, or quiet music under it. “Match again” is there if something still looks wrong.",
+        test: ["In an AI Talk reel, open Music and add a shorter version of your recording.", "Tap “The new recording of the talk”.", "Play it: the ball and the two AIs follow the new sound."],
+        help: "ai-talk-sound",
+      },
+      {
+        id: "62-ball-on-picture",
+        title: "AI Talk: the ball stays on the picture",
+        what: "Move, zoom or crop the picture, or change the screen shape: the ball goes along with it.",
+        test: ["In an AI Talk reel, tap the picture › Crop › Position, and zoom in."],
+        help: "ai-talk",
+      },
+    ],
+  },
+  {
     version: "1.0.61",
     title: "Beat Steps: a glowing ball that lands on every beat of your song",
     items: [

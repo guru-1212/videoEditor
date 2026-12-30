@@ -5,6 +5,7 @@
  * (dragging a clip, scrubbing a slider) wrap their updates in begin()/commit() so they become a
  * single undo step.
  */
+import { syncTalk } from "@/lib/engine/talk-fit";
 import { refreshSteps, staleSteps, stepsClips } from "@/lib/engine/beat-steps";
 import { produce, type Draft } from "immer";
 import { create } from "zustand";
@@ -25,6 +26,7 @@ export type LeftTab = "media" | "music" | "styles" | "transitions" | "effects" |
 /** The phone tool whose settings are open over the timeline (see components/editor/ClipTools.tsx). */
 export type ClipTool =
   | "trim"
+  | "sound"
   | "speed"
   | "volume"
   | "filter"
@@ -122,6 +124,8 @@ interface EditorState {
   steadySkipped: Record<string, "failed" | "stopped">;
   /** Looking at the clips for people before Generate matches them to a reference reel, or null. */
   matchJob: { done: number; total: number; name: string; progress: number } | null;
+  /** A sound added to an "AI Talk" reel: the user is asked what it is. */
+  newSound: Asset | null;
   wizardOpen: boolean;
   exportOpen: boolean;
   shortcutsOpen: boolean;
@@ -222,6 +226,7 @@ const initial: EditorState = {
   steadyJob: null,
   steadySkipped: {},
   matchJob: null,
+  newSound: null,
   lyricsError: null,
   wizardOpen: false,
   exportOpen: false,
@@ -336,7 +341,7 @@ export const useEditor = create<Editor>()((set, get) => {
       get().reset();
       try {
         const [raw, assets] = await Promise.all([api.getProject(id), api.listAssets()]);
-        const project = migrateProject(raw);
+        const project = syncTalk(migrateProject(raw));
         const byId: Record<string, Asset> = {};
         for (const a of assets) byId[a.id] = a;
         let recovery: EditorState["recovery"] = null;
@@ -385,6 +390,7 @@ export const useEditor = create<Editor>()((set, get) => {
       let next = produce(p, recipe);
       // The falling ball lands on the song's beats and words: when they change, so do its steps.
       if (next.steps && (next.beats !== p.beats || next.lyrics !== p.lyrics || next.analysis !== p.analysis) && next.analysis) next = { ...next, clips: refreshSteps(next) };
+      if (next.talk && next.clips !== p.clips) next = syncTalk(next);
       commitProject(next, opts?.history !== false);
     },
 
@@ -563,7 +569,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const visual = done.filter((a) => a.kind !== "audio");
       if (opts.addToProject !== false && visual.length) get().addMedia(visual.map((a) => a.id));
       const audio = done.find((a) => a.kind === "audio");
-      if (audio && !opts.soundOnly && (opts.asMusic || !get().project?.audioAssetId)) get().setMusic(audio);
+      if (audio && !opts.soundOnly && (opts.asMusic || !get().project?.audioAssetId || get().project?.talk)) get().setMusic(audio);
       return done;
     },
 
@@ -574,6 +580,8 @@ export const useEditor = create<Editor>()((set, get) => {
     },
 
     setMusic(asset) {
+      // It would take the place of the two AIs: ask what it is.
+      if (get().project?.talk) return set({ newSound: asset });
       get().update((d) => {
         if (d.steps && d.audioAssetId !== asset.id) {
           // The correction of the landings and the chosen part belong to the last song.

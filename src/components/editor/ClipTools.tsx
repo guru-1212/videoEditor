@@ -28,6 +28,7 @@ import {
   Scissors,
   SlidersHorizontal,
   Sparkles,
+  AudioLines,
   Trash2,
   Type,
   Unlock,
@@ -38,6 +39,7 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import { Button, cn, Field, Section } from "@/components/ui";
+import { CropSoundSection, FollowToggle } from "./TalkSound";
 import { cmd } from "@/lib/editor/commands";
 import { useEditor, type ClipTool } from "@/lib/editor/store";
 import { familyOf, restValue, setProp } from "@/lib/engine/clip-settings";
@@ -106,6 +108,7 @@ const PANELS: Record<ClipTool, { label: string; on: (f: Fits) => Clip[] }> = {
   textMotion: { label: "Text animation", on: (f) => f.text },
   follow: { label: "Follow", on: (f) => f.text },
   effect: { label: "Effect", on: (f) => f.effects },
+  sound: { label: "Crop sound", on: (f) => f.all.filter((c) => c.type === "audio") },
   trim: { label: "Trim", on: (f) => f.all },
   speed: { label: "Speed", on: (f) => f.videos },
   volume: { label: "Volume", on: (f) => f.sound },
@@ -146,6 +149,7 @@ const TOOLS: ToolInfo[] = [
   { id: "textMotion", label: "Animate", icon: Waves, tabs: ["textMotion"] },
   { id: "effect", label: "Effect", icon: Sparkles, tabs: ["effect"] },
   { id: "split", label: "Split", icon: Scissors, run: () => cmd.splitAtPlayhead() },
+  { id: "sound", label: "Crop", icon: AudioLines, tabs: ["sound"] },
   { id: "trim", label: "Trim", icon: Film, tabs: ["trim"] },
   { id: "delete", label: "Delete", icon: Trash2, run: () => cmd.deleteSelected() },
   { id: "speed", label: "Speed", icon: Gauge, tabs: ["speed"] },
@@ -298,7 +302,7 @@ function TrimPanel({ clips }: { clips: Clip[] }) {
   const snapping = useEditor((s) => s.snapping);
   const bpm = useEditor((s) => s.project?.analysis?.bpm);
   const step = snapping && bpm ? 60 / bpm : 0.1;
-  const by = (edge: "start" | "end", dir: 1 | -1) => cmd.trimTo(S().project!.clips, clips.map((c) => c.id), edge, dir * step);
+  const by = (edge: "start" | "end", dir: 1 | -1) => cmd.nudgeEdge(clips.map((c) => c.id), edge, dir * step);
   const name = snapping && bpm ? "1 beat" : "0.1 s";
   return (
     <Section>
@@ -368,6 +372,12 @@ function BackgroundPanel({ clips }: { clips: Clip[] }) {
 
 function ToolBody({ tool, fits }: { tool: ClipTool; fits: Fits }) {
   switch (tool) {
+    case "sound":
+      return (
+        <Section>
+          <CropSoundSection clips={fits.all} />
+        </Section>
+      );
     case "trim":
       return <TrimPanel clips={fits.all} />;
     case "speed":
@@ -384,6 +394,7 @@ function ToolBody({ tool, fits }: { tool: ClipTool; fits: Fits }) {
       return (
         <Section>
           <VolumeSection clips={fits.sound} />
+          <FollowToggle clips={fits.sound} />
           {rows.length > 0 && <FadeSection clips={rows} />}
         </Section>
       );

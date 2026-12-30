@@ -1,11 +1,12 @@
 "use client";
 /** The steps only an "AI Talk" reel has: the recordings, who talks when, and the look (picture, colours, title). */
-import { ArrowDown, ArrowUp, ImagePlus, Loader2, Mic2, Palette, Pause, Play, Trash2, Undo2, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, Crop, ImagePlus, Loader2, Mic2, Palette, Pause, Play, Trash2, Undo2, Users } from "lucide-react";
 import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { listenTo, makePicture, whenReady } from "@/lib/client/talk-media";
 import { useEditor } from "@/lib/editor/store";
+import { cropKept, keptParts, type Range } from "@/lib/engine/talk-fit";
 import { setTalkLook, setTalkVoice } from "@/lib/editor/talk-look";
 import { generateTalk, looksTogether, markSpeaker, PICTURE_COLORS, speakerAt, TALK_COLORS } from "@/lib/engine/ai-talk";
 import { renderFrame } from "@/lib/engine/compositor";
@@ -16,6 +17,7 @@ import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { CleanVoice } from "./CleanVoice";
 import { useFileUrl } from "./SongTools";
+import { SoundCutter } from "./SoundCutter";
 import { Hero, Uploads } from "./WizardParts";
 
 const S = () => useEditor.getState();
@@ -71,7 +73,7 @@ export function StepVoices() {
   const two = talk.voices.length === 2 && talk.voices.every((v) => v.who !== "both");
   return (
     <>
-      <Hero icon={<Mic2 size={20} />} small={!!talk.voices.length} title="Your AIs talking" text="Add the recording: sound, or a video (only its sound is used). Any language. Nothing is cut." />
+      <Hero icon={<Mic2 size={20} />} small={!!talk.voices.length} title="Your AIs talking" text="Add the recording: sound, or a video (only its sound is used). Any language. “Crop” chooses the part that is used." />
       <div className="max-w-2xl space-y-4" data-talk-voices>
         <DropZone
           onFiles={(f) => void addRecordings(f)}
@@ -137,10 +139,30 @@ function useTalkSound(asset: Asset | undefined) {
   };
 }
 
+/** Use only [from, to] of a recording. Two files of the same talk are cropped alike, so they stay together. */
+function cropRecording(index: number, from: number, to: number) {
+  setTalk((t) => {
+    for (const v of t.together ? t.voices : [t.voices[index]]) {
+      const long = S().assets[v.assetId]?.duration ?? 0;
+      const whole = from < 0.05 && to > long - 0.05;
+      const keep = cropKept(keptParts(v, long), Math.min(from, long), Math.min(to, long));
+      // Opened up to all of it: also what was cut out in between comes back.
+      if (whole) delete v.keep;
+      else v.keep = keep;
+    }
+  });
+}
+
 function VoiceRow({ voice, asset, index, count }: { voice: AiTalkVoice; asset: Asset | undefined; index: number; count: number }) {
   const audio = useRef<HTMLAudioElement>(null);
   const sound = useTalkSound(asset);
   const [playing, setPlaying] = useState(false);
+  const [cropping, setCropping] = useState(false);
+  const look = useTalk().look;
+  const clean = useTalk().clean;
+  const kept = keptParts(voice, asset?.duration ?? 0);
+  const used = kept.reduce((s, [a, b]) => s + b - a, 0);
+  const cropped = used < (asset?.duration ?? 0) - 0.05;
   const move = (by: number) =>
     setTalk((t) => {
       const [x] = t.voices.splice(index, 1);
@@ -155,8 +177,24 @@ function VoiceRow({ voice, asset, index, count }: { voice: AiTalkVoice; asset: A
         </IconButton>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{asset?.name ?? "This file is gone"}</span>
-          <span className="text-xs text-muted">{formatTime(asset?.duration ?? 0)}</span>
+          <span className="text-xs text-muted" data-talk-used>
+            {cropped ? `${formatTime(used)} of ${formatTime(asset?.duration ?? 0)} is used${kept.length > 1 ? `, in ${kept.length} pieces` : ""}` : formatTime(asset?.duration ?? 0)}
+          </span>
         </span>
+        <Button
+          size="sm"
+          className="!h-10"
+          data-talk-crop
+          aria-expanded={cropping}
+          disabled={!asset?.duration}
+          icon={<Crop size={14} />}
+          onClick={() => {
+            audio.current?.pause();
+            setCropping(!cropping);
+          }}
+        >
+          {cropping ? "Done" : "Crop"}
+        </Button>
         {count > 1 && (
           <>
             <IconButton label="Play earlier" disabled={!index} onClick={() => move(-1)}>
@@ -171,6 +209,7 @@ function VoiceRow({ voice, asset, index, count }: { voice: AiTalkVoice; asset: A
           <Trash2 size={16} />
         </IconButton>
       </div>
+      {cropping && asset && <SoundCutter asset={asset} from={kept[0][0]} to={kept[kept.length - 1][1]} clean={clean} talk={{ voice, look }} onChange={(a, b) => cropRecording(index, a, b)} />}
       <div className="space-y-1">
         <p className="text-xs font-medium text-muted">Who is heard in it?</p>
         <Segmented
@@ -234,6 +273,9 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
   const [past, setPast] = useState<AiTalkVoice["parts"][]>([]);
   const total = asset.duration ?? 0;
   const color = { a: look.colorA, b: look.colorB };
+  const kept = keptParts(voice, total);
+  /** What was cropped or cut out: shown darker, it isn't in the reel. */
+  const gone = [0, ...kept.flat(), total].reduce<Range[]>((l, x, i, all) => (i % 2 && x - all[i - 1] > 0.05 ? [...l, [all[i - 1], x]] : l), []);
 
   useEffect(() => {
     let raf = 0;
@@ -250,6 +292,12 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [voice, total]);
+
+  // Starts where the reel does.
+  const first = kept[0][0];
+  useEffect(() => {
+    if (strip.current) strip.current.scrollLeft = first * PX;
+  }, [first]);
 
   const change = (parts: AiTalkVoice["parts"]) => {
     setPast((p) => [...p.slice(-30), voice.parts]);
@@ -291,6 +339,11 @@ function SpeakerMarker({ voice, asset, look }: { voice: AiTalkVoice; asset: Asse
               >
                 {p.e - p.s > 0.6 ? (p.who === "a" ? 1 : 2) : ""}
               </button>
+            ))}
+            {gone.map(([a, b]) => (
+              <span key={a} data-talk-gone className="pointer-events-none absolute inset-y-0 grid place-items-center overflow-hidden bg-black/75 text-[10px] text-faint" style={{ left: a * PX, width: (b - a) * PX }}>
+                {b - a > 1.5 ? "cut out" : ""}
+              </span>
             ))}
           </div>
         </div>
@@ -547,15 +600,15 @@ function TalkPreview() {
     void document.fonts?.load('700 40px "Montserrat"');
     return () => m.dispose();
   }, []);
-  const { talk, tracks, settings } = project;
+  const { talk, tracks, settings, clips } = project;
   const scene = useMemo(() => {
     try {
-      const made = generateTalk({ ...S().project!, talk, tracks, settings, clips: [] }, assets, { seed: "preview", mode: "full", fresh: true });
+      const made = generateTalk({ ...S().project!, talk, tracks, settings, clips: clips.filter((c) => c.type === "audio") }, assets, { seed: "preview", mode: "full", fresh: true });
       return { tracks, settings, clips: made.clips, length: Math.max(1, made.generation.songEnd) };
     } catch {
       return null; // the picture is still being made
     }
-  }, [talk, tracks, settings, assets]);
+  }, [talk, tracks, settings, clips, assets]);
   const show = useRef(scene);
   useEffect(() => {
     show.current = scene;
