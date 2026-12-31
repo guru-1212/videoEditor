@@ -3,7 +3,10 @@
  * where the song lies on the timeline now, and lays out the ball's way for them. Kept per state of the
  * timeline, so a frame costs only its drawing. Pure.
  */
-import { layoutSteps, type StepsLayout } from "./beat-steps-path";
+import { layoutPair } from "./beat-steps-pair";
+import { type LayoutInput, layoutSteps, type StepsLayout } from "./beat-steps-path";
+import { layoutPlace } from "./beat-steps-place";
+import { pairOf, placeOf } from "./beat-steps-story";
 import type { BeatStepsSong, Clip } from "./types";
 
 export const STEPS_SEED = "beatsteps";
@@ -71,7 +74,9 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
     }
     if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
   }
-  const layout = layoutSteps({ hits, drop: steps.burst || steps.almost ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio });
+  const pair = !!pairOf(steps);
+  const input: LayoutInput = { hits, drop: steps.burst || steps.almost || pair ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio };
+  const layout = placeOf(steps) ? layoutPlace(input) : pair ? layoutPair(input) : layoutSteps(input);
   const scene: StepsScene = {
     layout,
     level(t) {

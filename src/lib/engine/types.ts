@@ -518,6 +518,31 @@ export interface BeatStepsLook {
   floor?: StepsFloor | null;
   /** Just before the big moment the ball nearly falls off a step. */
   almost?: boolean;
+  /** A second ball: both fall on their own side and meet at the big moment. */
+  pair?: StepsPair | null;
+  /** The ball bounces on real things in the user's own photo. */
+  place?: StepsPlace | null;
+}
+
+export interface StepsPlace {
+  on: boolean;
+  photo: string | null;
+  /** The photo's width / height. */
+  ratio: number;
+  /** What the ball lands on, in this order: 0..1 of the photo, where it touches. */
+  spots: { x: number; y: number }[];
+}
+
+export interface StepsPair {
+  on: boolean;
+  /** The second ball's picture; null = the same kind of ball in its own colour. */
+  photo: string | null;
+  /** Colour of the second ball and its steps. (The first one has `ballColors`.) */
+  color: string;
+  /** Written under the heart at the end; empty = nothing. */
+  text: string;
+  /** The ball's colours before there were two; they come back when the second ball is taken off. */
+  was?: BeatStepsLook["ballColors"];
 }
 
 export interface StepsHidden {

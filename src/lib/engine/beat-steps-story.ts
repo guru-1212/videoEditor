@@ -3,16 +3,21 @@
  * piece, and a tower where every reel is one floor and the ball falls into the next one. Pure.
  */
 import { hashString } from "./random";
-import type { BeatStepsLook, Clip, StepsFloor, StepsHidden } from "./types";
+import type { BeatStepsLook, Clip, StepsFloor, StepsHidden, StepsPair, StepsPlace } from "./types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
+/** The user's own photo to play in. This and the second ball are stories of their own: with them there is no hidden picture, no tower and no near miss. */
+export const placeOf = (look: BeatStepsLook): (StepsPlace & { photo: string }) | null => (look.place?.on && look.place.photo ? (look.place as StepsPlace & { photo: string }) : null);
+/** The second ball. */
+export const pairOf = (look: BeatStepsLook): StepsPair | null => (!placeOf(look) && look.pair?.on ? look.pair : null);
+const alone = (look: BeatStepsLook) => !!placeOf(look) || !!pairOf(look);
 /** The picture to uncover, when there is one. */
-export const hiddenOf = (look: BeatStepsLook): (StepsHidden & { photo: string }) | null => (look.hidden?.on && look.hidden.photo ? (look.hidden as StepsHidden & { photo: string }) : null);
-export const floorOf = (look: BeatStepsLook): StepsFloor | null => (look.floor?.on ? look.floor : null);
+export const hiddenOf = (look: BeatStepsLook): (StepsHidden & { photo: string }) | null => (!alone(look) && look.hidden?.on && look.hidden.photo ? (look.hidden as StepsHidden & { photo: string }) : null);
+export const floorOf = (look: BeatStepsLook): StepsFloor | null => (!alone(look) && look.floor?.on ? look.floor : null);
 
-/** Every picture a look shows: the ball's own and the hidden one. */
-export const lookPhotos = (look: BeatStepsLook): string[] => [look.photo, look.hidden?.photo].filter((x): x is string => !!x);
+/** Every picture a look shows: the ball's own, the second ball's, the hidden one and the place. */
+export const lookPhotos = (look: BeatStepsLook): string[] => [look.photo, look.pair?.photo, look.hidden?.photo, look.place?.photo].filter((x): x is string => !!x);
 
 /** The same for a clip on the timeline (its own picture, `assetId`, included). */
 export const clipPhotos = (c: Pick<Clip, "assetId" | "fx">): string[] => [...new Set([...(c.assetId ? [c.assetId] : []), ...(c.fx?.steps ? lookPhotos(c.fx.steps) : [])])];
@@ -21,6 +26,15 @@ export const FLOOR_WORD = "FLOOR";
 export const FLOOR_MAX = 999;
 
 export const newHidden = (photo: string | null = null, ratio = 0.75): StepsHidden => ({ on: true, photo, ratio, x: 0.5, y: 0.4, text: "" });
+export const newPlace = (photo: string | null = null, ratio = 0.75): StepsPlace => ({ on: true, photo, ratio, spots: [] });
+export const newPair = (): StepsPair => ({ on: true, photo: null, color: "#ff6fa8", text: "" });
+/** The look as the second ball has it. Without a photo of its own it is not the first one's photo again. */
+export const secondLook = (look: BeatStepsLook, pair: StepsPair): BeatStepsLook => ({ ...look, ...((pair.photo || look.ball === "photo") && { ball: "photo", photo: pair.photo }), ballColors: [look.ballColors[0], pair.color, look.ballColors[2]] });
+/** The colours of the steps: with two balls each has its own. */
+export function stepColors(look: BeatStepsLook): string[] {
+  const pair = pairOf(look);
+  return pair ? [look.ballColors[1], pair.color] : look.colors.length ? look.colors : ["#8a6bff"];
+}
 export const newFloor = (): StepsFloor => ({ on: true, n: 1, word: FLOOR_WORD, fresh: true });
 
 /**

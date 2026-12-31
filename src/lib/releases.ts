@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.70",
+    title: "Beat Steps: two balls, and your own place",
+    items: [
+      {
+        id: "70-pair",
+        title: "Two balls, one love story",
+        what: "Two photos fall separately, each on its own side, and the beats go to and fro between them. On the song’s big moment they meet. Then they dance together, and at the end the steps are a heart around both, with your names under it. Made to be sent to someone.",
+        test: ["Home › Beat Steps: add a song, and in Look tap “Two balls”.", "Choose the left and the right photo, a colour for each, and write the names.", "Tap “Big moment” and “End”, then Make and export."],
+        help: "steps-ideas",
+      },
+      {
+        id: "70-place",
+        title: "The ball bounces in your own place",
+        what: "Take a photo of your room, desk or café and tap where the ball may land: a cup, a shelf, a table. It lands there exactly on the beats, and every hit lights up the real thing. In silent parts it flies high out of the picture and is back on the next beat.",
+        test: ["In Look tap “My own place” and choose a photo.", "Tap 2 to 5 things in it; tap a number to take it away.", "Tap “Hear it”: it goes 1, 2, 3 on the beats."],
+        help: "steps-ideas",
+      },
+    ],
+  },
+  {
     version: "1.0.69",
     title: "Beat Steps: keep people watching",
     items: [

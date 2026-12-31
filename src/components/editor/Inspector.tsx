@@ -1,6 +1,8 @@
 "use client";
 import { StepsLookControls } from "./BeatSteps";
 import { endingTime } from "@/lib/engine/beat-steps-path";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
+import { pairOf } from "@/lib/engine/beat-steps-story";
 import { LOCAL_MODE } from "@/lib/local/mode";
 import { CleanVoice } from "./CleanVoice";
 import type { Draft } from "immer";
@@ -34,7 +36,7 @@ import { MOTIONS, MOTION_PRESETS } from "@/lib/engine/motion";
 import { keepsWhole, styleOf } from "@/lib/engine/styles";
 import { localBeats, songPlacements, timelineBeats } from "@/lib/engine/timeline-ops";
 import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
-import { DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Asset, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type FxSpec, type Project, type TextAnimation, type TextOutAnimation, type TextSpec } from "@/lib/engine/types";
+import { ASPECT_RATIOS, DEFAULT_COLOR, DEFAULT_TRANSFORM, type AnimProp, type Asset, type Clip, type ColorAdjust, type EasingName, type MotionPreset, type MotionSpec, type FxSpec, type Project, type TextAnimation, type TextOutAnimation, type TextSpec } from "@/lib/engine/types";
 import { moveText, SURE } from "@/lib/engine/camera-motion";
 import { useLookThumbs } from "./look-thumbs";
 import { WatermarkFields } from "./WatermarkFields";
@@ -1181,7 +1183,11 @@ export function FxPanel({ clips }: ForClips) {
               onShow={(m) => {
                 const end = clip.start + clip.duration;
                 const { song } = fx.steps!;
-                const drop = song.drop == null ? null : songToReel(S().project!, song.drop);
+                const { clips: all, settings } = S().project!;
+                const { w, h } = ASPECT_RATIOS[settings.aspectRatio];
+                // Two balls meet also in a song without a big moment of its own.
+                const meet = pairOf(fx.steps!) ? stepsScene(clip, all, w / h).layout.drop : null;
+                const drop = meet ?? (song.drop == null ? null : songToReel(S().project!, song.drop));
                 S().setTime(Math.max(0, m === "end" ? end - endingTime(clip.duration) - 1.8 : m === "drop" && drop != null ? drop - (fx.steps!.almost ? 2.6 : 1.6) : clip.start));
                 S().setPlaying(true);
               }}

@@ -5,7 +5,7 @@
  */
 import { GLOW_LOOKS, newSteps, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
-import { newFloor, newHidden } from "@/lib/engine/beat-steps-story";
+import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
 import type { BeatStepsLook, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsWall } from "@/lib/engine/types";
 
@@ -24,6 +24,8 @@ export interface Shot {
 export const SAMPLE = 12;
 /** Stands for the user's photo in the little pictures (drawn by steps-tiles.ts). */
 export const SAMPLE_PHOTO = "sample-photo";
+export const SAMPLE_FACES = ["sample-face-1", "sample-face-2"] as const;
+export const SAMPLE_ROOM = "sample-room";
 export const HIT = 0.6 * 9;
 
 export interface Choice<T extends string> {
@@ -111,7 +113,9 @@ export const ENDS: Choice<StepsEnding>[] = [
 ];
 
 /** What makes people watch to the end (StepsIdeas.tsx). */
-export const IDEAS: Choice<"hidden" | "floor" | "almost">[] = [
+export const IDEAS: Choice<"pair" | "place" | "hidden" | "floor" | "almost">[] = [
+  { id: "pair", name: "Two balls" },
+  { id: "place", name: "My own place" },
   { id: "hidden", name: "Hidden picture" },
   { id: "floor", name: "Endless tower" },
   { id: "almost", name: "Almost falls" },
@@ -141,6 +145,8 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
     case "idea": {
       const more = { ...(solid && { camera: "front" as const, bright: 0.42 }), hits: ["light", "sparks"] as StepsHitFx[] };
       if (what === "hidden") return make({ ...more, hidden: { ...newHidden(SAMPLE_PHOTO, 0.75), y: 0.42 } }, 8.5, 1, 0.42);
+      if (what === "pair") return make({ ...more, hits: ["light"], ball: "photo", photo: SAMPLE_FACES[0], ballColors: ["#bfe2ff", "#4fb4ff", "#ffffff"], ballSize: 1.1, wall: "color", wallColor: "#5b1a4a", ballGlow: 0.5, burst: false, pair: { ...newPair(), photo: SAMPLE_FACES[1] } }, SAMPLE - 0.35, 1, 0.47);
+      if (what === "place") return make({ ...more, colors: ["#ffb14a", "#ffd34a"], ball: "chrome", ballColors: ["#ffffff", "#ffb14a", "#ffffff"], ballSize: 1.3, bright: 0.5, place: { ...newPlace(SAMPLE_ROOM, 0.5625), spots: [{ x: 0.3, y: 0.42 }, { x: 0.74, y: 0.33 }] } }, HIT + 0.08, 1, 0.4);
       if (what === "floor") return make({ ...more, floor: { ...newFloor(), n: 2 } }, 0.22, 1, 0.3);
       return make({ ...more, hits: [], almost: true }, 5.74, 0.8, 0.42);
     }

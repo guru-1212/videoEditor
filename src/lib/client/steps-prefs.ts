@@ -48,7 +48,12 @@ export function rememberFloor(p: Project): void {
   const { setup } = useStepsPrefs.getState();
   const floor = p.steps?.look.floor;
   if (!setup?.look?.style) rememberSteps(p);
-  else useStepsPrefs.setState({ setup: { ...setup, look: { ...setup.look, floor } } });
+  else {
+    // A tower has one ball and its own scene.
+    const { pair, place } = setup.look;
+    const off = floor?.on ? { ...(pair && { pair: { ...pair, on: false } }), ...(place && { place: { ...place, on: false } }) } : {};
+    useStepsPrefs.setState({ setup: { ...setup, look: { ...setup.look, ...off, floor } } });
+  }
 }
 
 /** Called when a reel is made. */

@@ -110,12 +110,14 @@ export const GLOW_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
 export const looksOf = (style: BeatStepsLook["style"]) => (style === "3d" ? STEP_LOOKS : GLOW_LOOKS);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place });
+/** Of two people on two balls the first one stays as well. */
+const firstOfTwo = (l: BeatStepsLook): Partial<BeatStepsLook> => (l.pair?.on && l.ball === "photo" ? { ball: l.ball, ballColors: l.ballColors } : {});
 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look) };
+  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...firstOfTwo(look) };
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
@@ -166,6 +168,7 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
       camera: one(["tilt", "tilt", "swing", "front", "close"] as const),
       rail: one(["ladder", "pipe"] as const),
       ending,
+      ...firstOfTwo(look),
     };
   }
   const ball = one(["swirl", "lightning", "fire", "ice", "disco"] as const);
@@ -184,6 +187,7 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
     wallColor: wall === "color" ? one(["#3a2a8a", "#7a2a6a", "#1f5a7a", "#7a3a1f"]) : wall === "sky" ? "#3a3f9a" : "#8088cc",
     dropColor: set[0],
     ending,
+    ...firstOfTwo(look),
   };
 }
 

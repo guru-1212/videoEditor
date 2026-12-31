@@ -95,6 +95,8 @@ export interface Slab3 extends Slab {
 export interface Frame3 {
   W: number;
   H: number;
+  /** Radius of the ball, for the rails it lies in. */
+  r: number;
   look: BeatStepsLook;
   colors: Rgb[];
   /** Colour of the wall at this moment (it changes at the drop). */
@@ -112,6 +114,10 @@ export interface Frame3 {
   ball: { x: number; y: number; r: number; /** 0..0.2: pressed flat by a landing. */ flat: number; hot: number; roll: number; tumble: number; swing: number; kind: StepsBall; photo: CanvasImageSource | null; photoKey: string } | null;
   /** The ball's last moments, oldest first. */
   trail: { x: number; y: number; a: number }[];
+  /** The other one of two balls. */
+  second?: { look: BeatStepsLook; ball: Frame3["ball"]; trail: Frame3["trail"] } | null;
+  /** Drawn over the user's own photo: there is no wall that a shadow could fall on. */
+  place?: boolean;
   /** 0..1: the big moment floods everything with light. */
   flood: number;
   /** 0..1: how far the shape at the end has come together. */
@@ -165,6 +171,9 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
     fov: 2 * Math.atan(1 / (2 * 1.95)),
   };
 }
+
+/** The camera that stands straight in front of a photo. */
+export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], fov: 2 * Math.atan(1 / (2 * 1.95)) });
 
 const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice" };
 const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano" };

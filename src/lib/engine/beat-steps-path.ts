@@ -38,9 +38,9 @@ export const QUIET = 1.3;
 /** Notes that come faster than this (seconds) are a staircase. */
 const FAST = 0.2;
 /** The jump off the end of a rail. */
-const LEAP = 0.55;
+export const LEAP = 0.55;
 /** What the world shows from top to bottom. */
-const VIEW = 9.4;
+export const VIEW = 9.4;
 
 export interface Step extends StepHit {
   /** When the ball lands, in the reel's seconds (`t` is the song's). */
@@ -60,10 +60,12 @@ export interface Step extends StepHit {
   on?: number;
   /** Heard while the ball hangs on the edge or falls: the step shakes and lights up, the ball doesn't touch it. */
   air?: boolean;
+  /** Two balls: which of them lands here. */
+  who?: 0 | 1;
 }
 
 /** One stretch of the way, from one landing to the next. */
-interface Leg {
+export interface Leg {
   from: number;
   to: number;
   /** The ball's middle at both ends. */
@@ -116,6 +118,8 @@ export interface Rail {
   time(k: number): number;
   /** The parts that are really there (0..1 along it), each under the ball or outside its turn. `side`: which way it runs. */
   parts: { a: number; b: number; side: 1 | -1 }[];
+  /** Which of the colours it has. Missing = they take turns. */
+  color?: number;
 }
 
 export interface Ending {
@@ -125,7 +129,8 @@ export interface Ending {
   done: number;
   /** The end of the reel. */
   to: number;
-  pieces: (Piece & { sx: number; sy: number; slen: number; color: number; go: number })[];
+  /** `own`: it keeps the colour of the step it comes from. */
+  pieces: (Piece & { sx: number; sy: number; slen: number; color: number; go: number; own?: boolean })[];
   /** Middle of the shape. */
   y: number;
   view: number;
@@ -136,6 +141,8 @@ export interface Ending {
 export interface StepsLayout {
   steps: Step[];
   legs: Leg[];
+  /** The way of the second ball, when there are two. */
+  legs2?: Leg[] | null;
   rails: Rail[];
   ending: Ending | null;
   /** The reel's second of the drop (it is one of the landings). */
@@ -149,13 +156,15 @@ export interface StepsLayout {
   slabs: Slab[];
   /** The picture the landings uncover. */
   mosaic: Mosaic | null;
+  /** In the user's own photo: no steps are drawn, and the camera stands still in front of it. */
+  place?: boolean;
   /** The camera's height, 30 times a second. */
   cam: Float32Array;
   camX: Float32Array;
 }
 
 /** Where on a leg the ball is: it rises `peak` and lands exactly at `to` (gravity is made to fit the time between the beats). */
-function onLeg(l: Leg, t: number): { x: number; y: number; vx: number; vy: number } {
+export function onLeg(l: Leg, t: number): { x: number; y: number; vx: number; vy: number } {
   const T = Math.max(1e-3, l.to - l.from);
   const s = clamp(t - l.from, 0, T);
   if (l.way) {
@@ -171,9 +180,9 @@ function onLeg(l: Leg, t: number): { x: number; y: number; vx: number; vy: numbe
 }
 
 /** How far down the next step is, for the time until its beat. */
-const dropFor = (dt: number) => clamp(0.42 + 2.7 * dt, 0.5, 2.9);
+export const dropFor = (dt: number) => clamp(0.42 + 2.7 * dt, 0.5, 2.9);
 /** How high the ball jumps before it. */
-const peakFor = (dt: number, p: number) => clamp(dt * (0.7 + 1.1 * p), 0.04, 1.7);
+export const peakFor = (dt: number, p: number) => clamp(dt * (0.7 + 1.1 * p), 0.04, 1.7);
 
 /** How wide a step with this word is. */
 const wordLen = (w: string) => clamp(0.75 + 0.155 * Math.max(...lines(w).map((x) => x.length)), 1.35, 2.5);
@@ -488,42 +497,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       steps.push({ ...h, word, x: miss.x - (miss.side * len) / 2, y: spots[i].y - high / 2 - r, tilt: 0, len, h: high, color, strong: false });
       return;
     }
-    // As a mirror turns light: half way between where the ball comes from and where it goes.
-    const come = legs.find((l) => l.to === h.at && !l.rail);
-    const go = legAfter(legs, h.at);
-    let tilt = 0;
-    if (go?.rail) {
-      const e = go.rail.at(0);
-      tilt = Math.atan2(e.hy, Math.abs(e.hx)) * Math.sign(e.hx);
-    } else if (come && go) {
-      const [vi, vo] = [onLeg(come, h.at), onLeg(go, h.at)];
-      const [nx, ny] = [vo.vx - vi.vx, vo.vy - vi.vy];
-      tilt = Math.atan2(-nx, Math.max(0.01, ny));
-      // On a staircase they lean a little the way it goes.
-      if (vi.vx * vo.vx > 0) tilt -= Math.sign(vo.vx) * 0.14;
-    }
-    const most = word ? 0.3 : 1.12;
-    tilt = clamp(tilt, -most, most);
-    const under = height / 2 + r;
-    const at = spots[i];
-    // Words stay inside the picture.
-    // The ball leaves over the near end: the step reaches back, so it doesn't fall through the front.
-    const out = go ? Math.sign(go.rail ? go.rail.at(0).hx : go.x1 - go.x0) : 0;
-    const place = (lean: number, more: number) => {
-      const back = -out * (clamp(len / 2 - 0.36, 0, word ? 0.3 : 0.42) + more);
-      const sx = at.x + Math.sin(lean) * under + Math.cos(lean) * back;
-      return { tilt: lean, x: word ? clamp(sx, Math.min(at.x, -half + len / 2 + 0.1), Math.max(at.x, half - len / 2 - 0.1)) : sx, y: at.y - Math.cos(lean) * under + Math.sin(lean) * back };
-    };
-    // The ball must not brush through the step before or after it hits it: try until there is room.
-    let best = place(tilt, 0);
-    let room = -1;
-    search: for (const more of len < 1.05 ? [0, 0.12, 0.24] : [0, 0.2])
-      for (const k of [1, 0.75, 0.5, 0.2, -0.2]) {
-        const one = place(tilt * k, more);
-        const free = roomAround(legs, h.at, one, len, height);
-        if (free > room + 0.02) [best, room] = [one, free];
-        if (room > r * 0.82) break search;
-      }
+    const best = leanStep(legs, h.at, spots[i], { len, height, r, half, word: !!word });
     steps.push({ ...h, word, ...best, len, h: height, color, strong: h.p >= 0.78 });
   });
 
@@ -654,6 +628,47 @@ function nearestStep(steps: Step[], at: number, far: number): number | null {
   return best;
 }
 
+/** How a step leans, and where it lies, so the ball comes off it the way it goes on. `spot`: the ball's middle when it lands. */
+export function leanStep(legs: Leg[], when: number, at: { x: number; y: number }, o: { len: number; height: number; r: number; half: number; word: boolean; most?: number }): { tilt: number; x: number; y: number } {
+  const { len, height, r, half, word } = o;
+  // As a mirror turns light: half way between where the ball comes from and where it goes.
+  const come = legs.find((l) => l.to === when && !l.rail);
+  const go = legAfter(legs, when);
+  let tilt = 0;
+  if (go?.rail) {
+    const e = go.rail.at(0);
+    tilt = Math.atan2(e.hy, Math.abs(e.hx)) * Math.sign(e.hx);
+  } else if (come && go) {
+    const [vi, vo] = [onLeg(come, when), onLeg(go, when)];
+    const [nx, ny] = [vo.vx - vi.vx, vo.vy - vi.vy];
+    tilt = Math.atan2(-nx, Math.max(0.01, ny));
+    // On a staircase they lean a little the way it goes.
+    if (vi.vx * vo.vx > 0) tilt -= Math.sign(vo.vx) * 0.14;
+  }
+  const most = o.most ?? (word ? 0.3 : 1.12);
+  tilt = clamp(tilt, -most, most);
+  const under = height / 2 + r;
+  // Words stay inside the picture.
+  // The ball leaves over the near end: the step reaches back, so it doesn't fall through the front.
+  const out = go ? Math.sign(go.rail ? go.rail.at(0).hx : go.x1 - go.x0) : 0;
+  const place = (lean: number, more: number) => {
+    const back = -out * (clamp(len / 2 - 0.36, 0, word ? 0.3 : 0.42) + more);
+    const sx = at.x + Math.sin(lean) * under + Math.cos(lean) * back;
+    return { tilt: lean, x: word ? clamp(sx, Math.min(at.x, -half + len / 2 + 0.1), Math.max(at.x, half - len / 2 - 0.1)) : sx, y: at.y - Math.cos(lean) * under + Math.sin(lean) * back };
+  };
+  // The ball must not brush through the step before or after it hits it: try until there is room.
+  let best = place(tilt, 0);
+  let room = -1;
+  search: for (const more of len < 1.05 ? [0, 0.12, 0.24] : [0, 0.2])
+    for (const k of [1, 0.75, 0.5, 0.2, -0.2]) {
+      const one = place(tilt * k, more);
+      const free = roomAround(legs, when, one, len, height);
+      if (free > room + 0.02) [best, room] = [one, free];
+      if (room > r * 0.82) break search;
+    }
+  return best;
+}
+
 /** How close the ball's middle comes to a step in the moments around its landing there. */
 function roomAround(legs: Leg[], at: number, s: { x: number; y: number; tilt: number }, len: number, h: number): number {
   const [c, n] = [Math.cos(s.tilt), Math.sin(s.tilt)];
@@ -698,7 +713,7 @@ const TURN = 0.6;
  * A rail from side to side: down to the right, round, down to the left… The ball drops off the end of one
  * piece into the bend of the next. It ends on a straight part, so the ball can jump off it.
  */
-function windingRail(from: number, to: number, x0: number, y0: number, start: 1 | -1, reach: number): Rail {
+export function windingRail(from: number, to: number, x0: number, y0: number, start: 1 | -1, reach: number, least = 0.3): Rail {
   const T = Math.max(0.05, to - from);
   const GRID = 0.04;
   const xs = [x0];
@@ -713,7 +728,7 @@ function windingRail(from: number, to: number, x0: number, y0: number, start: 1 
     ys.push(y);
   };
   const [cs, sn] = [Math.cos(SLOPE), Math.sin(SLOPE)];
-  const edge = Math.max(0.3, reach - 0.35);
+  const edge = Math.max(least, reach - 0.35);
   const want = ROLL * T;
   // Straight, round, straight… as long as there is time for it.
   for (let guard = 0; guard < 400; guard++) {
@@ -766,10 +781,10 @@ function windingRail(from: number, to: number, x0: number, y0: number, start: 1 
   };
 }
 
-const CAM_RATE = 30;
+export const CAM_RATE = 30;
 
 /** Average of the `n` values before and after. */
-function soften(v: Float32Array, n: number): Float32Array {
+export function soften(v: Float32Array, n: number): Float32Array {
   const out = new Float32Array(v.length);
   let sum = 0;
   let from = 0;
@@ -830,15 +845,15 @@ export interface BallState {
   p: number;
 }
 
-function legAt(l: StepsLayout, t: number): Leg | null {
+function legAt(legs: Leg[], t: number): Leg | null {
   let lo = 0;
-  let hi = l.legs.length - 1;
+  let hi = legs.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (l.legs[mid].from <= t) lo = mid;
+    if (legs[mid].from <= t) lo = mid;
     else hi = mid - 1;
   }
-  return l.legs[lo] ?? null;
+  return legs[lo] ?? null;
 }
 
 /** The step the ball landed on last (-1 = none yet). */
@@ -853,10 +868,18 @@ export function lastStepAt(l: StepsLayout, t: number): number {
   return lo;
 }
 
-export function ballAt(l: StepsLayout, t: number): BallState | null {
-  const leg = legAt(l, t);
-  if (!leg) return null;
+/** The same for one of two balls. */
+export function lastStepOf(l: StepsLayout, t: number, who: 0 | 1): number {
   let i = lastStepAt(l, t);
+  while (i >= 0 && (l.steps[i].who ?? who) !== who) i--;
+  return i;
+}
+
+/** `who`: 1 = the second of two balls. */
+export function ballAt(l: StepsLayout, t: number, who: 0 | 1 = 0): BallState | null {
+  const leg = legAt(who && l.legs2 ? l.legs2 : l.legs, t);
+  if (!leg) return null;
+  let i = lastStepOf(l, t, who);
   while (i > 0 && l.steps[i].air) i--;
   let since = i >= 0 ? t - l.steps[i].at : 99;
   let p = i >= 0 ? l.steps[i].p : 0;

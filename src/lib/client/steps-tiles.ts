@@ -1,7 +1,8 @@
 /** Draws the little picture of one choice (steps-shots.ts). */
 import { browserFactory } from "./preview";
-import { type Shot, SAMPLE, SAMPLE_PHOTO } from "./steps-shots";
+import { type Shot, SAMPLE, SAMPLE_FACES, SAMPLE_PHOTO, SAMPLE_ROOM } from "./steps-shots";
 import { newSteps, sampleClips, sampleSong } from "@/lib/engine/beat-steps";
+import { lookPhotos } from "@/lib/engine/beat-steps-story";
 import { SurfacePool } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
 import { defaultTracks } from "@/lib/engine/project";
@@ -9,10 +10,88 @@ import type { AspectRatio, Asset, Project } from "@/lib/engine/types";
 
 let pool: SurfacePool | null = null;
 
-/** A simple picture of a dog, drawn here. */
-let photo: { image: CanvasImageSource; width: number; height: number } | null = null;
-function samplePhoto() {
-  if (photo) return photo;
+type Pic = { image: CanvasImageSource; width: number; height: number };
+const samples = new Map<string, Pic>();
+/** The pictures a sample needs, drawn here. */
+function sample(id: string): Pic {
+  let p = samples.get(id);
+  if (!p) samples.set(id, (p = id === SAMPLE_ROOM ? room() : id === SAMPLE_PHOTO ? dog() : face(id === SAMPLE_FACES[1])));
+  return p;
+}
+
+function face(second: boolean): Pic {
+  const { ctx: c, canvas } = browserFactory(256, 256);
+  c.fillStyle = second ? "#ff6fa8" : "#2f7fe0";
+  c.fillRect(0, 0, 256, 256);
+  const dot = (x: number, y: number, r: number, color: string) => {
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+  };
+  dot(128, 128, 88, "#ffd75e");
+  dot(98, 108, 11, "#3a2a18");
+  dot(158, 108, 11, "#3a2a18");
+  dot(76, 142, 13, "rgba(255,110,90,0.5)");
+  dot(180, 142, 13, "rgba(255,110,90,0.5)");
+  c.strokeStyle = "#3a2a18";
+  c.lineWidth = 9;
+  c.lineCap = "round";
+  c.beginPath();
+  c.arc(128, 132, 42, 0.3, Math.PI - 0.3);
+  c.stroke();
+  return { image: canvas as HTMLCanvasElement, width: 256, height: 256 };
+}
+
+/** A table in the evening: a cup and a pile of books in front of a window. */
+function room(): Pic {
+  const [W, H] = [540, 960];
+  const { ctx: c, canvas } = browserFactory(W, H);
+  const box = (x: number, y: number, w: number, h: number, r: number, color: string) => {
+    c.fillStyle = color;
+    c.beginPath();
+    c.roundRect(x, y, w, h, r);
+    c.fill();
+  };
+  const wall = c.createLinearGradient(0, 0, 0, H);
+  wall.addColorStop(0, "#6b5a78");
+  wall.addColorStop(0.55, "#8a6f7c");
+  c.fillStyle = wall;
+  c.fillRect(0, 0, W, H);
+  box(40, 40, 230, 230, 8, "#e9dccf");
+  box(54, 54, 202, 202, 4, "#35537f");
+  box(150, 54, 10, 202, 0, "#e9dccf");
+  const top = c.createLinearGradient(0, 540, 0, H);
+  top.addColorStop(0, "#a8683c");
+  top.addColorStop(1, "#5a3018");
+  c.fillStyle = top;
+  c.fillRect(0, 540, W, H - 540);
+  c.fillStyle = "rgba(0,0,0,0.25)";
+  for (const [x, y, rx] of [[165, 612, 140], [405, 632, 130]]) {
+    c.beginPath();
+    c.ellipse(x, y, rx, 24, 0, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.strokeStyle = "#e8e3da";
+  c.lineWidth = 22;
+  c.beginPath();
+  c.arc(256, 492, 44, -1.4, 1.5);
+  c.stroke();
+  box(68, 404, 190, 208, 34, "#f6f1e8");
+  c.fillStyle = "#7a4526";
+  c.beginPath();
+  c.ellipse(163, 412, 84, 18, 0, 0, Math.PI * 2);
+  c.fill();
+  box(300, 564, 214, 62, 8, "#2f7d84");
+  box(318, 500, 190, 64, 8, "#d8793a");
+  box(306, 438, 204, 62, 8, "#7a4a9a");
+  box(330, 376, 160, 62, 8, "#d9b13c");
+  box(346, 318, 130, 58, 8, "#bf4550");
+  return { image: canvas as HTMLCanvasElement, width: W, height: H };
+}
+
+/** A simple picture of a dog. */
+function dog(): Pic {
   const { ctx: c, canvas } = browserFactory(300, 400);
   const dot = (x: number, y: number, rx: number, ry: number, color: string, turn = 0) => {
     c.fillStyle = color;
@@ -40,7 +119,7 @@ function samplePhoto() {
   dot(189, 167, 4, 4, "#ffffff");
   dot(150, 208, 17, 12, "#23170f");
   dot(150, 250, 13, 18, "#ff7d8f");
-  return (photo = { image: canvas as HTMLCanvasElement, width: 300, height: 400 });
+  return { image: canvas as HTMLCanvasElement, width: 300, height: 400 };
 }
 
 /** `side`: width of the square in pixels; `scale`: how much larger than needed it is drawn. */
@@ -55,7 +134,7 @@ export function takePicture(shot: Shot, side = 160, W = 270, best = false): stri
   if (shot.look.almost) song.drop = 6;
   const look = { ...newSteps().look, ...shot.look };
   const project = { tracks: defaultTracks(), clips: sampleClips(look, song, SAMPLE), settings: { aspectRatio: "9:16" as AspectRatio, fps: 30, background: "#000000", safeZones: false } } as Project;
-  renderFrame(s, project, shot.at, { pool, factory: browserFactory, assets: shot.look.hidden ? { [SAMPLE_PHOTO]: { id: SAMPLE_PHOTO, kind: "image" } as Asset } : {}, quality: best ? "export" : "preview", getFrame: () => (shot.look.hidden ? samplePhoto() : null) });
+  renderFrame(s, project, shot.at, { pool, factory: browserFactory, assets: Object.fromEntries(lookPhotos(look).map((id) => [id, { id, kind: "image" } as Asset])), quality: best ? "export" : "preview", getFrame: (_clip, asset) => sample(asset.id) });
   const size = Math.round(W * shot.zoom);
   const out = browserFactory(side, side);
   out.ctx.drawImage(s.canvas, (W - size) * (shot.x ?? 0.5), Math.max(0, Math.min(H - size, H * shot.y - size / 2)), size, size, 0, 0, side, side);

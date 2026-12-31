@@ -158,6 +158,16 @@ function linePieces(line: [number, number][], n: number, len: number, h: number)
   return pts.map(([x, y]) => ({ x, y, len, h, k: (hi - y) / Math.max(1e-6, hi - lo) }));
 }
 
+/** A heart this wide with room for two balls inside. Its middle is at 0, 0, and no piece lies on the line between its halves. */
+export function heartAround(w: number): Piece[] {
+  const s = w / 33.5;
+  const line = Array.from({ length: 360 }, (_, i): [number, number] => {
+    const a = (i / 360) * 2 * Math.PI;
+    return [16 * Math.sin(a) ** 3 * s, (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2.5) * s];
+  });
+  return linePieces(line, 72, s * 2.3, s * 1.5).filter((_, i) => i % 2);
+}
+
 /** A frame around a picture of this size, made of small steps. */
 export function framePieces(w: number, h: number): Piece[] {
   const thick = 0.17;

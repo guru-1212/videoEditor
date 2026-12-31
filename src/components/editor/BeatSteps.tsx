@@ -15,12 +15,13 @@ import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surp
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { endingTime } from "@/lib/engine/beat-steps-path";
-import { hiddenOf } from "@/lib/engine/beat-steps-story";
+import { hiddenOf, pairOf, placeOf } from "@/lib/engine/beat-steps-story";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { flatLook } from "@/lib/engine/beat-steps-3d";
 import { NAME_MAX } from "@/lib/engine/beat-steps-shapes";
 import { waterSong } from "@/lib/engine/water";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
-import { type BeatStepsLook, type Project, type ReelLength, type StepsOn, type StepsWay } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type BeatStepsLook, type Project, type ReelLength, type StepsOn, type StepsWay } from "@/lib/engine/types";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS } from "./LeftPanel";
@@ -419,7 +420,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "end" && (
         <div className="space-y-4" data-steps-tab="end">
-          <p className="text-xs text-muted">{hiddenOf(look) ? "The hidden picture is the end of this reel: the steps become its frame. Take it off to use one of these." : "At the end all steps fly together into a shape."}</p>
+          <p className="text-xs text-muted">{placeOf(look) ? "In your own place there are no steps, so there is no shape at the end." : pairOf(look) ? "With two balls the steps become a heart around both. Only “No shape” changes that." : hiddenOf(look) ? "The hidden picture is the end of this reel: the steps become its frame. Take it off to use one of these." : "At the end all steps fly together into a shape."}</p>
           <Grid label="Ending">
             {ENDS.map((e) => (
               <Tile
@@ -617,7 +618,10 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
     if (!clips.length) return null;
     const ball = clips.find((c) => c.fx?.kind === "beatSteps")!;
     const { song } = ball.fx!.steps!;
-    return { project: { ...p, clips }, mute: { ...p, clips: clips.filter((c) => c.type !== "audio") }, length: Math.max(1, ball.duration), drop: song.drop == null ? null : song.drop - song.from, long: !!steps?.look.almost };
+    // Two balls meet also in a song without a big moment of its own.
+    const { w, h } = ASPECT_RATIOS[settings.aspectRatio];
+    const meet = pairOf(ball.fx!.steps!) ? stepsScene(ball, clips, w / h).layout.drop : null;
+    return { project: { ...p, clips }, mute: { ...p, clips: clips.filter((c) => c.type !== "audio") }, length: Math.max(1, ball.duration), drop: meet != null ? meet - ball.start : song.drop == null ? null : song.drop - song.from, long: !!steps?.look.almost };
   }, [steps, tracks, settings, beats, analysis, lyrics, audioAssetId, style, own, assets]);
   // The first 3D reel loads the 3D part of the app; until it is there, a wheel turns instead of a flat picture.
   const solid = steps?.look.style === "3d";

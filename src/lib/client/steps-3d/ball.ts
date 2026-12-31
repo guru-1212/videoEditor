@@ -1,0 +1,170 @@
+/** One ball of the 3D "Beat Steps" scene, with its shine, its light and the trail behind it. */
+import * as T from "three";
+import { setColor } from "./objects";
+import { ballSkin, canvas2d, fromCanvas, softDot } from "./textures";
+import type { Frame3 } from "@/lib/engine/beat-steps-3d";
+import type { Rgb } from "@/lib/engine/beat-steps-ball";
+import type { BeatStepsLook } from "@/lib/engine/types";
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+/** Adds light without making a see-through picture (sky, own video) any less see-through. */
+export const ADDS = { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, depthWrite: false, transparent: true } as const;
+
+export class Ball {
+  readonly root = new T.Group();
+  private body = new T.Group();
+  private light = new T.PointLight(0xffffff, 0, 7, 1.7);
+  private skins = new Map<string, { map: T.Texture; glow: T.Texture }>();
+  private balls = new Map<string, { m: T.Mesh; mat: T.MeshPhysicalMaterial }>();
+  private halo = new T.Sprite(new T.SpriteMaterial({ map: softDot(), ...ADDS, premultipliedAlpha: true, toneMapped: false }));
+  private trail = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ vertexColors: true, ...ADDS, side: T.DoubleSide, toneMapped: false }));
+  private photo: { key: string; map: T.Texture } | null = null;
+
+  constructor() {
+    this.trail.frustumCulled = false;
+    this.root.add(this.light, this.body, this.halo, this.trail);
+  }
+
+  /** `look`: of this ball. */
+  set(f: Frame3, look: BeatStepsLook, b: Frame3["ball"], trail: Frame3["trail"]) {
+    this.ribbon(look, b, trail);
+    this.body.visible = !!b;
+    this.halo.visible = !!b && look.ballGlow > 0.02;
+    this.light.intensity = 0;
+    if (!b) return;
+    const [A, B, C] = look.ballColors.map((x) => { const v = parseInt(x.slice(1), 16) || 0; return [(v >> 16) & 255, (v >> 8) & 255, v & 255] as Rgb; });
+    let made = this.balls.get(b.kind);
+    if (!made) {
+      const k = b.kind;
+      const g = k === "disco" ? new T.SphereGeometry(1, 22, 13).toNonIndexed() : k === "ice" ? new T.IcosahedronGeometry(1, 1) : new T.SphereGeometry(1, 56, 40);
+      if (k === "disco") g.computeVertexNormals();
+      if (k === "photo") {
+        // The picture lies on the front half, seen from the camera.
+        const [p, uv] = [g.attributes.position, g.attributes.uv];
+        for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) * 0.5, 0.5 + p.getY(i) * 0.5);
+      }
+      const mat = new T.MeshPhysicalMaterial(
+        k === "chrome" ? { metalness: 1, roughness: 0.04 }
+        : k === "gold" ? { metalness: 1, roughness: 0.12 }
+        : k === "disco" ? { metalness: 1, roughness: 0.16, flatShading: true }
+        : k === "ice" ? { roughness: 0.04, metalness: 0.15, flatShading: true, transparent: true, opacity: 0.86, clearcoat: 1 }
+        : k === "bubble" ? { roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.42, iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620, clearcoat: 1 }
+        : k === "pearl" ? { roughness: 0.18, metalness: 0.25, iridescence: 0.9, iridescenceIOR: 1.5, iridescenceThicknessMinimum: 220, iridescenceThicknessMaximum: 420, clearcoat: 1, clearcoatRoughness: 0.08 }
+        : { roughness: 0.16, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 },
+      );
+      if (k === "bubble") mat.envMapIntensity = 2.4;
+      const m = new T.Mesh(g, mat);
+      m.castShadow = true;
+      m.renderOrder = 5;
+      if (k === "photo") {
+        const ring = new T.Mesh(new T.TorusGeometry(1.0, 0.075, 14, 64), new T.MeshStandardMaterial({ metalness: 0.9, roughness: 0.2 }));
+        ring.name = "ring";
+        ring.castShadow = true;
+        m.add(ring);
+      }
+      this.body.add(m);
+      this.balls.set(k, (made = { m, mat }));
+    }
+    for (const [k, x] of this.balls) x.m.visible = k === b.kind;
+    const { m, mat } = made;
+    const hot = clamp(b.hot, 0, 1);
+    if (["swirl", "lightning", "fire", "rainbow"].includes(b.kind)) {
+      const key = `${b.kind}${look.ballColors}`;
+      let skin = this.skins.get(key);
+      if (!skin) {
+        if (this.skins.size > 5) {
+          this.skins.forEach((s) => (s.map.dispose(), s.glow.dispose()));
+          this.skins.clear();
+        }
+        this.skins.set(key, (skin = ballSkin(look)));
+      }
+      if (mat.map !== skin.map) {
+        mat.map = skin.map;
+        mat.emissiveMap = skin.glow;
+        mat.emissive.set(0xffffff);
+        mat.needsUpdate = true;
+      }
+      mat.emissiveIntensity = (b.kind === "rainbow" ? 0.6 : 1.1) * look.ballGlow * (0.75 + 0.5 * f.level) + 1.5 * hot;
+    } else if (b.kind === "photo") {
+      if (b.photo && this.photo?.key !== b.photoKey) {
+        const ctx = canvas2d(512, 512);
+        const [w, h] = [(b.photo as HTMLImageElement).naturalWidth || (b.photo as HTMLCanvasElement).width || 512, (b.photo as HTMLImageElement).naturalHeight || (b.photo as HTMLCanvasElement).height || 512];
+        const g = ctx.createLinearGradient(0, 0, 512, 512);
+        g.addColorStop(0, look.ballColors[0]);
+        g.addColorStop(1, look.ballColors[1]);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 512);
+        const k = 500 / Math.min(w, h);
+        ctx.drawImage(b.photo, 256 - (w * k) / 2, 256 - (h * k) / 2, w * k, h * k);
+        this.photo?.map.dispose();
+        this.photo = { key: b.photoKey, map: fromCanvas(ctx.canvas, true) };
+      }
+      const map = b.photo ? this.photo!.map : null;
+      if (mat.map !== map) {
+        mat.map = map;
+        mat.emissiveMap = map;
+        mat.needsUpdate = true;
+      }
+      if (!map) setColor(mat.color, A);
+      else mat.color.set(0xffffff);
+      mat.emissive.set(map ? 0xffffff : 0);
+      mat.emissiveIntensity = 0.26 + 0.3 * hot;
+      mat.clearcoat = 0.5;
+      mat.envMapIntensity = 0.4;
+      setColor(((m.getObjectByName("ring") as T.Mesh).material as T.MeshStandardMaterial).color, B);
+    } else {
+      setColor(mat.color, b.kind === "ice" ? C : b.kind === "disco" ? B : A);
+      setColor(mat.emissive, B);
+      mat.emissiveIntensity = (b.kind === "ice" ? 0.25 : 0.02) * look.ballGlow + (b.kind === "bubble" ? 0.5 : 0.35) * hot;
+    }
+    this.body.position.set(b.x, b.y - b.r * b.flat * 0.8, 0);
+    this.body.scale.set(b.r * (1 + b.flat * 0.5), b.r * (1 - b.flat), b.r * (1 + b.flat * 0.5));
+    if (b.kind === "photo") m.rotation.set(0, b.swing, Math.sin(b.tumble) * 0.12);
+    else {
+      m.rotation.set(0, 0, 0);
+      m.rotateOnWorldAxis(new T.Vector3(1, 0, 0), b.tumble);
+      m.rotateOnWorldAxis(new T.Vector3(0, 0, 1), -b.roll);
+    }
+    // In a bright room the same light is seen less.
+    setColor((this.halo.material as T.SpriteMaterial).color, B).multiplyScalar(look.ballGlow * (0.3 + 0.4 * hot + 0.12 * f.level) * (1.1 - 0.75 * clamp(look.bright, 0, 1)));
+    const { fwd } = f.view;
+    this.halo.position.set(b.x + fwd[0] * 0.6, b.y + fwd[1] * 0.6, fwd[2] * 0.6);
+    this.halo.scale.setScalar(b.r * (6.4 + 3 * hot));
+    this.light.position.set(b.x, b.y, 0.1);
+    setColor(this.light.color, B);
+    this.light.intensity = look.ballGlow * (1.6 + 1.2 * f.level + 2.2 * hot);
+  }
+
+  private ribbon(look: BeatStepsLook, b: Frame3["ball"], pts: Frame3["trail"]) {
+    this.trail.visible = pts.length > 2 && !!b;
+    if (!this.trail.visible || !b) return;
+    const n = pts.length;
+    const across = [-1, -0.55, 0, 0.55, 1];
+    const pos = new Float32Array(n * 5 * 3);
+    const col = new Float32Array(n * 5 * 3);
+    const idx: number[] = [];
+    const c = new T.Color();
+    const v = parseInt(look.ballColors[1].slice(1), 16) || 0;
+    setColor(c, [(v >> 16) & 255, (v >> 8) & 255, v & 255]);
+    for (let i = 0; i < n; i++) {
+      const [p, q] = [pts[Math.max(0, i - 1)], pts[Math.min(n - 1, i + 1)]];
+      const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const [nx, ny] = [-(q.y - p.y) / l, (q.x - p.x) / l];
+      const k = i / (n - 1);
+      const w = b.r * 0.95 * Math.pow(k, 0.8);
+      across.forEach((s, j) => {
+        const o = (i * 5 + j) * 3;
+        pos.set([pts[i].x + nx * w * s, pts[i].y + ny * w * s, -0.25], o);
+        const a = Math.pow(k, 1.6) * pts[i].a * (1 - Math.abs(s)) ** 1.2 * (0.72 - 0.4 * clamp(look.bright, 0, 1));
+        col.set([c.r * a, c.g * a, c.b * a], o);
+        if (i < n - 1 && j < 4) idx.push(o / 3, o / 3 + 1, o / 3 + 5, o / 3 + 1, o / 3 + 6, o / 3 + 5);
+      });
+    }
+    this.trail.geometry.dispose();
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(pos, 3));
+    g.setAttribute("color", new T.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    this.trail.geometry = g;
+  }
+}

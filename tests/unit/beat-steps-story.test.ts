@@ -8,7 +8,7 @@ import { SurfacePool, type Surface } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
 import { createProject } from "@/lib/engine/project";
 import { projectAssetIds } from "@/lib/local/backup";
-import { clipPhotos, cropOf, holeOf, newFloor, newHidden, piecesAt } from "@/lib/engine/beat-steps-story";
+import { clipPhotos, cropOf, holeOf, newFloor, newHidden, newPair, piecesAt } from "@/lib/engine/beat-steps-story";
 import type { Asset, BeatStepsLook, BeatStepsSong } from "@/lib/engine/types";
 
 /** A song with beats every `gap` seconds, runs of fast notes, and the big moment at `drop`. */
@@ -294,6 +294,12 @@ describe("Pictures and what the next reel takes over", () => {
       p.steps = { ...newSteps(), look: look({ floor: { ...newFloor(), n: 8, fresh: false }, ball: "gold" }) };
       rememberFloor(p);
       expect([nextSteps().look.floor!.n, nextSteps().look.ball]).toEqual([9, "fire"]);
+      // A tower has one ball: the two of the last reel do not come along.
+      const two = createProject("q", "t");
+      two.steps = { ...newSteps(), look: look({ pair: newPair() }) };
+      rememberSteps(two);
+      rememberFloor(p);
+      expect([nextSteps().look.pair!.on, nextSteps().look.floor!.on]).toEqual([false, true]);
     });
 
     it("keeps its look when that is wanted, and the own photo on the ball always", () => {
