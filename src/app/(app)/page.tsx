@@ -1,9 +1,9 @@
 "use client";
-import { ArrowRight, AudioLines, Download, Droplets, Bot, Film, FolderOpen, ImagePlus, MessageCircle, Trophy, Music4, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, AudioLines, Download, Droplets, Bot, Film, FolderOpen, ImagePlus, Lightbulb, MessageCircle, Trophy, Music4, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { createAskReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
+import { createAskReel, createGlowReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
 import { PLAIN_STYLE_IDS, STYLES, STYLE_IDS, TEMPLATE_IDS } from "@/lib/engine/styles";
 import { Button, Empty, Spinner } from "@/components/ui";
 import { ProjectCard } from "@/components/projects/ProjectCard";
@@ -22,10 +22,10 @@ export default function Dashboard() {
   const { projects, error, rename, duplicate, remove } = useProjects();
   const [busy, setBusy] = useState<string | null>(null);
 
-  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask" | "challenge" | "talk" | "steps" | "water") => {
+  const start = async (styleId?: (typeof STYLE_IDS)[number] | "auto" | "ask" | "challenge" | "talk" | "steps" | "water" | "glow") => {
     setBusy(styleId ?? "new");
     try {
-      router.push(styleId === "water" ? await createWaterReel() : styleId === "steps" ? await createStepsReel() : styleId === "talk" ? await createTalkReel() : styleId === "ask" || styleId === "challenge" ? await createAskReel(styleId) : await createReel({ styleId }));
+      router.push(styleId === "water" ? await createWaterReel() : styleId === "glow" ? await createGlowReel() : styleId === "steps" ? await createStepsReel() : styleId === "talk" ? await createTalkReel() : styleId === "ask" || styleId === "challenge" ? await createAskReel(styleId) : await createReel({ styleId }));
     } catch (e) {
       alert((e as Error).message);
       setBusy(null);
@@ -135,6 +135,16 @@ export default function Dashboard() {
           >
             {busy === "water" ? <Spinner className="h-3 w-3" /> : <Droplets size={14} className="text-accent-2" />}
             Water drops (photo)
+          </button>
+          <button
+            onClick={() => start("glow")}
+            disabled={!!busy}
+            data-start-glow
+            title="Your gym video, dark like a film, with a light behind you on every beat"
+            className="flex items-center gap-2 rounded-full border border-accent bg-accent-soft px-3.5 py-1.5 text-sm text-fg transition-colors hover:bg-accent/30 disabled:opacity-50"
+          >
+            {busy === "glow" ? <Spinner className="h-3 w-3" /> : <Lightbulb size={14} className="text-accent-2" />}
+            Beat Glow (gym)
           </button>
           <button
             onClick={() => start("steps")}

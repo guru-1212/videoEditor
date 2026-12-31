@@ -17,6 +17,8 @@ import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { CropSoundSection, FollowToggle, TalkMatch } from "./TalkSound";
 import { WaterControls } from "./Water";
+import { GlowControls, GlowLooks } from "./BeatGlow";
+import { withGlowLook } from "@/lib/engine/beat-glow";
 import { TalkLookControls } from "./TalkSteps";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
@@ -77,7 +79,7 @@ function editParts(c: Clip) {
   return {
     transition: JSON.stringify(c.transitionIn ?? null),
     // A falling ball or water lasts the whole reel: a change of its look shows where the user is looking.
-    fx: c.fx?.kind === "beatSteps" || c.fx?.kind === "water" ? "" : JSON.stringify(c.fx ?? null),
+    fx: c.fx?.kind === "beatSteps" || c.fx?.kind === "water" || c.fx?.kind === "beatGlow" ? "" : JSON.stringify(c.fx ?? null),
     text: JSON.stringify(c.text ?? null),
     look: JSON.stringify([c.look, c.color, c.effects, c.crop ?? null]),
     motion: JSON.stringify(c.motion ?? null),
@@ -135,6 +137,7 @@ const FAMILY_NAMES: Record<ClipFamily, [one: string, many: string]> = {
   sound: ["sound", "sounds"],
   steps: ["falling ball", "falling balls"],
   water: ["water", "waters"],
+  glow: ["Beat Glow", "Beat Glows"],
 };
 
 /** The selected clips by family, the biggest group first. */
@@ -1226,6 +1229,23 @@ export function FxPanel({ clips }: ForClips) {
         </Section>
       </>
     );
+  if (fx.kind === "beatGlow" && fx.glow) {
+    const change = (fn: (l: NonNullable<FxSpec["glow"]>) => void) => set((x) => x.glow && fn(x.glow as NonNullable<FxSpec["glow"]>));
+    return (
+      <>
+        <Section help="beat-glow" title="Beat Glow">
+          <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
+          {!fx.glow.song.hits.length && <p className="rounded-md bg-panel-2 p-2 text-[11px] text-muted">No beats yet: the light breathes slowly. Add a song and it follows its beats.</p>}
+          <GlowLooks look={fx.glow} onPick={(id) => change((l) => void Object.assign(l, withGlowLook(l, id)))} />
+          <GlowControls look={fx.glow} change={change} />
+          <PersonFinderStatus />
+        </Section>
+        <Section title="Timing">
+          <TimingFields clips={clips} />
+        </Section>
+      </>
+    );
+  }
   if (fx.kind === "aiTalk")
     return (
       <>
@@ -1504,7 +1524,7 @@ function useSegmenter() {
 }
 
 /** Download / ready line for the person finder, with a retry. */
-function PersonFinderStatus() {
+export function PersonFinderStatus() {
   const st = useSegmenter();
   if (st.status === "ready") return <p className="text-[10px] text-emerald-400" data-person-finder="ready">Person finder ready ✓ works offline</p>;
   if (st.status === "loading")

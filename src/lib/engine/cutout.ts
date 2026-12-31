@@ -29,9 +29,12 @@ export function cutoutActive(spec: CutoutSpec | null | undefined): spec is Cutou
 /** Does the clip need the person mask (its own cut-out)? */
 export const clipNeedsMask = (c: Pick<Clip, "type" | "cutout">) => c.type === "media" && cutoutActive(c.cutout);
 
+/** Does this layer need the whole body, arms and feet too (a light behind it shows every hole)? */
+export const needsWhole = (c: Pick<Clip, "type" | "fx">) => c.type === "fx" && c.fx?.kind === "beatGlow" && !c.fx.off;
+
 /** Does the project need the person finder at all (a cut-out, or text behind the person)? */
-export function projectNeedsMask(clips: Pick<Clip, "type" | "cutout" | "text">[]): boolean {
-  return clips.some((c) => clipNeedsMask(c) || (c.type === "text" && !!(c.text as TextSpec | undefined)?.behind));
+export function projectNeedsMask(clips: Pick<Clip, "type" | "cutout" | "text" | "fx">[]): boolean {
+  return clips.some((c) => clipNeedsMask(c) || needsWhole(c) || (c.type === "text" && !!(c.text as TextSpec | undefined)?.behind));
 }
 
 /**
@@ -52,5 +55,40 @@ export function confidenceToRgba(conf: ArrayLike<number>, out: Uint8ClampedArray
     out[j + 2] = 255;
     out[j + 3] = maskAlpha(conf[i]);
   }
+  return out;
+}
+
+/**
+ * Two finders' confidence as one: `pose` knows arms and feet, `near` has the finer edges but also takes
+ * things the person holds or that move by. So `near` only counts on and close to the pose's body.
+ */
+export function joinBodies(near: ArrayLike<number>, pose: ArrayLike<number>, w: number, h: number): Float32Array {
+  const out = new Float32Array(w * h);
+  // How far from the body: the pose on a coarse grid, one cell wider all round.
+  const cell = Math.max(2, Math.round(Math.min(w, h) * 0.05));
+  const [gw, gh] = [Math.ceil(w / cell), Math.ceil(h / cell)];
+  const grid = new Float32Array(gw * gh);
+  let any = false;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (pose[y * w + x] > 0.5) {
+        any = true;
+        const [cx, cy] = [Math.floor(x / cell), Math.floor(y / cell)];
+        for (let j = Math.max(0, cy - 1); j <= Math.min(gh - 1, cy + 1); j++) for (let i = Math.max(0, cx - 1); i <= Math.min(gw - 1, cx + 1); i++) grid[j * gw + i] = 1;
+      }
+  const at = (i: number, j: number) => grid[Math.min(gh - 1, Math.max(0, j)) * gw + Math.min(gw - 1, Math.max(0, i))];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const k = y * w + x;
+      if (!any) {
+        out[k] = near[k];
+        continue;
+      }
+      const [u, v] = [(x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5];
+      const [i, j] = [Math.floor(u), Math.floor(v)];
+      const [a, b] = [u - i, v - j];
+      const close = (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+      out[k] = Math.max(pose[k], near[k] * close);
+    }
   return out;
 }

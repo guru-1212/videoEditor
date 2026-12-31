@@ -13,8 +13,8 @@ import { framePair, SMOOTH_BELOW, smoothOn } from "@/lib/engine/speed";
 import type { Asset, Clip, ExportSettings, Project } from "@/lib/engine/types";
 import { frameSize } from "@/lib/engine/types";
 import { browserFactory } from "@/lib/client/preview";
-import { loadSegmenter, MaskCache } from "@/lib/client/segmenter";
-import { clipNeedsMask, projectNeedsMask } from "@/lib/engine/cutout";
+import { loadSegmenter, loadWholeFinder, MaskCache } from "@/lib/client/segmenter";
+import { clipNeedsMask, needsWhole, projectNeedsMask } from "@/lib/engine/cutout";
 import { levelTimes, quietParts, songLevel } from "@/lib/engine/duck";
 import { closeVideo, decodeAudio, openVideo, seekVideo, waitEvent } from "./media";
 import { FastVideo, type FastFrame } from "./fast-video";
@@ -187,6 +187,7 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     progress(0.015, "Preparing the person cut-out", null);
     if (!(await loadSegmenter()))
       throw new Error("The person cut-out needs a one-time download of the free person finder. Connect to the internet once and export again, or turn the cut-out off.");
+    if (project.clips.some(needsWhole)) await loadWholeFinder();
   }
   const masks = new MaskCache(browserFactory, 4);
 
@@ -311,8 +312,10 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
       return { image: v, width: v.videoWidth, height: v.videoHeight, next };
     },
     getMask: cutouts
-      ? (clip, asset, srcT, src) =>
-          (asset.kind === "image" ? masks.photo(asset.id, src.image) : masks.frame(`${clip.id}:${Math.round(srcT * 1000)}`, src.image))?.canvas ?? null
+      ? (clip, asset, srcT, src, whole) => {
+          const size = whole ? { width: src.width, height: src.height } : undefined;
+          return (asset.kind === "image" ? masks.photo(asset.id, src.image, size) : masks.frame(`${clip.id}:${Math.round(srcT * 1000)}`, src.image, size))?.canvas ?? null;
+        }
       : undefined,
   };
 

@@ -12,7 +12,7 @@ import type { RefMusic } from "@/lib/engine/reference";
 import { toneOfRgb } from "@/lib/engine/tone";
 import { Rng } from "@/lib/engine/random";
 import { findStyle, isUserStyleId, type StylePreset } from "@/lib/engine/styles";
-import type { Asset, BeatAnalysis, Clip, ClipEffectType, FxSpec, LightSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
+import type { Asset, BeatAnalysis, BeatGlowLook, Clip, ClipEffectType, FxSpec, LightSpec, LookId, MotionPreset, Project, StyleId, TransitionType } from "@/lib/engine/types";
 import { browserFactory } from "./preview";
 
 const PALETTES: [string, string, string, string][] = [
@@ -109,21 +109,123 @@ export function demoMedia() {
   return cache;
 }
 
+type Scene = Pick<Project, "tracks" | "clips" | "settings">;
+
+const ATHLETE = "athlete";
+let athleteCache: { picture: HTMLCanvasElement; mask: HTMLCanvasElement } | null = null;
+
+/** Someone doing a pull-up in front of a brick wall, seen from behind: drawn by code, with the mask of who is in it. */
+function athlete() {
+  if (athleteCache) return athleteCache;
+  const [w, h] = [432, 768];
+  const make = () => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    return [c, c.getContext("2d")!] as const;
+  };
+  const [mask, m] = make();
+  const limb = (g: CanvasRenderingContext2D, pts: number[][], width: number) => {
+    g.lineWidth = width;
+    g.lineCap = g.lineJoin = "round";
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.stroke();
+  };
+  const both = (draw: (s: number) => void) => [-1, 1].forEach(draw);
+  const X = (s: number, d: number) => w / 2 + s * d;
+  const torso = (g: CanvasRenderingContext2D) => {
+    g.beginPath();
+    g.moveTo(w / 2, 248);
+    g.bezierCurveTo(w / 2 + 40, 252, w / 2 + 84, 262, w / 2 + 88, 296);
+    g.bezierCurveTo(w / 2 + 84, 350, w / 2 + 52, 400, w / 2 + 50, 452);
+    g.lineTo(w / 2 - 50, 452);
+    g.bezierCurveTo(w / 2 - 52, 400, w / 2 - 84, 350, w / 2 - 88, 296);
+    g.bezierCurveTo(w / 2 - 84, 262, w / 2 - 40, 252, w / 2, 248);
+    g.fill();
+  };
+  const body = (g: CanvasRenderingContext2D, skin: string, cloth: string, hair: string) => {
+    g.fillStyle = g.strokeStyle = skin;
+    both((s) => {
+      limb(g, [[X(s, 74), 280], [X(s, 142), 250]], 42);
+      limb(g, [[X(s, 142), 250], [X(s, 128), 152]], 31);
+      limb(g, [[X(s, 127), 150], [X(s, 127), 136]], 34);
+      limb(g, [[X(s, 26), 590], [X(s, 20), 672]], 32);
+    });
+    torso(g);
+    limb(g, [[w / 2, 262], [w / 2, 222]], 42);
+    g.fillStyle = g.strokeStyle = cloth;
+    both((s) => limb(g, [[X(s, 25), 462], [X(s, 27), 585]], 56));
+    both((s) => limb(g, [[X(s, 19), 678], [X(s, 17), 704]], 34));
+    g.fillStyle = hair;
+    g.beginPath();
+    g.ellipse(w / 2, 196, 33, 41, 0, 0, Math.PI * 2);
+    g.fill();
+  };
+  body(m, "#fff", "#fff", "#fff");
+
+  const [picture, g] = make();
+  const rng = new Rng("athlete");
+  g.fillStyle = "#4c5055";
+  g.fillRect(0, 0, w, h);
+  for (let y = 0; y < 17; y++)
+    for (let x = -1; x < 6; x++) {
+      const v = Math.round(rng.range(84, 116));
+      g.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
+      g.fillRect(x * 88 + (y & 1 ? 44 : 0), y * 40, 85, 37);
+    }
+  g.fillStyle = "#33363b";
+  g.fillRect(0, 680, w, 90);
+  g.fillStyle = "#9aa0a8";
+  g.fillRect(0, 138, w, 13);
+  g.fillStyle = "#5b6068";
+  g.fillRect(0, 146, w, 5);
+  // The body, then its muscles as soft light and shade, kept inside the body.
+  const [who, p] = make();
+  body(p, "#b57f5e", "#1d2026", "#2b211c");
+  p.globalCompositeOperation = "source-atop";
+  p.filter = "blur(7px)";
+  both((s) => {
+    p.strokeStyle = "rgba(255,214,180,0.75)";
+    limb(p, [[X(s, 58), 284], [X(s, 46), 330], [X(s, 30), 378]], 15);
+    limb(p, [[X(s, 84), 268], [X(s, 138), 242]], 13);
+    limb(p, [[X(s, 134), 236], [X(s, 122), 160]], 10);
+    p.strokeStyle = "rgba(60,28,16,0.8)";
+    limb(p, [[X(s, 7), 276], [X(s, 6), 440]], 8);
+    limb(p, [[X(s, 82), 312], [X(s, 56), 402]], 13);
+    limb(p, [[X(s, 92), 292], [X(s, 146), 266]], 9);
+  });
+  g.drawImage(who, 0, 0);
+  athleteCache = { picture, mask };
+  return athleteCache;
+}
+
+/** "Beat Glow" on a drawn athlete, 120 BPM; the last second is the big moment. */
+export function glowScenePreview(look: BeatGlowLook): { scene: Scene; length: number } {
+  const hits = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((t, i) => ({ t, p: 0.9, ...(i % 2 && { clap: true }) }));
+  const c = makeClip({ id: "athlete", trackId: TRACK_IDS.main, type: "media", assetId: ATHLETE, start: 0, duration: 4 });
+  const l = makeClip({ id: "glow", trackId: TRACK_IDS.light, type: "fx", start: 0, duration: 4, fx: { kind: "beatGlow", intensity: 1, glow: { ...look, song: { assetId: "", from: 0, hits, drop: { from: 2.5, to: 4 } } } } });
+  return { scene: scene([c, l]), length: 4 };
+}
+
 export function demoEnv(W: number, H: number): RenderEnv {
   const { canvases, assets } = demoMedia();
   return {
     pool: new SurfacePool(browserFactory, W, H),
     factory: browserFactory,
-    assets,
+    assets: { ...assets, [ATHLETE]: { ...assets.demo0, id: ATHLETE, name: "Demo athlete" } },
     quality: "preview",
+    getMask: (_clip, asset) => (asset.id === ATHLETE ? athlete().mask : null),
     getFrame: (_clip, asset) => {
+      if (asset.id === ATHLETE) {
+        const c = athlete().picture;
+        return { image: c, width: c.width, height: c.height };
+      }
       const c = canvases[Number(asset.id.slice(4))];
       return c ? { image: c, width: c.width, height: c.height } : null;
     },
   };
 }
-
-type Scene = Pick<Project, "tracks" | "clips" | "settings">;
 
 function scene(clips: Clip[]): Scene {
   return { tracks: defaultTracks(), clips, settings: { aspectRatio: "9:16", fps: 30, background: "#000", safeZones: false } };

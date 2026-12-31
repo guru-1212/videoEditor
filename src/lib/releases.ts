@@ -18,6 +18,19 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.66",
+    title: "Beat Glow for gym videos",
+    items: [
+      {
+        id: "66-beat-glow",
+        title: "A light behind you on every beat",
+        what: "Your video goes dark like a film, and a light behind you hits on every beat: one for the kick, one for the clap. It gets dark for one beat before the song’s big moment, then everything shines. 8 ready looks: Neon ring, Red power, LED studio, On stage, Purple outline, Hexagon gym, Fire smoke, and Black and white.",
+        test: ["Home › Beat Glow (gym): add a video of yourself and a song, pick a look, then Make.", "Or in any reel: Effects › Beat Glow, tap a look.", "Play it: the light sits behind you and hits on the beat.", "Tap “Beat Glow” on the timeline to change lights, colours and darkness."],
+        help: "beat-glow",
+      },
+    ],
+  },
+  {
     version: "1.0.65",
     title: "Water drops: a photo that moves with the song",
     items: [

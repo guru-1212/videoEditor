@@ -1739,6 +1739,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       aiTalk: 0,
       beatSteps: 0,
       water: 0,
+      beatGlow: 0,
     };
     const d = r3(len[kind]);
     if (!d || t + d > ctx.duration || busy(t, t + d)) return false;

@@ -34,6 +34,7 @@ import { TRANSITIONS, TRANSITION_TYPES } from "@/lib/engine/transitions";
 import type { BuildUpMode, ReelLength, StyleId, TextSpec } from "@/lib/engine/types";
 import { BEAT_GROUPS, beatsInGroup, cutsOnBeats, fillMissingBeats, hasBeatSounds, inBeatGroup, type BeatGroup, type FillKind } from "@/lib/engine/beat-fill";
 import { lightScene, transitionScene } from "@/lib/client/demo";
+import { GlowSection } from "./BeatGlow";
 import { FEEL_IDS, FEELS, lightsOn, speedOn } from "@/lib/engine/feel";
 import { ATMOS_PRESETS, LIGHT_PRESETS, LOOK_PRESETS, type LightGroup } from "@/lib/engine/lights";
 import type { LightSpec } from "@/lib/engine/types";
@@ -1020,6 +1021,7 @@ function EffectsTab() {
       <Section help="blur-start" title="Blur the start">
         <BlurStart />
       </Section>
+      <GlowSection />
       <LightsSection />
       <Section help="fill-beats" title="Fill missing beats">
         <FillBeats />

@@ -6,7 +6,7 @@
  * account, key or upload: the pictures never leave the phone.
  */
 import type { Surface } from "@/lib/engine/canvas";
-import { confidenceToRgba } from "@/lib/engine/cutout";
+import { confidenceToRgba, joinBodies } from "@/lib/engine/cutout";
 import { MP_FILES, mpBlob, mpOnPhone, mpVision } from "./mediapipe";
 
 export type SegmenterStatus = "idle" | "loading" | "ready" | "error";
@@ -87,6 +87,79 @@ export const segmenterReady = () => !!seg;
 
 type Factory = (w: number, h: number) => Surface;
 
+/* The whole body ----------------------------------------------------- */
+
+interface BodyFinder {
+  detectForVideo(image: CanvasImageSource, timestamp: number, callback: (r: { segmentationMasks?: { width: number; height: number; getAsFloat32Array(): Float32Array }[] }) => void): void;
+}
+let body: BodyFinder | null = null;
+let bodyLoading: Promise<boolean> | null = null;
+
+/**
+ * Load the second finder for a light behind the person: the pose model, which follows raised arms and
+ * feet the first one loses. Resolves false when it can't run (the first one alone is used then).
+ */
+export function loadWholeFinder(): Promise<boolean> {
+  bodyLoading ??= (async () => {
+    if (!(await loadSegmenter())) {
+      bodyLoading = null;
+      return false;
+    }
+    try {
+      const [model, { module, fileset }] = await Promise.all([mpBlob("pose"), mpVision()]);
+      body = (await module.PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetBuffer: new Uint8Array(await model.arrayBuffer()), delegate: "CPU" },
+        runningMode: "VIDEO",
+        numPoses: 1,
+        outputSegmentationMasks: true,
+      })) as unknown as BodyFinder;
+      return true;
+    } catch (e) {
+      console.warn("[body] not available", e);
+      bodyLoading = null;
+      return false;
+    }
+  })();
+  return bodyLoading;
+}
+export const wholeFinderReady = () => !!body;
+
+/** Both finders look at a small picture (they work at 256 px anyway): much quicker to hand over. */
+const LOOK_SIDE = 448;
+let look: HTMLCanvasElement | null = null;
+
+/** The person with arms and feet: both finders together. Slower than findPerson. */
+export function findWhole(image: CanvasImageSource, width: number, height: number, factory: Factory): Surface | null {
+  if (!seg || !body || !(width > 0) || !(height > 0)) return findPerson(image, factory);
+  try {
+    const k = Math.min(1, LOOK_SIDE / Math.max(width, height));
+    look ??= document.createElement("canvas");
+    look.width = Math.max(16, Math.round(width * k));
+    look.height = Math.max(16, Math.round(height * k));
+    look.getContext("2d", { willReadFrequently: true })!.drawImage(image, 0, 0, look.width, look.height);
+    const [w, h] = [look.width, look.height];
+    clock = Math.max(clock + 1, Math.floor(performance.now()));
+    let one: Float32Array | null = null;
+    let two: Float32Array | null = null;
+    seg.segmentForVideo(look, clock, (r) => {
+      const m = r.confidenceMasks?.length === 1 ? r.confidenceMasks[0] : null;
+      if (m && m.width === w && m.height === h) one = m.getAsFloat32Array().slice();
+    });
+    body.detectForVideo(look, clock, (r) => {
+      const m = r.segmentationMasks?.[0];
+      if (m && m.width === w && m.height === h) two = m.getAsFloat32Array().slice();
+    });
+    if (!one) return findPerson(image, factory);
+    const data = new Uint8ClampedArray(w * h * 4);
+    confidenceToRgba(two ? joinBodies(one, two, w, h) : one, data);
+    const s = factory(w, h);
+    s.ctx.putImageData(new ImageData(data, w, h), 0, 0);
+    return s;
+  } catch {
+    return findPerson(image, factory);
+  }
+}
+
 /**
  * The person in an image as a mask surface (white, alpha = person), or null when the finder
  * isn't loaded or fails on this image. Synchronous: fine to call while drawing a frame.
@@ -124,20 +197,23 @@ export class MaskCache {
   private frames = new Map<string, Surface | null>();
   constructor(private factory: Factory, private maxFrames = 12) {}
 
-  photo(key: string, image: CanvasImageSource): Surface | null {
-    if (this.photos.has(key)) return this.photos.get(key)!;
+  /** `whole`: the picture's size when arms and feet matter (see findWhole). */
+  photo(key: string, image: CanvasImageSource, whole?: { width: number; height: number }): Surface | null {
+    const k = whole && body ? `${key}|whole` : key;
+    if (this.photos.has(k)) return this.photos.get(k)!;
     if (!seg) return null;
-    const m = findPerson(image, this.factory);
-    this.photos.set(key, m);
+    const m = whole ? findWhole(image, whole.width, whole.height, this.factory) : findPerson(image, this.factory);
+    this.photos.set(k, m);
     return m;
   }
 
-  frame(key: string, image: CanvasImageSource): Surface | null {
-    const hit = this.frames.get(key);
+  frame(key: string, image: CanvasImageSource, whole?: { width: number; height: number }): Surface | null {
+    const k = whole && body ? `${key}|whole` : key;
+    const hit = this.frames.get(k);
     if (hit !== undefined) return hit;
     if (!seg) return null;
-    const m = findPerson(image, this.factory);
-    this.frames.set(key, m);
+    const m = whole ? findWhole(image, whole.width, whole.height, this.factory) : findPerson(image, this.factory);
+    this.frames.set(k, m);
     if (this.frames.size > this.maxFrames) this.frames.delete(this.frames.keys().next().value!);
     return m;
   }

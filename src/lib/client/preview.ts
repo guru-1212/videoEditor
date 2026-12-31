@@ -9,7 +9,7 @@ import { quietParts, songLevel } from "@/lib/engine/duck";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
 import { fileUrl } from "./api";
-import { loadSegmenter, MaskCache, segmenterReady } from "./segmenter";
+import { loadSegmenter, loadWholeFinder, MaskCache, segmenterReady, wholeFinderReady } from "./segmenter";
 
 export const browserFactory: SurfaceFactory = (width, height) => {
   const canvas = document.createElement("canvas");
@@ -105,15 +105,23 @@ export class PreviewMedia {
       noise: this.noise,
       quality: "preview",
       getFrame: (clip, asset, t) => this.getFrame(clip, asset, t),
-      getMask: (clip, asset, t, src) => this.getMask(clip, asset, t, src),
+      getMask: (clip, asset, t, src, whole) => this.getMask(clip, asset, t, src, whole),
     };
   }
 
   private masks = new MaskCache(browserFactory);
   private maskAsked = false;
+  private wholeAsked = false;
+  /** The last mask of each playing video, and when the next one may be looked for. */
+  private lastMasks = new Map<string, { mask: Surface | null; next: number }>();
 
   /** The person in this frame (photos once, video frames as they come); starts the finder if needed. */
-  getMask(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource): CanvasImageSource | null {
+  getMask(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource, whole = false): CanvasImageSource | null {
+    if (whole && !wholeFinderReady() && !this.wholeAsked) {
+      this.wholeAsked = true;
+      void loadWholeFinder().then((ok) => ok && this.onChange());
+    }
+    const size = whole ? { width: src.width, height: src.height } : undefined;
     if (!segmenterReady()) {
       if (!this.maskAsked) {
         // The project uses a cut-out: load the person finder (from the phone's cache once downloaded).
@@ -122,12 +130,21 @@ export class PreviewMedia {
       }
       return null;
     }
-    if (asset.kind === "image") return this.masks.photo(`${asset.id}:${asset.files.preview ?? asset.files.original}`, src.image)?.canvas ?? null;
+    if (asset.kind === "image") return this.masks.photo(`${asset.id}:${asset.files.preview ?? asset.files.original}`, src.image, size)?.canvas ?? null;
     if (asset.kind === "video") {
       const el = src.image as HTMLVideoElement;
       // While a seek is under way the element still shows the old frame: key by what it shows.
       const shown = typeof el.currentTime === "number" ? el.currentTime : sourceTime;
-      return this.masks.frame(`${clip.id}:${Math.round(shown * 30)}`, src.image)?.canvas ?? null;
+      const key = `${clip.id}:${Math.round(shown * 30)}`;
+      if (!whole || el.paused) return this.masks.frame(key, src.image, size)?.canvas ?? null;
+      // While it plays: the quick finder, and no more often than leaves time for the picture.
+      const last = this.lastMasks.get(clip.id);
+      const t0 = performance.now();
+      if (last && t0 < last.next) return last.mask?.canvas ?? null;
+      const mask = this.masks.frame(key, src.image);
+      const took = performance.now() - t0;
+      this.lastMasks.set(clip.id, { mask, next: t0 + took + (took > 12 ? took * 1.2 : 0) });
+      return mask?.canvas ?? null;
     }
     return null;
   }
@@ -369,5 +386,6 @@ export class PreviewMedia {
     this.audios.clear();
     this.images.clear();
     this.masks.clear();
+    this.lastMasks.clear();
   }
 }

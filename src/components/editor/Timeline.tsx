@@ -88,7 +88,7 @@ const trackH = (id: string, phone: boolean) => (phone ? TRACK_H_PHONE : TRACK_H)
 /** Which effect row a clip (or row id) belongs to: colour layers, lights and beat effects each keep their own. */
 function fxHome(x: Clip | string): string {
   if (typeof x === "string") return x === TRACK_IDS.grade || x === TRACK_IDS.light ? x : TRACK_IDS.fx;
-  return x.fx?.kind === "adjust" ? TRACK_IDS.grade : x.fx?.kind === "light" || x.fx?.kind === "aiTalk" || x.fx?.kind === "beatSteps" || x.fx?.kind === "water" ? TRACK_IDS.light : TRACK_IDS.fx;
+  return x.fx?.kind === "adjust" ? TRACK_IDS.grade : x.fx?.kind === "light" || x.fx?.kind === "aiTalk" || x.fx?.kind === "beatSteps" || x.fx?.kind === "water" || x.fx?.kind === "beatGlow" ? TRACK_IDS.light : TRACK_IDS.fx;
 }
 
 const SECTION_COLORS: Record<string, string> = {
@@ -1364,7 +1364,7 @@ const ClipView = memo(function ClipView({
 }) {
   const x = clip.start * zoom;
   const w = Math.max(3, clip.duration * zoom);
-  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : clip.fx?.kind === "light" || clip.fx?.kind === "aiTalk" || clip.fx?.kind === "beatSteps" || clip.fx?.kind === "water" ? "light" : "fx") : clip.type;
+  const kind = clip.type === "media" ? (asset?.kind ?? "image") : clip.type === "fx" ? (clip.fx?.kind === "adjust" ? "grade" : clip.fx?.kind === "light" || clip.fx?.kind === "aiTalk" || clip.fx?.kind === "beatSteps" || clip.fx?.kind === "water" || clip.fx?.kind === "beatGlow" ? "light" : "fx") : clip.type;
   const st = CLIP_STYLE[kind] ?? CLIP_STYLE.fx;
   const missing = (clip.type === "media" || clip.type === "audio") && !asset;
   const tr = clip.transitionIn && clip.transitionIn.type !== "cut" ? clip.transitionIn : null;

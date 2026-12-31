@@ -245,7 +245,7 @@ export interface ClipEffect {
 
 /** Effects placed on the FX track (they affect everything below them). */
 /** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk" | "beatSteps" | "water";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk" | "beatSteps" | "water" | "beatGlow";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =
@@ -326,6 +326,8 @@ export interface FxSpec {
   steps?: BeatStepsLook & { song: BeatStepsSong };
   /** "water": the drops that fall on the photo on the song's beats (see water.ts). */
   water?: WaterLook & { song: WaterSong };
+  /** "beatGlow": the picture dark, with a light behind the person on the song's beats (see beat-glow.ts). */
+  glow?: BeatGlowLook & { song: BeatGlowSong; /** Over the whole reel, also when the reel gets longer. */ whole?: boolean };
 }
 
 /* "Water drops" reels ------------------------------------------------ */
@@ -361,6 +363,44 @@ export interface WaterSetup {
   /** How the next photo comes: inside the ring of a drop, or softly over the last one. */
   change: "ring" | "fade";
   look: WaterLook;
+}
+
+/* "Beat Glow" -------------------------------------------------------- */
+
+/** The light behind the person. */
+export type GlowLight = "ring" | "tubes" | "soft" | "beams" | "outline" | "hex" | "smoke";
+
+export interface BeatGlowLook {
+  /** On the kicks, and on the claps ("none": only the kicks' light). */
+  light: GlowLight;
+  clap: GlowLight | "none";
+  color: string;
+  clapColor: string;
+  /** Everything takes this colour in the song's big moment. */
+  dropColor: string;
+  /** 0..1: how dark the picture is. */
+  dark: number;
+  /** 0..1.5: how strong the lights are. */
+  power: number;
+  /** 0.5..1.6, 1 = normal. */
+  size: number;
+  /** Moved away from the place behind the person, in frame widths and heights. */
+  x: number;
+  y: number;
+  /** The video in black and white: only the light has colour. */
+  mono: boolean;
+  /** All lights at once in the song's big moment. */
+  drop: boolean;
+  /** Dark for a beat just before it. */
+  pause: boolean;
+}
+
+/** What the lights follow, in the song's own seconds. */
+export interface BeatGlowSong {
+  assetId: string;
+  from: number;
+  hits: { t: number; /** 0..1 */ p: number; /** A clap or hi-hat, not a kick. */ clap?: boolean }[];
+  drop: { from: number; to: number } | null;
 }
 
 /* "Beat Steps" reels ------------------------------------------------- */
@@ -984,6 +1024,8 @@ export type StyleId = BuiltinStyleId | UserStyleId;
 export type ReelLength = "full" | number;
 
 export interface StyleSettings {
+  /** A "Beat Glow" reel: the look its layer gets when the reel is made. */
+  glow?: BeatGlowLook | null;
   presetId: StyleId | "auto";
   /**
    * A copy of the user's own template when presetId is one ("my-…"), so the project still

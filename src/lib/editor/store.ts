@@ -6,6 +6,8 @@
  * single undo step.
  */
 import { refreshWater, staleWater } from "@/lib/engine/water";
+import { hasSubjects } from "@/lib/engine/shot-look";
+import { addGlowLayer, glowClips, syncGlow } from "@/lib/engine/beat-glow";
 import { syncTalk } from "@/lib/engine/talk-fit";
 import { refreshSteps, staleSteps, stepsClips } from "@/lib/engine/beat-steps";
 import { produce, type Draft } from "immer";
@@ -294,6 +296,29 @@ export const useEditor = create<Editor>()((set, get) => {
     }, 300);
   }
 
+  /** "Beat Glow" hangs its light where the person is: videos not looked at yet are looked at now, quietly. */
+  let placing = false;
+  function placeLights() {
+    const p = get().project;
+    if (placing || describeFailed || !p || !glowClips(p.clips).length) return;
+    const next = p.clips.map((c) => (c.type === "media" && c.trackId === TRACK_IDS.main && c.assetId ? get().assets[c.assetId] : undefined)).find((a) => a?.status === "ready" && !hasSubjects(a.subjects) && !describeSkip.has(a.id));
+    if (!next) return;
+    placing = true;
+    measureSubjects(next, () => {}, new AbortController().signal)
+      .then(async (subjects) => {
+        const saved = await api.updateAsset(next.id, { subjects }).catch(() => null);
+        set((s) => ({ assets: { ...s.assets, [next.id]: { ...(s.assets[next.id] ?? saved ?? next), subjects } } }));
+      })
+      .catch((e) => {
+        console.warn("[glow]", next.name, e);
+        describeSkip.add(next.id);
+      })
+      .finally(() => {
+        placing = false;
+        placeLights();
+      });
+  }
+
   function commitProject(next: Project, history: boolean) {
     const { project, txBase, past } = get();
     if (!project || next === project) return;
@@ -422,7 +447,10 @@ export const useEditor = create<Editor>()((set, get) => {
       // So do the drops on a photo.
       if (next.water && (next.beats !== p.beats || next.analysis !== p.analysis) && next.analysis) next = { ...next, clips: refreshWater(next) };
       if (next.talk && next.clips !== p.clips) next = syncTalk(next);
+      // The light behind the person follows the song and lasts as long as the reel.
+      next = syncGlow(next, p);
       commitProject(next, opts?.history !== false);
+      if (next.clips !== p.clips) placeLights();
     },
 
     setClips(fn) {
@@ -710,6 +738,7 @@ export const useEditor = create<Editor>()((set, get) => {
         const res = generateReel(p, get().assets, { styleId: p.style.presetId, ...opts, seed, mode });
         get().update((d) => {
           d.clips = res.clips as Draft<Clip>[];
+          if (d.style.glow && mode === "full" && !glowClips(res.clips).length) d.clips = addGlowLayer({ ...p, clips: res.clips }, p.style.glow!, null).clips as Draft<Clip>[];
           if (mode === "full") {
             d.generation = res.generation as Draft<Project["generation"]>;
             d.style.seed = seed;

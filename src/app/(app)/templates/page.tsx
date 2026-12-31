@@ -1,8 +1,8 @@
 "use client";
-import { AudioLines, Bot, Clapperboard, Droplets, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { AudioLines, Bot, Clapperboard, Droplets, Film, Flame, Gauge, Lightbulb, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createAskReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
+import { createAskReel, createGlowReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
@@ -83,6 +83,32 @@ export default function TemplatesPage() {
                 alert((e as Error).message);
                 setBusy(null);
               }
+            }}
+          >
+            Use template
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-glow-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Lightbulb size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Beat Glow</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">For gym videos. Your video goes dark like a film, and a neon light behind you hits on every beat: one for the kick, one for the clap. It gets dark just before the song’s big moment, then everything shines. Choose from 8 looks, or set the lights and colours yourself.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "glow" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={() => {
+              setBusy("glow");
+              createGlowReel().then(
+                (url) => router.push(url),
+                (e) => {
+                  alert((e as Error).message);
+                  setBusy(null);
+                },
+              );
             }}
           >
             Use template

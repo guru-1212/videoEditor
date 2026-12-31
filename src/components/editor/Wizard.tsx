@@ -34,6 +34,7 @@ import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
 import { LookGrid } from "./Inspector";
 import { FilterPreview } from "./FilterPreview";
 import { StepBeatFx } from "./BeatFxStep";
+import { StepGlowLook } from "./BeatGlow";
 import { LOOKS } from "@/lib/engine/looks";
 import { rememberAsk } from "@/lib/client/ask-prefs";
 import { challengeVideo } from "@/lib/engine/challenge";
@@ -72,7 +73,8 @@ type StepName =
   | "Name" | "Music" | "Beats" | "Media" | "Cut" | "Order" | "Steady" | "Filter" | "Beat FX" | "Style" | "Text" | "Details" | "Words" | "Generate" | "Done"
   | "Chat" | "List" | "Clips" | "Song & look" | "Challenge" | "Count" | "Reaction"
   | "Voices" | "Who talks" | "Look"
-  | "Step words" | "Ball look" | "Water";
+  | "Step words" | "Ball look" | "Water"
+  | "Light";
 type Step = { id: number; name: StepName; label?: string };
 /** The normal way: four steps. "Done" is the end of "Make" (it has no number of its own). */
 const STEPS: Step[] = [
@@ -87,6 +89,14 @@ const SIMPLE_STEPS: Step[] = [
   { id: 3, name: "Media", label: "Video" },
   { id: 1, name: "Music", label: "Song" },
   { id: 8, name: "Text" },
+  { id: 6, name: "Generate", label: "Make" },
+  { id: 7, name: "Done" },
+];
+/** A "Beat Glow" reel: "Simple", with the light behind the person instead of words. */
+const GLOW_STEPS: Step[] = [
+  { id: 3, name: "Media", label: "Video" },
+  { id: 1, name: "Music", label: "Song" },
+  { id: 40, name: "Light" },
   { id: 6, name: "Generate", label: "Make" },
   { id: 7, name: "Done" },
 ];
@@ -146,7 +156,7 @@ const extraOf = (p: Flow & Pick<Project, "wizardStep">) => {
   return (p.steps || p.water) && e?.name !== "Beats" ? undefined : e;
 };
 /** The step whose "More options" has the pages of `of`: "Simple" has Text where the others have Style. */
-const homeOf = (p: Flow, of: Extra["of"]): StepName => (of === "Style" && isSimple(p) ? "Text" : of);
+const homeOf = (p: Flow, of: Extra["of"]): StepName => (of === "Style" && isSimple(p) ? (p.style.glow ? "Light" : "Text") : of);
 /** "More options" stays open while going in and out of its pages. */
 const useMoreOpen = create<{ open: boolean }>()(() => ({ open: false }));
 /** An "Ask ChatGPT" reel has its own, shorter way. */
@@ -174,7 +184,7 @@ const CHALLENGE_STEPS: Step[] = [
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.water ? WATER_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
+const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.water ? WATER_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? (p.style.glow ? GLOW_STEPS : SIMPLE_STEPS) : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const extra = extraOf(p);
@@ -264,6 +274,12 @@ export function Wizard() {
             {cur === "Step words" && <StepStepsWords />}
             {cur === "Ball look" && <StepStepsLook />}
             {cur === "Water" && <StepWaterLook />}
+            {cur === "Light" && (
+              <>
+                <StepGlowLook />
+                <MoreOptions of="Style" onOpen={go} />
+              </>
+            )}
             {cur === "Song & look" && <StepSongLook />}
             {cur === "Cut" && <StepCut />}
             {cur === "Order" && <StepOrder />}
@@ -442,7 +458,7 @@ function MoreOptions({ of, onOpen }: { of: Extra["of"]; onOpen: (e: Extra) => vo
   const values = useExtraValues();
   const project = useEditor((s) => s.project)!;
   const simple = isSimple(project);
-  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null && !(simple && (e.name === "Order" || e.name === "Text")) && !((project.steps || project.water) && e.name !== "Beats"));
+  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null && !(simple && (e.name === "Order" || (e.name === "Text" && !project.style.glow))) && !((project.steps || project.water) && e.name !== "Beats"));
   if (!rows.length) return null;
   return (
     <div className={cn("border-line", of === "Style" ? "mb-4 border-b pb-3" : "mt-6 border-t pt-3")} data-more-options>

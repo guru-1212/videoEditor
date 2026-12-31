@@ -41,10 +41,11 @@ import {
   baseBeatId,
 } from "@/lib/engine/timeline-ops";
 import { cropSound, followTalk, talkClips, talkIds, type TalkEdit } from "@/lib/engine/talk-fit";
+import { addGlowLayer, glowClips, lookOf, newGlow, withGlowLook } from "@/lib/engine/beat-glow";
 import { familyOf, pasteSettings } from "@/lib/engine/clip-settings";
 import { deleteAndRefit, moveAndRefit, refitContext, setLengths, slowAndStretch, trimClips, type RefitOptions, type SlowLength } from "@/lib/engine/refit";
 import { defaultTransitionDuration, TRANSITIONS } from "@/lib/engine/transitions";
-import type { Asset, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
+import type { Asset, BeatGlowLook, Clip, LookId, MotionPreset, Project, TextSpec, TransitionType } from "@/lib/engine/types";
 import { usePrefs } from "@/lib/client/prefs";
 import { useEditor, type ClipTool } from "./store";
 
@@ -1017,6 +1018,36 @@ export const cmd = {
       d.clips = clips as typeof d.clips;
     });
     S().select([id]);
+  },
+
+  /** "Beat Glow" with a ready look: over the selected clips, else over the whole reel. On a reel that has it, the look changes. */
+  addGlow(id: string) {
+    const { project, selection } = S();
+    if (!project) return;
+    if (!project.clips.some((c) => c.type === "media")) return S().notify("Add a photo or video first.");
+    const picked = project.clips.filter((c) => selection.includes(c.id) && c.type === "media");
+    const span = picked.length ? { start: Math.min(...picked.map((c) => c.start)), end: Math.max(...picked.map((c) => c.start + c.duration)) } : null;
+    const now = glowClips(project.clips)[0]?.fx?.glow;
+    const added = addGlowLayer(project, withGlowLook(now ?? newGlow(), id), span);
+    cmd.personFinder();
+    S().update((d) => void (d.clips = added.clips as typeof d.clips));
+    if (!project.audioAssetId) S().notify("Add a song and the light follows its beats. Until then it breathes slowly.");
+    else if (!project.analysis) S().notify("The light follows the beats as soon as they are found.");
+    if (!now && !picked.length) return;
+    S().select([added.id]);
+  },
+  removeGlow() {
+    S().update((d) => void (d.clips = d.clips.filter((c) => c.fx?.kind !== "beatGlow")));
+  },
+  /** The look of a "Beat Glow" reel in the setup, and on the timeline when it is there already. */
+  setGlow(fn: (l: BeatGlowLook) => void) {
+    S().update((d) => {
+      const layer = d.clips.find((c) => c.fx?.kind === "beatGlow" && c.fx.glow)?.fx?.glow;
+      const look = layer ? lookOf(layer) : (d.style.glow ?? newGlow());
+      fn(look);
+      d.style.glow = look;
+      for (const c of d.clips) if (c.fx?.kind === "beatGlow" && c.fx.glow) Object.assign(c.fx.glow, look);
+    });
   },
 
   /** One of the reference looks (window sun, dark rim, golden smoke, text ending). */

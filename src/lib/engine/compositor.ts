@@ -7,6 +7,7 @@
 import { TRACK_IDS } from "./project";
 import { renderTalk } from "./ai-talk-draw";
 import { renderSteps } from "./beat-steps-draw";
+import { renderGlow } from "./beat-glow-draw";
 import { drawSurface, releaseSide, resetCtx, rgbSplit, sideSurface, vignette, type Ctx, type Surface, type SurfaceFactory, type SurfacePool } from "./canvas";
 import { ease } from "./easing";
 import { fontStack } from "./fonts";
@@ -14,10 +15,11 @@ import { sourceTimeAt, transformAt } from "./keyframes";
 import { lightEnvelope, renderLight } from "./lights";
 import { currentWord } from "./captions";
 import { keyPixels } from "./chroma";
-import { clipNeedsMask, cutoutActive } from "./cutout";
+import { clipNeedsMask, cutoutActive, needsWhole } from "./cutout";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
 import { Rng } from "./random";
-import { placeMatrix } from "./tracking";
+import { hasSubjects, lookOf } from "./shot-look";
+import { placeMatrix, sourceToFrame } from "./tracking";
 import { correctionAt, steadyOn } from "./stabilize";
 import { renderTransition } from "./transitions";
 import { DEFAULT_COLOR, type Asset, type ChromaSpec, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
@@ -47,8 +49,9 @@ export interface RenderEnv {
   /**
    * The person in a frame as a mask (white; alpha = person), any size, covering the whole
    * source picture; null when not available (then cut-out effects are skipped).
+   * `whole`: arms and feet matter too, so it may take longer to look.
    */
-  getMask?(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource): CanvasImageSource | null;
+  getMask?(clip: Clip, asset: Asset, sourceTime: number, src: FrameSource, whole?: boolean): CanvasImageSource | null;
 }
 
 /** A 1/div-resolution scratch surface: blurring small and scaling up is far cheaper than a full-res blur. */
@@ -139,13 +142,26 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
     for (const c of balls) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     balls = [];
   };
+  // So is the light behind the person: zooms, shakes and colours then move it along with them.
+  let glows = tracks.filter((x) => x.kind === "fx").flatMap((x) => (byTrack.get(x.id) ?? []).filter((c) => c.fx?.kind === "beatGlow"));
+  const drawGlows = () => {
+    for (const c of glows)
+      if (needsWhole(c) && t >= c.start && t < c.start + c.duration) {
+        const who = personPlace(project, t, env, W, H);
+        renderGlow(target, c, t, env, project.clips, who.seen ? peopleMask(project, t, env, W, H, true) : null, who);
+      }
+    glows = [];
+  };
   for (const track of tracks) {
-    if (track.id !== TRACK_IDS.main) drawBalls();
+    if (track.id !== TRACK_IDS.main) {
+      drawBalls();
+      drawGlows();
+    }
     const list = byTrack.get(track.id);
     if (!list?.length) continue;
     if (track.kind === "video") renderVideoTrack(target, list, t, env, frame);
     else if (track.kind === "fx") {
-      for (const c of list) if (!isPicture(c) && t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
+      for (const c of list) if (!isPicture(c) && c.fx?.kind !== "beatGlow" && t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     } else if (track.kind === "text") {
       // Text behind the person: the person (from the picture so far) is drawn again over it.
       let front: Surface | null | undefined;
@@ -161,6 +177,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
     }
   }
   drawBalls();
+  drawGlows();
   const wm = project.settings.watermark;
   if (wm?.text.trim() && (wm.corner || wm.endCard)) drawWatermark(ctx, wm, t, projectDuration(project), W, H);
   env.pool.releaseAll();
@@ -345,7 +362,7 @@ function applyChroma(layer: Surface, spec: ChromaSpec, env: RenderEnv, W: number
 }
 
 /** The person mask of a media clip at t, placed exactly like its picture; null without one. */
-function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number): Surface | null {
+function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number, whole = false): Surface | null {
   if (!env.getMask || clip.type !== "media" || !clip.assetId) return null;
   const asset = env.assets[clip.assetId];
   if (!asset) return null;
@@ -355,7 +372,7 @@ function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number)
   if (asset.kind === "video" && dur > 0) srcT = clamp(srcT, 0, Math.max(0, dur - 0.04));
   const src = env.getFrame(clip, asset, srcT);
   if (!src) return null;
-  const m = env.getMask(clip, asset, srcT, src);
+  const m = env.getMask(clip, asset, srcT, src, whole);
   if (!m) return null;
   const out = env.pool.acquire();
   const ctx = out.ctx;
@@ -365,6 +382,7 @@ function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number)
   ctx.save();
   ctx.globalAlpha = clamp(tr.opacity, 0, 1);
   placeSource(ctx, clip, tr, W, H, sw, sh);
+  steady(ctx, clip, asset, src.time ?? srcT, sw, sh);
   ctx.drawImage(m, -sw / 2, -sh / 2, sw, sh);
   ctx.restore();
   return out;
@@ -464,19 +482,53 @@ function applyCutout(layer: Surface, clip: Clip, t: number, env: RenderEnv, W: n
   L.drawImage(person.canvas, 0, 0);
 }
 
+/** The people of the photos/videos on screen, as one mask. Null when there is none. */
+function peopleMask(project: RenderableProject, t: number, env: RenderEnv, W: number, H: number, whole = false): Surface | null {
+  let masks: Surface | null = null;
+  for (const { clip } of visibleMediaAt(project, t)) {
+    const m = personMask(clip, t, env, W, H, whole);
+    if (!m) continue;
+    if (!masks) masks = m;
+    else masks.ctx.drawImage(m.canvas, 0, 0);
+  }
+  return masks;
+}
+
+/**
+ * Where a light hangs behind the person of the shot at t: round the head and shoulders, 0..1 of the
+ * frame. The same for the whole shot, like a lamp in the room. `seen` is false when it is known that nobody is in it.
+ */
+export function personPlace(project: Pick<Project, "clips">, t: number, env: Pick<RenderEnv, "assets">, W: number, H: number): { x: number; y: number; seen: boolean } {
+  const usual = { x: 0.5, y: 0.4, seen: true };
+  const clip = project.clips.find((c) => c.trackId === TRACK_IDS.main && c.type === "media" && t >= c.start && t < c.start + c.duration);
+  const asset = clip?.assetId ? env.assets[clip.assetId] : undefined;
+  if (!clip || !asset || !hasSubjects(asset.subjects) || !asset.subjects.samples.length) return usual;
+  const video = asset.kind === "video";
+  const ends = video ? [sourceTimeAt(clip, 0), sourceTimeAt(clip, clip.duration)] : [0, 0];
+  let [from, to] = [Math.min(...ends), Math.max(...ends)];
+  // A video that was cut before has more than one shot in it: each has its own place.
+  const now = video ? sourceTimeAt(clip, t - clip.start) : 0;
+  for (const cut of (video && asset.highlights?.scenes) || []) {
+    if (cut <= now + 0.02) from = Math.max(from, cut);
+    else to = Math.min(to, cut - 0.05);
+  }
+  const look = lookOf(asset.subjects.samples, from, to);
+  if (look.framing === "none") return { ...usual, seen: look.seen > 0 };
+  const inShot = asset.subjects.samples.filter((s) => s.box && (!video || (s.t >= from - 1e-3 && s.t <= to + 1e-3)));
+  // Between the highest place of the head and the usual one: right for a squat, up and down.
+  const tops = inShot.map((s) => s.box![1]).sort((a, b) => a - b);
+  const top = tops[Math.floor(tops.length * 0.4)] ?? Math.max(0, look.y - 0.25);
+  const p = sourceToFrame(clip.fit, transformAt(clip, 0), W, H, asset.width || W, asset.height || H, look.x, top);
+  return { x: clamp(0.5 + p.x, 0.15, 0.85), y: clamp(0.5 + p.y + 0.13, 0.22, 0.65), seen: true };
+}
+
 /**
  * For text behind the person: the finished picture (all rows below the text) cut to the people
  * of the photos/videos on screen, to draw again over that text. Null when there is no mask.
  */
 function frontOfPicture(target: Surface, project: RenderableProject, t: number, env: RenderEnv): Surface | null {
   const { width: W, height: H } = target;
-  let masks: Surface | null = null;
-  for (const { clip } of visibleMediaAt(project, t)) {
-    const m = personMask(clip, t, env, W, H);
-    if (!m) continue;
-    if (!masks) masks = m;
-    else masks.ctx.drawImage(m.canvas, 0, 0);
-  }
+  const masks = peopleMask(project, t, env, W, H);
   if (!masks) return null;
   const front = env.pool.acquire();
   front.ctx.drawImage(target.canvas, 0, 0);
@@ -508,6 +560,15 @@ function placeSource(ctx: Ctx, clip: Clip, tr: Transform, W: number, H: number, 
   const { m, fit } = placeMatrix(clip.fit, tr, W, H, sw, sh);
   ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
   return fit;
+}
+
+/** Steady a shaky video: move the picture (and the mask of who is in it) against the camera's jitter. With a cut-out of its own it is left as it is. */
+function steady(ctx: Ctx, clip: Clip, asset: Asset, srcT: number, sw: number, sh: number) {
+  if (asset.kind !== "video" || !steadyOn(clip.stabilize, asset.stab) || clipNeedsMask(clip)) return;
+  const c = correctionAt(asset.stab, srcT);
+  ctx.scale(c.s, c.s);
+  ctx.rotate(rad(c.r));
+  ctx.translate(c.x * sw, c.y * sh);
 }
 
 function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: RenderEnv, W: number, H: number, alpha: number, frame: number) {
@@ -545,13 +606,7 @@ function drawMediaSample(ctx: Ctx, clip: Clip, asset: Asset, lt: number, env: Re
   }
 
   const fit = placeSource(ctx, clip, tr, W, H, sw, sh);
-  // Steady a shaky video: move the picture against the camera's jitter (a person cut-out has its own mask, so it is left as it is).
-  if (asset.kind === "video" && steadyOn(clip.stabilize, asset.stab) && !clipNeedsMask(clip)) {
-    const c = correctionAt(asset.stab, src.time ?? srcT);
-    ctx.scale(c.s, c.s);
-    ctx.rotate(rad(c.r));
-    ctx.translate(c.x * sw, c.y * sh);
-  }
+  steady(ctx, clip, asset, src.time ?? srcT, sw, sh);
   const filters = [colorF, blurPx > 0.3 ? `blur(${(blurPx / (fit * Math.max(0.05, Math.abs(tr.scaleX)))).toFixed(2)}px)` : ""].filter(Boolean).join(" ");
   if (filters) ctx.filter = filters;
   ctx.drawImage(src.image, -sw / 2, -sh / 2, sw, sh);
