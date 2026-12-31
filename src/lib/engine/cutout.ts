@@ -92,3 +92,107 @@ export function joinBodies(near: ArrayLike<number>, pose: ArrayLike<number>, w: 
     }
   return out;
 }
+
+/** Brightness 0..1 of RGBA pixels. */
+export function lumaOf(rgba: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(rgba.length >> 2);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) out[i] = (rgba[j] * 0.299 + rgba[j + 1] * 0.587 + rgba[j + 2] * 0.114) / 255;
+  return out;
+}
+
+/** The mean around every pixel (a square of `r` pixels each way, smaller at the borders). */
+function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  const mid = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    let n = 0;
+    for (let x = 0; x < Math.min(r, w); x++, n++) sum += src[row + x];
+    for (let x = 0; x < w; x++) {
+      if (x + r < w) {
+        sum += src[row + x + r];
+        n++;
+      }
+      if (x - r - 1 >= 0) {
+        sum -= src[row + x - r - 1];
+        n--;
+      }
+      mid[row + x] = sum / n;
+    }
+  }
+  const sums = new Float32Array(w);
+  let n = 0;
+  const line = (y: number, k: number) => {
+    for (let x = 0; x < w; x++) sums[x] += k * mid[y * w + x];
+    n += k;
+  };
+  for (let y = 0; y < Math.min(r, h); y++) line(y, 1);
+  for (let y = 0; y < h; y++) {
+    if (y + r < h) line(y + r, 1);
+    if (y - r - 1 >= 0) line(y - r - 1, -1);
+    for (let x = 0; x < w; x++) out[y * w + x] = sums[x] / n;
+  }
+  return out;
+}
+
+/**
+ * A finder's rough outline (w x h) made fine (W x H): the edge moves to where the picture itself has one
+ * (hair, a shoulder), and is soft where it has none. A "fast guided filter": near the outline the mask
+ * is written as a * brightness + b, worked out small and then used on the big picture.
+ */
+export function refineMask(conf: Float32Array, small: Float32Array, w: number, h: number, big: Float32Array, W: number, H: number): Uint8ClampedArray {
+  const r = Math.max(2, Math.round(Math.max(w, h) * 0.009));
+  const n = w * h;
+  const [ip, ii] = [new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) {
+    ip[i] = small[i] * conf[i];
+    ii[i] = small[i] * small[i];
+  }
+  const [mi, mp, mip, mii] = [small, conf, ip, ii].map((v) => boxMean(v, w, h, r));
+  const [a, b] = [ip, ii];
+  for (let i = 0; i < n; i++) {
+    a[i] = (mip[i] - mi[i] * mp[i]) / (mii[i] - mi[i] * mi[i] + 0.0015);
+    b[i] = mp[i] - a[i] * mi[i];
+  }
+  const [A, B] = [boxMean(a, w, h, r), boxMean(b, w, h, r)];
+  const out = new Uint8ClampedArray(W * H * 4).fill(255);
+  // Away from the outline there is nothing to work out: 0 = outside, 1 = inside, 2 = near the outline.
+  const kind = new Uint8Array(n);
+  for (let i = 0; i < n; i++) kind[i] = Math.abs(A[i]) > 0.02 ? 2 : B[i] < 0.38 ? 0 : B[i] > 0.9 ? 1 : 2;
+  const left = new Int32Array(W);
+  const part = new Float32Array(W);
+  for (let x = 0; x < W; x++) {
+    const u = Math.min(w - 1, Math.max(0, ((x + 0.5) * w) / W - 0.5));
+    left[x] = Math.floor(u);
+    part[x] = u - left[x];
+  }
+  for (let y = 0; y < H; y++) {
+    const v = Math.min(h - 1, Math.max(0, ((y + 0.5) * h) / H - 0.5));
+    const y0 = Math.floor(v) * w;
+    const y1 = Math.min(h - 1, Math.floor(v) + 1) * w;
+    const fy = v - Math.floor(v);
+    for (let x = 0, i = y * W; x < W; x++, i++) {
+      const x0 = left[x];
+      const x1 = x0 + 1 < w ? x0 + 1 : x0;
+      const p = y0 + x0;
+      const q = y0 + x1;
+      const r2 = y1 + x0;
+      const s = y1 + x1;
+      const k = kind[p];
+      if (k !== 2 && kind[q] === k && kind[r2] === k && kind[s] === k) {
+        if (k === 0) out[i * 4 + 3] = 0;
+        continue;
+      }
+      const fx = part[x];
+      const a0 = A[p] + (A[q] - A[p]) * fx;
+      const b0 = B[p] + (B[q] - B[p]) * fx;
+      const a1 = a0 + (A[r2] + (A[s] - A[r2]) * fx - a0) * fy;
+      const b1 = b0 + (B[r2] + (B[s] - B[r2]) * fx - b0) * fy;
+      // A little inside the outline: a strip of the old wall round the hair would shine in the new light.
+      const c = Math.min(1, Math.max(0, (a1 * big[i] + b1 - 0.42) / 0.44));
+      out[i * 4 + 3] = c * c * (3 - 2 * c) * 255;
+    }
+  }
+  return out;
+}

@@ -4,6 +4,7 @@
  * Order: dark wall, wall lit by the light, the light itself, the person over it, the light on the
  * person's edges. Without a person (or the person finder) the light only colours the picture.
  */
+import { renderBacklight } from "./back-light-draw";
 import { glowAt, glowScene } from "./beat-glow";
 import { drawSurface, resetCtx, sideSurface, vignette, type Ctx, type Surface } from "./canvas";
 import type { RenderEnv } from "./compositor";
@@ -152,8 +153,9 @@ function shine(c: Ctx, kind: GlowLight, p: Place, W: number, H: number, color: s
 }
 
 /** Draw one "beatGlow" layer over the picture so far. `at`: where the person is, 0..1 of the frame. `mask`: the people in it. */
-export function renderGlow(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[], mask: Surface | null, at: { x: number; y: number }) {
+export function renderGlow(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[], mask: Surface | null, at: { x: number; y: number; gain?: number }) {
   const look = clip.fx?.glow;
+  if (look?.back && !clip.fx!.off) return renderBacklight(target, clip, t, env, clips, look.back.cut ? mask : null, at);
   const on = lightEnvelope(clip, t - clip.start);
   if (!look || clip.fx!.off || on <= 0.003) return;
   const { ctx, width: W, height: H } = target;

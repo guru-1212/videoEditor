@@ -18,7 +18,7 @@ type Change = (fn: (l: BeatGlowLook) => void) => void;
 
 /** Which ready look this is (its place, size and strength don't count). */
 const lookId = (l: BeatGlowLook | null) =>
-  l ? GLOW_LOOKS.find((x) => (["light", "clap", "color", "clapColor", "dropColor", "mono"] as const).every((k) => withGlowLook(l, x.id)[k] === l[k]))?.id : undefined;
+  l && !l.back ? GLOW_LOOKS.find((x) => (["light", "clap", "color", "clapColor", "dropColor", "mono"] as const).every((k) => withGlowLook(l, x.id)[k] === l[k]))?.id : undefined;
 
 /** The ready looks, each one moving to a beat. */
 export function GlowLooks({ look, onPick, big }: { look: BeatGlowLook | null; onPick: (id: string) => void; big?: boolean }) {
@@ -96,7 +96,7 @@ export function GlowControls({ look, change }: { look: BeatGlowLook; change: Cha
 
 /** Among the effects: one tap for the whole reel, or for the selected clips. */
 export function GlowSection() {
-  const layer = useEditor((s) => (s.project ? glowClips(s.project.clips)[0] : undefined));
+  const layer = useEditor((s) => (s.project ? glowClips(s.project.clips).find((c) => !c.fx!.glow!.back) : undefined));
   const some = useEditor((s) => !!s.project?.clips.some((c) => s.selection.includes(c.id) && c.type === "media"));
   return (
     <Section help="beat-glow" title="Beat Glow (dark, with lights on the beat)">

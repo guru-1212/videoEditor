@@ -2,7 +2,7 @@
 import { AudioLines, Bot, Clapperboard, Droplets, Film, Flame, Gauge, Lightbulb, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createAskReel, createGlowReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
+import { createAskReel, createBackReel, createGlowReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
@@ -83,6 +83,32 @@ export default function TemplatesPage() {
                 alert((e as Error).message);
                 setBusy(null);
               }
+            }}
+          >
+            Use template
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-back-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Flame size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Backlight</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">A photo or a video, and a song. Everything turns black, and a soft warm light behind you comes up on every beat, so you appear out of the dark. It works with a normal phone recording: your room disappears. 11 looks, and you can change the colour, beat, smoke, shadow, edge light and much more, and save your own look.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "back" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={() => {
+              setBusy("back");
+              createBackReel().then(
+                (url) => router.push(url),
+                (e) => {
+                  alert((e as Error).message);
+                  setBusy(null);
+                },
+              );
             }}
           >
             Use template

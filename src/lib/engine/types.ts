@@ -393,6 +393,40 @@ export interface BeatGlowLook {
   drop: boolean;
   /** Dark for a beat just before it. */
   pause: boolean;
+  /** "Backlight" instead: one soft light behind the person, and black where it doesn't reach (see back-light.ts). */
+  back?: BacklightLook;
+}
+
+/** What "Backlight" has besides colour (near the light), strength, size, place and the big moment of BeatGlowLook. */
+export interface BacklightLook {
+  /** The colour far from the light. */
+  edge: string;
+  /** The beats it follows. */
+  on: "all" | "kick" | "strong";
+  /** 0..1: how far a beat pushes the light outwards. */
+  punch: number;
+  /** 0..1: hard and short … slow and soft. */
+  smooth: number;
+  /** 0..1: how much light stays between the beats. */
+  rest: number;
+  /** Fully dark where the song is silent. */
+  quiet: boolean;
+  /** The light moves along with the person. */
+  follow: boolean;
+  /** The person is cut out of the room; off = the whole picture shows in the light. */
+  cut: boolean;
+  /** 0..1: how well the person is seen (0 = only their outline). */
+  see: number;
+  /** 0..1: the bright edge round hair and shoulders. */
+  rim: number;
+  /** 0..1: how much of the light's colour the person takes. */
+  tint: number;
+  /** 0..1: how much of the room (and of things in the hand) shows in the light. */
+  room: number;
+  /** 0..1: the person's shadow through the air. */
+  rays: number;
+  smoke: number;
+  dust: number;
 }
 
 /** What the lights follow, in the song's own seconds. */
@@ -401,6 +435,8 @@ export interface BeatGlowSong {
   from: number;
   hits: { t: number; /** 0..1 */ p: number; /** A clap or hi-hat, not a kick. */ clap?: boolean }[];
   drop: { from: number; to: number } | null;
+  /** How loud it is, 0..1, every LEVEL_HOP seconds from its start. Missing in layers made before. */
+  level?: number[];
 }
 
 /* "Beat Steps" reels ------------------------------------------------- */

@@ -1,5 +1,6 @@
 "use client";
 import { newGlow } from "@/lib/engine/beat-glow";
+import { nextBack } from "./back-prefs";
 import { applyStyleChoice } from "@/lib/engine/styles";
 import type { AiTalkSetup, AskSetup, BeatStepsSetup, StyleId, StyleSettings, WaterSetup } from "@/lib/engine/types";
 import { editorHref } from "@/lib/local/mode";
@@ -28,6 +29,9 @@ export const createWaterReel = (): Promise<string> => createReel({ name: "Water 
 
 /** Create a "Beat Glow" reel: the whole video, dark, with a light behind the person on the beat. */
 export const createGlowReel = (): Promise<string> => createReel({ name: "Beat Glow", styleId: "simple", style: { glow: newGlow(), beatFx: false } });
+
+/** Create a "Backlight" reel (with the light of the last one): black, with a soft light behind the person on every beat. */
+export const createBackReel = (): Promise<string> => createReel({ name: "Backlight", styleId: "simple", style: { ...nextBack(), songPart: "best", beatFx: false } });
 
 /** Create a project from the user's defaults (optionally with a style) and return the editor URL. */
 export async function createReel(opts: { name?: string; styleId?: StyleId | "auto"; textTemplate?: string; ask?: AskSetup; talk?: AiTalkSetup; steps?: BeatStepsSetup; water?: WaterSetup; style?: Partial<StyleSettings>; songId?: string | null } = {}): Promise<string> {

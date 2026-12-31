@@ -17,6 +17,7 @@ import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { CropSoundSection, FollowToggle, TalkMatch } from "./TalkSound";
 import { WaterControls } from "./Water";
+import { BackControls, BackLooks } from "./BackLight";
 import { GlowControls, GlowLooks } from "./BeatGlow";
 import { withGlowLook } from "@/lib/engine/beat-glow";
 import { TalkLookControls } from "./TalkSteps";
@@ -137,7 +138,7 @@ const FAMILY_NAMES: Record<ClipFamily, [one: string, many: string]> = {
   sound: ["sound", "sounds"],
   steps: ["falling ball", "falling balls"],
   water: ["water", "waters"],
-  glow: ["Beat Glow", "Beat Glows"],
+  glow: ["beat light", "beat lights"],
 };
 
 /** The selected clips by family, the biggest group first. */
@@ -1233,11 +1234,20 @@ export function FxPanel({ clips }: ForClips) {
     const change = (fn: (l: NonNullable<FxSpec["glow"]>) => void) => set((x) => x.glow && fn(x.glow as NonNullable<FxSpec["glow"]>));
     return (
       <>
-        <Section help="beat-glow" title="Beat Glow">
+        <Section help={fx.glow.back ? "backlight" : "beat-glow"} title={fx.glow.back ? "Backlight" : "Beat Glow"}>
           <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
           {!fx.glow.song.hits.length && <p className="rounded-md bg-panel-2 p-2 text-[11px] text-muted">No beats yet: the light breathes slowly. Add a song and it follows its beats.</p>}
-          <GlowLooks look={fx.glow} onPick={(id) => change((l) => void Object.assign(l, withGlowLook(l, id)))} />
-          <GlowControls look={fx.glow} change={change} />
+          {fx.glow.back ? (
+            <>
+              <BackLooks look={fx.glow} onPick={(look) => change((l) => void Object.assign(l, structuredClone(look)))} />
+              <BackControls look={fx.glow} change={change} />
+            </>
+          ) : (
+            <>
+              <GlowLooks look={fx.glow} onPick={(id) => change((l) => void Object.assign(l, withGlowLook(l, id)))} />
+              <GlowControls look={fx.glow} change={change} />
+            </>
+          )}
           <PersonFinderStatus />
         </Section>
         <Section title="Timing">

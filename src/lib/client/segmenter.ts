@@ -6,7 +6,7 @@
  * account, key or upload: the pictures never leave the phone.
  */
 import type { Surface } from "@/lib/engine/canvas";
-import { confidenceToRgba, joinBodies } from "@/lib/engine/cutout";
+import { confidenceToRgba, joinBodies, lumaOf, refineMask } from "@/lib/engine/cutout";
 import { MP_FILES, mpBlob, mpOnPhone, mpVision } from "./mediapipe";
 
 export type SegmenterStatus = "idle" | "loading" | "ready" | "error";
@@ -127,17 +127,42 @@ export const wholeFinderReady = () => !!body;
 /** Both finders look at a small picture (they work at 256 px anyway): much quicker to hand over. */
 const LOOK_SIDE = 448;
 let look: HTMLCanvasElement | null = null;
+let fine: HTMLCanvasElement | null = null;
 
-/** The person with arms and feet: both finders together. Slower than findPerson. */
-export function findWhole(image: CanvasImageSource, width: number, height: number, factory: Factory): Surface | null {
-  if (!seg || !body || !(width > 0) || !(height > 0)) return findPerson(image, factory);
+/** The picture drawn no longer than `side`, and its pixels. */
+function smallPicture(on: HTMLCanvasElement | null, image: CanvasImageSource, width: number, height: number, side: number) {
+  const k = Math.min(1, side / Math.max(width, height));
+  const canvas = on ?? document.createElement("canvas");
+  const [w, h] = [Math.max(16, Math.round(width * k)), Math.max(16, Math.round(height * k))];
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(image, 0, 0, w, h);
+  return { canvas, w, h, luma: () => lumaOf(ctx.getImageData(0, 0, w, h).data) };
+}
+
+/** The picture a whole person is looked for in: its size, how fine the outline has to be, and `quick` while it plays. */
+export interface WholeLook {
+  width: number;
+  height: number;
+  /** Longest side of the mask. */
+  side: number;
+  /** Only the first finder (raised arms may be lost). */
+  quick?: boolean;
+}
+
+/** The person with arms and feet, with a fine outline: both finders together. Slower than findPerson. */
+export function findWhole(image: CanvasImageSource, whole: WholeLook, factory: Factory): Surface | null {
+  const { width, height } = whole;
+  if (!seg || !(width > 0) || !(height > 0)) return findPerson(image, factory);
   try {
-    const k = Math.min(1, LOOK_SIDE / Math.max(width, height));
-    look ??= document.createElement("canvas");
-    look.width = Math.max(16, Math.round(width * k));
-    look.height = Math.max(16, Math.round(height * k));
-    look.getContext("2d", { willReadFrequently: true })!.drawImage(image, 0, 0, look.width, look.height);
-    const [w, h] = [look.width, look.height];
+    // The frame is fetched once (from the graphics chip: slow), the smaller picture comes from that one.
+    const big = smallPicture(fine, image, width, height, whole.side);
+    fine = big.canvas;
+    const edges = big.luma();
+    const small = smallPicture(look, fine, big.w, big.h, LOOK_SIDE);
+    look = small.canvas;
+    const { w, h } = small;
     clock = Math.max(clock + 1, Math.floor(performance.now()));
     let one: Float32Array | null = null;
     let two: Float32Array | null = null;
@@ -145,15 +170,15 @@ export function findWhole(image: CanvasImageSource, width: number, height: numbe
       const m = r.confidenceMasks?.length === 1 ? r.confidenceMasks[0] : null;
       if (m && m.width === w && m.height === h) one = m.getAsFloat32Array().slice();
     });
-    body.detectForVideo(look, clock, (r) => {
-      const m = r.segmentationMasks?.[0];
-      if (m && m.width === w && m.height === h) two = m.getAsFloat32Array().slice();
-    });
+    if (body && !whole.quick)
+      body.detectForVideo(look, clock, (r) => {
+        const m = r.segmentationMasks?.[0];
+        if (m && m.width === w && m.height === h) two = m.getAsFloat32Array().slice();
+      });
     if (!one) return findPerson(image, factory);
-    const data = new Uint8ClampedArray(w * h * 4);
-    confidenceToRgba(two ? joinBodies(one, two, w, h) : one, data);
-    const s = factory(w, h);
-    s.ctx.putImageData(new ImageData(data, w, h), 0, 0);
+    const data = refineMask(two ? joinBodies(one, two, w, h) : one, small.luma(), w, h, edges, big.w, big.h);
+    const s = factory(big.w, big.h);
+    s.ctx.putImageData(new ImageData(data as Uint8ClampedArray<ArrayBuffer>, big.w, big.h), 0, 0);
     return s;
   } catch {
     return findPerson(image, factory);
@@ -197,22 +222,22 @@ export class MaskCache {
   private frames = new Map<string, Surface | null>();
   constructor(private factory: Factory, private maxFrames = 12) {}
 
-  /** `whole`: the picture's size when arms and feet matter (see findWhole). */
-  photo(key: string, image: CanvasImageSource, whole?: { width: number; height: number }): Surface | null {
-    const k = whole && body ? `${key}|whole` : key;
+  /** `whole`: when arms, feet and a fine outline matter (see findWhole). */
+  photo(key: string, image: CanvasImageSource, whole?: WholeLook): Surface | null {
+    const k = whole ? `${key}|${whole.quick ? "quick" : body ? "whole" : "one"}` : key;
     if (this.photos.has(k)) return this.photos.get(k)!;
     if (!seg) return null;
-    const m = whole ? findWhole(image, whole.width, whole.height, this.factory) : findPerson(image, this.factory);
+    const m = whole ? findWhole(image, whole, this.factory) : findPerson(image, this.factory);
     this.photos.set(k, m);
     return m;
   }
 
-  frame(key: string, image: CanvasImageSource, whole?: { width: number; height: number }): Surface | null {
-    const k = whole && body ? `${key}|whole` : key;
+  frame(key: string, image: CanvasImageSource, whole?: WholeLook): Surface | null {
+    const k = whole ? `${key}|${whole.quick ? "quick" : body ? "whole" : "one"}` : key;
     const hit = this.frames.get(k);
     if (hit !== undefined) return hit;
     if (!seg) return null;
-    const m = whole ? findWhole(image, whole.width, whole.height, this.factory) : findPerson(image, this.factory);
+    const m = whole ? findWhole(image, whole, this.factory) : findPerson(image, this.factory);
     this.frames.set(k, m);
     if (this.frames.size > this.maxFrames) this.frames.delete(this.frames.keys().next().value!);
     return m;

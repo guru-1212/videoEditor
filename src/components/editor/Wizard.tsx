@@ -34,6 +34,8 @@ import { LyricsPanel, LyricsPlacer, songLyrics } from "./Lyrics";
 import { LookGrid } from "./Inspector";
 import { FilterPreview } from "./FilterPreview";
 import { StepBeatFx } from "./BeatFxStep";
+import { StepBackLight } from "./BackLight";
+import { rememberBack } from "@/lib/client/back-prefs";
 import { StepGlowLook } from "./BeatGlow";
 import { LOOKS } from "@/lib/engine/looks";
 import { rememberAsk } from "@/lib/client/ask-prefs";
@@ -100,6 +102,8 @@ const GLOW_STEPS: Step[] = [
   { id: 6, name: "Generate", label: "Make" },
   { id: 7, name: "Done" },
 ];
+/** A "Backlight" reel: photos or videos. */
+const BACK_STEPS: Step[] = GLOW_STEPS.map((s) => (s.id === 3 ? { ...s, label: "Media" } : s));
 /** An "AI Talk" reel. "Who talks" only for a recording with both voices in it. */
 const TALK_STEPS: Step[] = [
   { id: 23, name: "Voices" },
@@ -184,7 +188,7 @@ const CHALLENGE_STEPS: Step[] = [
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.water ? WATER_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? (p.style.glow ? GLOW_STEPS : SIMPLE_STEPS) : STEPS);
+const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.water ? WATER_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? (p.style.glow?.back ? BACK_STEPS : p.style.glow ? GLOW_STEPS : SIMPLE_STEPS) : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const extra = extraOf(p);
@@ -276,7 +280,7 @@ export function Wizard() {
             {cur === "Water" && <StepWaterLook />}
             {cur === "Light" && (
               <>
-                <StepGlowLook />
+                {project.style.glow?.back ? <StepBackLight /> : <StepGlowLook />}
                 <MoreOptions of="Style" onOpen={go} />
               </>
             )}
@@ -297,6 +301,7 @@ export function Wizard() {
                   rememberTalk(S().project!);
                   rememberSteps(S().project!);
                   rememberWater(S().project!);
+                  if (S().project!.style.glow?.back) rememberBack(S().project!.style.glow!, S().project!.style.reelLength);
                   setStep(at("Done"));
                   if (straightToTimeline) {
                     straightToTimeline = false;

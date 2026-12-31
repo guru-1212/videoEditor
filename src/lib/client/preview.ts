@@ -121,7 +121,7 @@ export class PreviewMedia {
       this.wholeAsked = true;
       void loadWholeFinder().then((ok) => ok && this.onChange());
     }
-    const size = whole ? { width: src.width, height: src.height } : undefined;
+    const size = whole ? { width: src.width, height: src.height, side: asset.kind === "image" ? 1280 : 800 } : undefined;
     if (!segmenterReady()) {
       if (!this.maskAsked) {
         // The project uses a cut-out: load the person finder (from the phone's cache once downloaded).
@@ -141,7 +141,7 @@ export class PreviewMedia {
       const last = this.lastMasks.get(clip.id);
       const t0 = performance.now();
       if (last && t0 < last.next) return last.mask?.canvas ?? null;
-      const mask = this.masks.frame(key, src.image);
+      const mask = this.masks.frame(key, src.image, { ...size!, side: 560, quick: true });
       const took = performance.now() - t0;
       this.lastMasks.set(clip.id, { mask, next: t0 + took + (took > 12 ? took * 1.2 : 0) });
       return mask?.canvas ?? null;

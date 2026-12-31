@@ -8,7 +8,7 @@ import { newSteps, songOf } from "./beat-steps";
 import { songPlaces } from "./beat-steps-scene";
 import { reelEnd } from "./light-ops";
 import { makeClip, TRACK_IDS } from "./project";
-import type { BeatGlowLook, BeatGlowSong, Clip, GlowLight, Project } from "./types";
+import type { BeatAnalysis, BeatGlowLook, BeatGlowSong, Clip, GlowLight, Project } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -25,7 +25,7 @@ export const GLOW_LIGHTS: Record<GlowLight, { label: string; description: string
 export const GLOW_LIGHT_IDS = Object.keys(GLOW_LIGHTS) as GlowLight[];
 
 export function newGlow(over: Partial<BeatGlowLook> = {}): BeatGlowLook {
-  return { light: "ring", clap: "tubes", color: "#2390ff", clapColor: "#8a4dff", dropColor: "#ff3b1f", dark: 0.7, power: 1, size: 1, x: 0, y: 0, mono: false, drop: true, pause: true, ...over };
+  return { light: "ring", clap: "tubes", color: "#2390ff", clapColor: "#8a4dff", dropColor: "#ff3b1f", dark: 0.7, power: 1, size: 1, x: 0, y: 0, mono: false, drop: true, pause: true, back: undefined, ...over };
 }
 
 /** Ready looks: one tap sets lights, colours and darkness. Size and place stay. */
@@ -43,8 +43,8 @@ export const withGlowLook = (look: BeatGlowLook, id: string): BeatGlowLook => ({
 
 /** Only the look of a layer, without its song. */
 export function lookOf(glow: BeatGlowLook): BeatGlowLook {
-  const { light, clap, color, clapColor, dropColor, dark, power, size, x, y, mono, drop, pause } = glow;
-  return { light, clap, color, clapColor, dropColor, dark, power, size, x, y, mono, drop, pause };
+  const { light, clap, color, clapColor, dropColor, dark, power, size, x, y, mono, drop, pause, back } = glow;
+  return { light, clap, color, clapColor, dropColor, dark, power, size, x, y, mono, drop, pause, back: back && { ...back } };
 }
 
 export const glowClips = (clips: readonly Clip[]) => clips.filter((c) => c.fx?.kind === "beatGlow" && c.fx.glow);
@@ -86,7 +86,19 @@ export function glowSong(project: Project): BeatGlowSong {
     const part = a.sections.find((s) => song.drop! + 1 >= s.start && song.drop! + 1 < s.end);
     drop = { from: r3(song.drop), to: r3(song.drop + clamp((part?.end ?? 0) - song.drop, ...DROP_S)) };
   }
-  return { assetId: project.audioAssetId, from: r3(from), hits, drop };
+  return { assetId: project.audioAssetId, from: r3(from), hits, drop, level: levelsOf(a) };
+}
+
+export const LEVEL_HOP = 0.25;
+/** The song's loudness, coarse: 1 = its loud parts. */
+function levelsOf(a: BeatAnalysis): number[] {
+  const { hop, values } = a.energy;
+  if (!values.length || !(hop > 0)) return [];
+  const top = [...values].sort((x, y) => x - y)[Math.floor(values.length * 0.9)] || 1;
+  return Array.from({ length: Math.ceil((values.length * hop) / LEVEL_HOP) }, (_, i) => {
+    const part = values.slice(Math.floor((i * LEVEL_HOP) / hop), Math.max(Math.floor((i * LEVEL_HOP) / hop) + 1, Math.floor(((i + 1) * LEVEL_HOP) / hop)));
+    return Math.round(clamp(part.reduce((s, v) => s + v, 0) / Math.max(1, part.length) / top, 0, 1) * 100) / 100;
+  });
 }
 
 /** What the lights of a project depend on. */
@@ -127,13 +139,13 @@ export function addGlowLayer(project: Project, look: BeatGlowLook, span: { start
   const start = span?.start ?? 0;
   const end = span?.end ?? reelEnd(project.clips);
   const here = glowClips(project.clips).find((c) => c.start < end - 0.02 && c.start + c.duration > start + 0.02 && !c.locked);
-  if (here) return { clips: project.clips.map((c) => (c.id === here.id ? { ...c, fx: { ...c.fx!, off: false, glow: { ...c.fx!.glow!, ...look } } } : c)), id: here.id };
+  if (here) return { clips: project.clips.map((c) => (c.id === here.id ? { ...c, label: look.back ? "Backlight" : "Beat Glow", fx: { ...c.fx!, off: false, glow: { ...c.fx!.glow!, ...look, back: look.back } } } : c)), id: here.id };
   const clip = makeClip({
     trackId: TRACK_IDS.light,
     type: "fx",
     start: r3(start),
     duration: r3(Math.max(0.2, end - start)),
-    label: "Beat Glow",
+    label: look.back ? "Backlight" : "Beat Glow",
     fx: { kind: "beatGlow", intensity: 1, glow: { ...look, whole: !span, song: glowSong(project) } },
   });
   return { clips: [...project.clips, clip], id: clip.id };
@@ -160,6 +172,8 @@ export interface GlowScene {
   hits: GlowHit[];
   /** The big moments, reel seconds. `dark`: where the pause before it starts. */
   drops: { from: number; to: number; dark: number }[];
+  /** How loud the song is at a reel second, 0..1. */
+  loud: (t: number) => number;
 }
 
 const scenes = new WeakMap<object, { clips: readonly Clip[]; scene: GlowScene }>();
@@ -171,7 +185,8 @@ export function glowScene(clip: Clip, clips: readonly Clip[]): GlowScene {
   if (kept?.clips === clips) return kept.scene;
   const hits: GlowHit[] = [];
   const drops: GlowScene["drops"] = [];
-  for (const p of songPlaces(glow.song, clips as Clip[], clip.start)) {
+  const places = songPlaces(glow.song, clips as Clip[], clip.start);
+  for (const p of places) {
     const put = (t: number) => p.at + (t - p.from) / p.speed;
     for (const h of glow.song.hits) if (h.t >= p.from - 1e-3 && h.t < p.to - 1e-3) hits.push({ t: put(h.t), p: h.p, clap: !!h.clap, gap: 1 });
     const d = glow.song.drop;
@@ -194,7 +209,17 @@ export function glowScene(clip: Clip, clips: readonly Clip[]): GlowScene {
       const beat = hits.filter((h) => h.t < d.from - 0.2).at(-1);
       d.dark = Math.max(d.from - 0.9, beat?.t ?? d.from - 0.5);
     }
-  const scene = { hits, drops };
+  const { level } = glow.song;
+  const loud = (t: number) => {
+    if (!level?.length) return 1;
+    const p = places.find((x) => t >= x.at && t < x.at + (x.to - x.from) / x.speed);
+    if (!p) return hits.length ? 0 : 1;
+    const i = (p.from + (t - p.at) * p.speed) / LEVEL_HOP - 0.5;
+    const v = (n: number) => level[clamp(n, 0, level.length - 1)];
+    const a = Math.floor(i);
+    return v(a) + (v(a + 1) - v(a)) * (i - a);
+  };
+  const scene = { hits, drops, loud };
   scenes.set(glow, { clips, scene });
   return scene;
 }

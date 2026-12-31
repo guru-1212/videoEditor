@@ -147,8 +147,10 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   const drawGlows = () => {
     for (const c of glows)
       if (needsWhole(c) && t >= c.start && t < c.start + c.duration) {
-        const who = personPlace(project, t, env, W, H);
-        renderGlow(target, c, t, env, project.clips, who.seen ? peopleMask(project, t, env, W, H, true) : null, who);
+        const back = c.fx!.glow?.back;
+        const who = personPlace(project, t, env, W, H, back?.follow);
+        if (back) fadePicture(target, project, t, env);
+        renderGlow(target, c, t, env, project.clips, who.seen && back?.cut !== false ? peopleMask(project, t, env, W, H, true, !!back) : null, who);
       }
     glows = [];
   };
@@ -361,8 +363,52 @@ function applyChroma(layer: Surface, spec: ChromaSpec, env: RenderEnv, W: number
   }
 }
 
+/**
+ * Where a picture ends inside the frame, fade it out there: someone cut off by the camera then goes into
+ * the dark instead of ending in a straight line. Draws in the picture's own place (after placeSource).
+ */
+function fadeEdges(ctx: Ctx, clip: Clip, tr: Transform, W: number, H: number, sw: number, sh: number, how: "destination-out" | "source-over") {
+  const inside = (u: number, v: number) => {
+    const p = sourceToFrame(clip.fit, tr, W, H, sw, sh, u, v);
+    return [0.5 + p.x, 0.5 + p.y];
+  };
+  const sides = [
+    { gap: inside(0, 0.5)[0], line: [-1, 0], most: 0.2 },
+    { gap: 1 - inside(1, 0.5)[0], line: [1, 0], most: 0.2 },
+    // Little at the top: the hair is often close to it.
+    { gap: inside(0.5, 0)[1], line: [0, -1], most: 0.05 },
+    { gap: 1 - inside(0.5, 1)[1], line: [0, 1], most: 0.3 },
+  ];
+  ctx.globalCompositeOperation = how;
+  ctx.globalAlpha = 1;
+  for (const { gap, line, most } of sides) {
+    // Grows with how far inside it ends, so nothing jumps while the picture moves.
+    const band = Math.min(sw, sh) * most * clamp(gap / 0.06, 0, 1);
+    if (band < 1) continue;
+    const [x, y] = [(line[0] * sw) / 2, (line[1] * sh) / 2];
+    const g = ctx.createLinearGradient(x, y, x - line[0] * band, y - line[1] * band);
+    for (const [at, a] of [[0, 1], [0.08, 0.98], [0.3, 0.78], [0.55, 0.4], [0.8, 0.1], [1, 0]]) g.addColorStop(at, `rgba(0,0,0,${a})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(-sw / 2 - 2, -sh / 2 - 2, sw + 4, sh + 4);
+  }
+}
+
+/** The same for the finished picture under a "Backlight", when one photo or video is on screen. */
+function fadePicture(on: Surface, project: RenderableProject, t: number, env: RenderEnv) {
+  const seen = visibleMediaAt(project, t);
+  const clip = seen[0]?.clip;
+  const asset = clip?.assetId ? env.assets[clip.assetId] : undefined;
+  if (seen.length !== 1 || !clip || !asset?.width || !asset.height) return;
+  const { ctx, width: W, height: H } = on;
+  const tr = clipTransform(clip, t - clip.start);
+  ctx.save();
+  placeSource(ctx, clip, tr, W, H, asset.width, asset.height);
+  fadeEdges(ctx, clip, tr, W, H, asset.width, asset.height, "source-over");
+  ctx.restore();
+}
+
 /** The person mask of a media clip at t, placed exactly like its picture; null without one. */
-function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number, whole = false): Surface | null {
+function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number, whole = false, soft = false): Surface | null {
   if (!env.getMask || clip.type !== "media" || !clip.assetId) return null;
   const asset = env.assets[clip.assetId];
   if (!asset) return null;
@@ -384,6 +430,7 @@ function personMask(clip: Clip, t: number, env: RenderEnv, W: number, H: number,
   placeSource(ctx, clip, tr, W, H, sw, sh);
   steady(ctx, clip, asset, src.time ?? srcT, sw, sh);
   ctx.drawImage(m, -sw / 2, -sh / 2, sw, sh);
+  if (soft) fadeEdges(ctx, clip, tr, W, H, sw, sh, "destination-out");
   ctx.restore();
   return out;
 }
@@ -483,10 +530,10 @@ function applyCutout(layer: Surface, clip: Clip, t: number, env: RenderEnv, W: n
 }
 
 /** The people of the photos/videos on screen, as one mask. Null when there is none. */
-function peopleMask(project: RenderableProject, t: number, env: RenderEnv, W: number, H: number, whole = false): Surface | null {
+function peopleMask(project: RenderableProject, t: number, env: RenderEnv, W: number, H: number, whole = false, soft = false): Surface | null {
   let masks: Surface | null = null;
   for (const { clip } of visibleMediaAt(project, t)) {
-    const m = personMask(clip, t, env, W, H, whole);
+    const m = personMask(clip, t, env, W, H, whole, soft);
     if (!m) continue;
     if (!masks) masks = m;
     else masks.ctx.drawImage(m.canvas, 0, 0);
@@ -496,12 +543,14 @@ function peopleMask(project: RenderableProject, t: number, env: RenderEnv, W: nu
 
 /**
  * Where a light hangs behind the person of the shot at t: round the head and shoulders, 0..1 of the
- * frame. The same for the whole shot, like a lamp in the room. `seen` is false when it is known that nobody is in it.
+ * frame. The same for the whole shot, like a lamp in the room; `follow`: it moves along, slowly.
+ * `seen` is false when it is known that nobody is in it; `gain` makes dark and bright recordings alike.
  */
-export function personPlace(project: Pick<Project, "clips">, t: number, env: Pick<RenderEnv, "assets">, W: number, H: number): { x: number; y: number; seen: boolean } {
-  const usual = { x: 0.5, y: 0.4, seen: true };
+export function personPlace(project: Pick<Project, "clips">, t: number, env: Pick<RenderEnv, "assets">, W: number, H: number, follow = false): { x: number; y: number; seen: boolean; gain: number } {
   const clip = project.clips.find((c) => c.trackId === TRACK_IDS.main && c.type === "media" && t >= c.start && t < c.start + c.duration);
   const asset = clip?.assetId ? env.assets[clip.assetId] : undefined;
+  const gain = asset?.score ? clamp(Math.pow(0.45 / Math.max(0.08, asset.score.brightness), 0.7), 0.65, 1.8) : 1;
+  const usual = { x: 0.5, y: 0.4, seen: true, gain };
   if (!clip || !asset || !hasSubjects(asset.subjects) || !asset.subjects.samples.length) return usual;
   const video = asset.kind === "video";
   const ends = video ? [sourceTimeAt(clip, 0), sourceTimeAt(clip, clip.duration)] : [0, 0];
@@ -517,9 +566,21 @@ export function personPlace(project: Pick<Project, "clips">, t: number, env: Pic
   const inShot = asset.subjects.samples.filter((s) => s.box && (!video || (s.t >= from - 1e-3 && s.t <= to + 1e-3)));
   // Between the highest place of the head and the usual one: right for a squat, up and down.
   const tops = inShot.map((s) => s.box![1]).sort((a, b) => a - b);
-  const top = tops[Math.floor(tops.length * 0.4)] ?? Math.max(0, look.y - 0.25);
-  const p = sourceToFrame(clip.fit, transformAt(clip, 0), W, H, asset.width || W, asset.height || H, look.x, top);
-  return { x: clamp(0.5 + p.x, 0.15, 0.85), y: clamp(0.5 + p.y + 0.13, 0.22, 0.65), seen: true };
+  let top = tops[Math.floor(tops.length * 0.4)] ?? Math.max(0, look.y - 0.25);
+  let middle = look.x;
+  if (follow && video && inShot.length > 1) {
+    // Where the person is about now: near moments count most, so the light glides.
+    let [sum, sx, sy] = [0, 0, 0];
+    for (const s of inShot) {
+      const k = Math.exp(-(((s.t - now) / 0.7) ** 2)) + 1e-6;
+      sum += k;
+      sx += (k * (s.box![0] + s.box![2])) / 2;
+      sy += k * s.box![1];
+    }
+    [middle, top] = [sx / sum, sy / sum];
+  }
+  const p = sourceToFrame(clip.fit, transformAt(clip, 0), W, H, asset.width || W, asset.height || H, middle, top);
+  return { x: clamp(0.5 + p.x, 0.15, 0.85), y: clamp(0.5 + p.y + 0.13, 0.22, 0.65), seen: true, gain };
 }
 
 /**

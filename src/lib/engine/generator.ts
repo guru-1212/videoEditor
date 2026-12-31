@@ -250,9 +250,19 @@ export function plannedSongWindow(project: Project, assets: Record<string, Asset
   const meanE = values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0.5;
   const bpm = a.bpm ?? 120;
   const styleId: StyleId = project.style.presetId === "auto" ? autoStyle(bpm, meanE, seed) : project.style.presetId;
-  const style = fitToTempo(resolveStyle(styleId, seed, project.style.custom), bpm);
+  const pool = mediaPool(project, assets);
+  const style = holdPhotos(project, pool, fitToTempo(resolveStyle(styleId, seed, project.style.custom), bpm));
   const same = style.exact && style.cues ? matchReferenceSound(style.cues, a) : null;
-  return fullSongWindow(project, mediaPool(project, assets), style, same);
+  return fullSongWindow(project, pool, style, same);
+}
+
+/** "Backlight": the photos share the length that was asked for (what the videos leave of it). */
+function holdPhotos(project: Project, pool: Asset[], style: StylePreset): StylePreset {
+  const photos = pool.filter((a) => a.kind === "image").length;
+  if (!style.whole || !project.style.glow?.back || !photos) return style;
+  const asked = Math.min(typeof project.style.reelLength === "number" ? project.style.reelLength : Infinity, (project.audioAssetId && project.analysis?.duration) || 15);
+  const videos = continueLength(pool.filter((a) => a.kind !== "image"), style);
+  return { ...style, photoSecs: r3(Math.max(Math.min(3, asked), (asked - videos) / photos)) };
 }
 
 /** Pick the best window of the song for the requested reel length. */
@@ -312,7 +322,9 @@ function buildContext(project: Project, assets: Record<string, Asset>, opts: Gen
   // A reference template counts in the song's beats, in half or double time when the tempos differ a lot.
   // New motion or transitions asked for by hand on "Simple" clips: it has none of its own to pick from.
   const asked = opts.mode === "clips" && styleOf(styleId, project.style.custom).whole;
-  const style = fitToTempo(resolveStyle(asked ? "trending" : styleId, opts.seed, project.style.custom), bpm);
+  const style = holdPhotos(project, pool, fitToTempo(resolveStyle(asked ? "trending" : styleId, opts.seed, project.style.custom), bpm));
+  // Only photos: another length asked for is laid out anew.
+  if (project.style.glow?.back && pool.every((a) => a.kind === "image")) opts = { ...opts, fresh: true };
   // "Simple": how long the reel is. Clips already on the timeline (with the cuts made by hand) stay.
   const row = rowEnd(project);
   const wholeSecs = opts.mode !== "full" && row ? row : keepsRow(project, styleId, opts) ? row + continueLength(notOnRow(project, pool), style) : continueLength(pool, style);
@@ -831,7 +843,7 @@ export function planContinuous(ctx: Ctx, gapStart: number, gapEnd: number, rng: 
 /* ------------------------------------------------------------------ */
 
 /** How long a photo shows in "Continue video": about one of the style's shots. */
-const photoSecs = (style: StylePreset) => clamp(style.pace.target * 1.2, 1, 3);
+const photoSecs = (style: StylePreset) => style.photoSecs ?? clamp(style.pace.target * 1.2, 1, 3);
 
 /** Seconds of reel the media wants when every video plays to its end. */
 export function continueLength(pool: Asset[], style: StylePreset): number {
@@ -1339,8 +1351,30 @@ interface Built {
 function fitFor(ctx: Ctx, rng: Rng, asset: Asset): FitMode {
   const ar = assetAR(asset);
   const mismatch = Math.max(ar / ctx.frameAR, ctx.frameAR / ar);
+  // "Backlight": the room is black anyway, so a wide video is made bigger instead of small in the middle.
+  if (ctx.project.style.glow?.back && ctx.style.whole) return "cover";
   if (mismatch > 1.5 && rng.chance(ctx.style.blurFill)) return "blur";
   return "cover";
+}
+
+/**
+ * "Backlight": a wide video in a tall reel. Filling the frame would cut the person at the sides, and
+ * the whole width would make them small. The room is black anyway, so: as big as the person with some air
+ * fits, with the shoulders in the middle (the compositor fades the picture's own edges into the black).
+ */
+function aroundPerson(ctx: Ctx, asset: Asset, from: number, to: number): { x: number; scale: number } | null {
+  if (!ctx.project.style.glow?.back || !ctx.style.whole || !hasSubjects(asset.subjects)) return null;
+  const wide = assetAR(asset) / ctx.frameAR;
+  if (wide <= 1.01 || lookOf(asset.subjects.samples, from, to).framing === "none") return null;
+  const seen = asset.subjects.samples.filter((s) => s.box && (asset.kind !== "video" || (s.t >= from - 0.5 && s.t <= to + 0.5)));
+  if (!seen.length) return null;
+  const at = (list: number[], k: number) => list.sort((a, b) => a - b)[Math.round((list.length - 1) * k)];
+  const middle = at(seen.map((s) => (s.kp && s.kp[0] >= 0 && s.kp[2] >= 0 ? (s.kp[0] + s.kp[2]) / 2 : (s.box![0] + s.box![2]) / 2)), 0.5);
+  // The found points lie inside the body: half as much again for cloth, hair and air.
+  const half = Math.max(middle - at(seen.map((s) => s.box![0]), 0.2), at(seen.map((s) => s.box![2]), 0.8) - middle);
+  const scale = r3(clamp(1 / (wide * Math.max(0.05, half * 2 * 1.5)), 0.66, 1));
+  const room = Math.max(0, (wide * scale - 1) / 2);
+  return { x: r3(clamp((0.5 - middle) * wide * scale, -room, room)), scale };
 }
 
 const videoCursor = new Map<string, number>();
@@ -1573,6 +1607,8 @@ function buildMainClips(
         ...(matched?.[i].fit != null ? { match: matched[i].fit!, ...(matched[i].note ? { matchNote: matched[i].note } : {}) } : {}),
       },
     });
+    const around = aroundPerson(ctx, asset, clip.sourceIn, clip.sourceIn + dur * clip.speed);
+    if (around) clip.transform = { ...clip.transform, x: around.x, scaleX: clip.transform.scaleX * around.scale, scaleY: clip.transform.scaleY * around.scale };
     built.push({ clip, motion, path: copy });
     prevInfo = { slot, motion, transition: transitionIn?.type ?? null, halfIn: transitionIn ? transitionIn.duration / 2 : 0 };
   });

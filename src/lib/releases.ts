@@ -18,6 +18,33 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.67",
+    title: "Backlight: out of the dark, on the beat",
+    items: [
+      {
+        id: "67-backlight",
+        title: "New template: Backlight",
+        what: "Add a photo or a video, and a song. Everything turns black, and a soft warm light behind you comes up on every beat, brightest exactly on it. A normal phone recording is enough: your room disappears. In quiet parts the picture gets darker, and in the song’s big moment the light opens up.",
+        test: ["Home › Backlight (photo or video): add a photo or video and a song.", "In Light you see your own picture; tap “Hear it”.", "Tap a few looks, then Make.", "In another reel: Effects › Backlight."],
+        help: "backlight",
+      },
+      {
+        id: "67-edges",
+        title: "Cleaner edges round you",
+        what: "The line where you are cut out from the room now follows your hair and shoulders, without steps or a strip of the old wall. For Backlight and Beat Glow. A wide video in a tall Backlight reel shows your head and both shoulders, and where the video ends it fades into the black.",
+        test: ["Make a Backlight reel from a video filmed sideways: nothing of you is cut at the sides.", "Open a Beat Glow reel, stop on a beat and look at the hair."],
+        help: "backlight",
+      },
+      {
+        id: "67-backlight-own",
+        title: "Make the light yours",
+        what: "11 ready looks, such as Golden stage, Alone in the fog, Silhouette, Candle and Moonlight. Change the warmth or any colour, the size, how hard the beat hits, how well you are seen, the bright edge on hair and shoulders, smoke, your shadow in the light, dust, and where the light is. Save your own mix as a look.",
+        test: ["In Light, move “Warmth” and “How much it grows”.", "Tap “Save as my look”: it comes first in the list.", "Holding a microphone or guitar? Turn up “Show the room and what you hold”."],
+        help: "backlight",
+      },
+    ],
+  },
+  {
     version: "1.0.66",
     title: "Beat Glow for gym videos",
     items: [

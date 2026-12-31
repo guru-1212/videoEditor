@@ -143,6 +143,8 @@ interface EditorActions {
   reset(): void;
   update(recipe: (d: Draft<Project>) => void, opts?: { history?: boolean }): void;
   setClips(fn: (clips: Clip[]) => Clip[]): void;
+  /** Look for the people in the pictures a beat light needs them for. */
+  placeLights(): void;
   begin(): void;
   commit(): void;
   cancelTx(): void;
@@ -300,8 +302,9 @@ export const useEditor = create<Editor>()((set, get) => {
   let placing = false;
   function placeLights() {
     const p = get().project;
-    if (placing || describeFailed || !p || !glowClips(p.clips).length) return;
-    const next = p.clips.map((c) => (c.type === "media" && c.trackId === TRACK_IDS.main && c.assetId ? get().assets[c.assetId] : undefined)).find((a) => a?.status === "ready" && !hasSubjects(a.subjects) && !describeSkip.has(a.id));
+    if (placing || describeFailed || !p || !(p.style.glow || glowClips(p.clips).length)) return;
+    const ids = [...p.clips.map((c) => (c.type === "media" && c.trackId === TRACK_IDS.main ? c.assetId : undefined)), ...(p.style.glow ? p.media.map((m) => m.assetId) : [])];
+    const next = ids.map((id) => (id ? get().assets[id] : undefined)).find((a) => a?.status === "ready" && !hasSubjects(a.subjects) && !describeSkip.has(a.id));
     if (!next) return;
     placing = true;
     measureSubjects(next, () => {}, new AbortController().signal)
@@ -458,6 +461,8 @@ export const useEditor = create<Editor>()((set, get) => {
         d.clips = fn(d.clips as Clip[]) as Draft<Clip>[];
       });
     },
+
+    placeLights,
 
     begin() {
       const p = get().project;

@@ -12,6 +12,8 @@ export interface StylePreset {
   accent: string;
   /** Shot length in seconds at medium energy, and its bounds. */
   pace: { min: number; target: number; max: number };
+  /** Seconds a photo stays when nothing is cut; missing = by the pace. */
+  photoSecs?: number;
   /** 0..1: how strongly louder passages shorten shots. */
   energyResponse: number;
   /** 0..1: how strictly cuts prefer downbeats/strong beats. */

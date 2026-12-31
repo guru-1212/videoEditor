@@ -1022,13 +1022,18 @@ export const cmd = {
 
   /** "Beat Glow" with a ready look: over the selected clips, else over the whole reel. On a reel that has it, the look changes. */
   addGlow(id: string) {
+    const p = S().project;
+    if (p) cmd.addGlowLook(withGlowLook(glowClips(p.clips)[0]?.fx?.glow ?? newGlow(), id));
+  },
+  /** The same with any look, also "Backlight". */
+  addGlowLook(look: BeatGlowLook) {
     const { project, selection } = S();
     if (!project) return;
     if (!project.clips.some((c) => c.type === "media")) return S().notify("Add a photo or video first.");
     const picked = project.clips.filter((c) => selection.includes(c.id) && c.type === "media");
     const span = picked.length ? { start: Math.min(...picked.map((c) => c.start)), end: Math.max(...picked.map((c) => c.start + c.duration)) } : null;
     const now = glowClips(project.clips)[0]?.fx?.glow;
-    const added = addGlowLayer(project, withGlowLook(now ?? newGlow(), id), span);
+    const added = addGlowLayer(project, look, span);
     cmd.personFinder();
     S().update((d) => void (d.clips = added.clips as typeof d.clips));
     if (!project.audioAssetId) S().notify("Add a song and the light follows its beats. Until then it breathes slowly.");
@@ -1046,7 +1051,7 @@ export const cmd = {
       const look = layer ? lookOf(layer) : (d.style.glow ?? newGlow());
       fn(look);
       d.style.glow = look;
-      for (const c of d.clips) if (c.fx?.kind === "beatGlow" && c.fx.glow) Object.assign(c.fx.glow, look);
+      for (const c of d.clips) if (c.fx?.kind === "beatGlow" && c.fx.glow) Object.assign(c.fx.glow, look, { back: look.back && { ...look.back } });
     });
   },
 

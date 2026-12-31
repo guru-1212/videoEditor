@@ -313,8 +313,8 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
     },
     getMask: cutouts
       ? (clip, asset, srcT, src, whole) => {
-          const size = whole ? { width: src.width, height: src.height } : undefined;
-          return (asset.kind === "image" ? masks.photo(asset.id, src.image, size) : masks.frame(`${clip.id}:${Math.round(srcT * 1000)}`, src.image, size))?.canvas ?? null;
+          const size = whole ? { width: src.width, height: src.height, side: asset.kind === "image" ? 1600 : 960 } : undefined;
+          return (asset.kind === "image" ? masks.photo(asset.id, src.image, size) : masks.frame(`${clip.id}:${Math.round((src.time ?? srcT) * 1000)}`, src.image, size))?.canvas ?? null;
         }
       : undefined,
   };
