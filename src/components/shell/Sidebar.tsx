@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { createReel } from "@/lib/client/actions";
 import { LOCAL_MODE } from "@/lib/local/mode";
 import { Button, cn, Menu, Spinner } from "@/components/ui";
+import { DownloadLatest } from "./DownloadLatest";
 import { WorkerStatus } from "./WorkerStatus";
 
 export const NAV = [
@@ -130,34 +131,31 @@ export function Sidebar() {
       <div className="border-t border-line px-4 py-3">
         <WorkerStatus />
         <p className="mt-1.5 text-[10px] text-faint">Everything runs locally · free & private · v{APP_VERSION}</p>
+        <DownloadLatest className="mt-2 w-full" />
       </div>
     </aside>
   );
 }
 
-/** Phone header: logo, worker status and a compact "New reel" button. */
+/** Phone header: logo, the version with its download button, and a compact "New reel" button. */
 export function MobileHeader() {
   const { busy, start } = useNewReel();
   const unseen = useWhatsNewUnseen();
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 pt-[env(safe-area-inset-top)] md:hidden">
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 pt-[env(safe-area-inset-top)] md:hidden">
       <Logo small />
-      <span className="text-sm font-bold tracking-tight">AI Reel Studio</span>
+      <span className="min-w-0 truncate text-sm font-bold tracking-tight">AI Reel Studio</span>
       <Link
         href="/whats-new"
         aria-label="What's new in this version"
-        className="flex items-center gap-1 rounded-full bg-panel-3 px-2 py-0.5 text-[10px] font-medium text-muted active:bg-panel-2"
+        className="flex shrink-0 items-center gap-1 rounded-full bg-panel-3 px-2 py-0.5 text-[10px] font-medium text-muted active:bg-panel-2"
         data-app-version
       >
         v{APP_VERSION}
-        {unseen && (
-          <>
-            <NewDot />
-            <span className="text-accent-2">new</span>
-          </>
-        )}
+        {unseen && <NewDot />}
       </Link>
-      <div className="ml-auto">
+      <DownloadLatest compact />
+      <div className="ml-auto shrink-0">
         <Button variant="primary" size="sm" disabled={busy} icon={busy ? <Spinner /> : <Plus size={15} />} onClick={start}>
           New
         </Button>

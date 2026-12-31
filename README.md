@@ -89,7 +89,7 @@ Then open `http://<your-computer's-IP>:3000` in Chrome on the phone (`ipconfig` 
 
 The `android/` folder is a small Kotlin app that contains the whole editor. Uploads, beat analysis, best-moment detection and MP4 export all run on the phone: no server, no account, no internet.
 
-**Install:** open the repository's **Releases** page on the phone, tap the newest `ReelStudio-….apk`, and allow installing from the browser when Android asks. GitHub Actions builds a new APK on every push (`.github/workflows/android.yml`); nothing needs to be installed on a computer.
+**Install:** open [this link](https://github.com/guru-1212/videoEditor/releases/latest/download/ReelStudio.apk) on the phone (always the newest version; the app has it next to its version number too), and allow installing from the browser when Android asks. GitHub Actions builds a new APK on every push (`.github/workflows/android.yml`); nothing needs to be installed on a computer.
 
 **How it differs from the server version:**
 

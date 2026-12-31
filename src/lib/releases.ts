@@ -18,6 +18,18 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.68",
+    title: "One button for the newest version",
+    items: [
+      {
+        id: "68-download-latest",
+        title: "Download the latest version in one tap",
+        what: "There is a download button next to the version number at the top. It opens Chrome and downloads the newest app. The link is always the same, so you never have to copy a new one. It is also here on What’s new and in Settings.",
+        test: ["Tap the download button next to the version number.", "Chrome opens and ReelStudio.apk downloads.", "Open the file and tap Update: your reels stay."],
+      },
+    ],
+  },
+  {
     version: "1.0.67",
     title: "Backlight: out of the dark, on the beat",
     items: [

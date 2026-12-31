@@ -10,6 +10,11 @@ on:
 permissions:
   contents: write
 
+# One build at a time, so an older build can never finish last and become "latest".
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -97,6 +102,9 @@ jobs:
           mkdir -p ../apk
           find app/build/outputs/apk -name "*.apk" -exec cp {} ../apk/ \;
           for f in ../apk/*.apk; do mv "$f" "../apk/ReelStudio-1.0.${{ github.run_number }}.apk"; break; done
+          # The same APK under a name that never changes, for the one download link:
+          # https://github.com/<repo>/releases/latest/download/ReelStudio.apk
+          cp "../apk/ReelStudio-1.0.${{ github.run_number }}.apk" ../apk/ReelStudio.apk
           ls -la ../apk
 
       - name: Unit tests
@@ -107,7 +115,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ReelStudio-1.0.${{ github.run_number }}
-          path: apk/*.apk
+          path: apk/ReelStudio-1.0.${{ github.run_number }}.apk
 
       # Easiest download on the phone: Releases page -> tap the .apk
       - name: Publish release
@@ -117,7 +125,9 @@ jobs:
         with:
           tag_name: android-v1.0.${{ github.run_number }}
           name: Reel Studio (Android) 1.0.${{ github.run_number }}
-          prerelease: true
+          # "Latest" is what the fixed download link points to; a pre-release can't be it.
+          prerelease: false
+          make_latest: "true"
           target_commitish: ${{ github.sha }}
           body: |
             Download the .apk below on your Android phone and install it.
@@ -134,7 +144,8 @@ jobs:
           tag="android-v1.0.${{ github.run_number }}"
           for wait in 15 30 60 90 120; do
             sleep $wait
-            if gh release upload "$tag" apk/*.apk --clobber --repo "$GITHUB_REPOSITORY" > upload.log 2>&1; then exit 0; fi
+            if gh release upload "$tag" apk/*.apk --clobber --repo "$GITHUB_REPOSITORY" > upload.log 2>&1 \
+              && gh release edit "$tag" --draft=false --prerelease=false --latest --repo "$GITHUB_REPOSITORY" >> upload.log 2>&1; then exit 0; fi
             cat upload.log
           done
           echo "::error title=APK upload::$(tail -3 upload.log | tr '\n' ' ')"

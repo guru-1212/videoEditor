@@ -7,6 +7,7 @@ import { api } from "@/lib/client/api";
 import { editorHref } from "@/lib/local/mode";
 import { allItems, EARLIER, RELEASES, TRY_KEY, type ReleaseItem } from "@/lib/releases";
 import { APP_VERSION, markWhatsNewSeen } from "@/components/shell/Sidebar";
+import { DownloadLatest } from "@/components/shell/DownloadLatest";
 import { Badge, Button, cn, Segmented, Spinner } from "@/components/ui";
 
 type Mark = "ok" | "bad";
@@ -75,6 +76,7 @@ export default function WhatsNewPage() {
       <p className="text-sm text-muted">
         Each update and how to test it. You have <b className="text-fg" data-installed>v{APP_VERSION}</b>. Mark each item ✓ works or ✗ problem; marks stay on this phone.
       </p>
+      <DownloadLatest className="mt-3" />
 
       <div className="sticky top-0 z-10 -mx-4 mt-4 space-y-2 border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur md:-mx-8 md:px-8">
         <div className="flex items-center gap-2 text-xs">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOf, newestRelease, updateFor } from "@/lib/client/app-update";
+import { buildOf, LATEST_APK_URL, newestRelease, updateFor } from "@/lib/client/app-update";
 import { mergeStorage, safeStoredPath, TEMPLATES_KEY } from "@/lib/local/full-backup";
 
 const rel = (n: number, apk = true) => ({
@@ -19,6 +19,13 @@ describe("app updates", () => {
     const u = newestRelease([rel(17), rel(20), { tag_name: "v3.0.0" }, rel(19), { ...rel(25), draft: true }]);
     expect(u).toMatchObject({ version: "1.0.20", build: 20 });
     expect(u?.url).toMatch(/ReelStudio-1\.0\.20\.apk$/);
+  });
+
+  it("uses the one fixed link when the release has the fixed-name APK", () => {
+    const r = rel(68);
+    r.assets.push({ name: "ReelStudio.apk", browser_download_url: "https://github.com/guru-1212/videoEditor/releases/download/android-v1.0.68/ReelStudio.apk" });
+    expect(newestRelease([r, rel(67)])?.url).toBe(LATEST_APK_URL);
+    expect(LATEST_APK_URL).toBe("https://github.com/guru-1212/videoEditor/releases/latest/download/ReelStudio.apk");
   });
 
   it("falls back to the release page when there is no APK", () => {

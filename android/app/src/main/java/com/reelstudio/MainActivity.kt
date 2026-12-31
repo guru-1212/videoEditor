@@ -80,6 +80,15 @@ class MainActivity : ComponentActivity() {
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (request.url.host == AppAssets.HOST) return false
+                    // The app's own download opens in Chrome (not in a GitHub app that also takes these links).
+                    if (request.url.path?.endsWith(".apk") == true) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, request.url).setPackage("com.android.chrome"))
+                            return true
+                        } catch (ignored: ActivityNotFoundException) {
+                            // No Chrome on this phone: any browser will do.
+                        }
+                    }
                     // Any outside link opens in the phone's browser.
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, request.url))

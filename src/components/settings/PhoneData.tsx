@@ -1,9 +1,10 @@
 "use client";
-import { ArchiveRestore, DatabaseBackup, Download, Gauge, RefreshCw } from "lucide-react";
+import { ArchiveRestore, DatabaseBackup, Gauge, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReadyCopyStatus } from "@/lib/local/ready-copy";
 import { checkForUpdate, RELEASES_URL, type AppUpdate } from "@/lib/client/app-update";
 import { APP_VERSION } from "@/components/shell/Sidebar";
+import { DownloadLatest } from "@/components/shell/DownloadLatest";
 import { Button, Progress, Section } from "@/components/ui";
 
 type Task = { text: string; progress: number | null; done?: boolean; error?: boolean };
@@ -41,12 +42,9 @@ function UpdatesSection() {
           <Button size="sm" icon={<RefreshCw size={14} className={state.checking ? "animate-spin" : ""} />} disabled={state.checking} onClick={() => void check()} data-testid="check-update">
             Check for updates
           </Button>
-          {state.update && (
-            <a href={state.update.url} className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-semibold text-white" data-testid="get-update">
-              <Download size={14} /> Get v{state.update.version}
-            </a>
-          )}
+          <DownloadLatest />
         </div>
+        {state.update && <p className="text-xs text-accent-2">Version {state.update.version} is ready: tap “Download latest version”.</p>}
         {state.update === null && <p className="text-xs text-ok">You have the newest version.</p>}
         {state.error && (
           <p className="text-xs text-bad">

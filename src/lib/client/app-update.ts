@@ -8,6 +8,10 @@
  * Offline or rate-limited, it simply says nothing. Checked at most every few hours.
  */
 export const RELEASES_URL = "https://github.com/guru-1212/videoEditor/releases";
+/** Every build uploads its APK under this name too (.github/workflows/android.yml), so the link below never changes. */
+const LATEST_APK = "ReelStudio.apk";
+/** The one download link: GitHub always answers it with the newest release's APK. */
+export const LATEST_APK_URL = `${RELEASES_URL}/latest/download/${LATEST_APK}`;
 const API = "https://api.github.com/repos/guru-1212/videoEditor/releases?per_page=20";
 const CACHE_KEY = "rs-update-check";
 const SKIP_KEY = "rs-update-skip";
@@ -45,7 +49,7 @@ export function newestRelease(list: unknown): AppUpdate | null {
     if (best && best.build >= build) continue;
     const apk = r.assets?.find((a) => a.name?.toLowerCase().endsWith(".apk") && a.browser_download_url?.startsWith("https://github.com/"));
     const page = r.html_url?.startsWith("https://github.com/") ? r.html_url : RELEASES_URL;
-    best = { version: m[1], build, url: apk?.browser_download_url ?? page, page };
+    best = { version: m[1], build, url: r.assets?.some((a) => a.name === LATEST_APK) ? LATEST_APK_URL : (apk?.browser_download_url ?? page), page };
   }
   return best;
 }
