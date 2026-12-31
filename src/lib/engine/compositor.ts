@@ -21,6 +21,7 @@ import { placeMatrix } from "./tracking";
 import { correctionAt, steadyOn } from "./stabilize";
 import { renderTransition } from "./transitions";
 import { DEFAULT_COLOR, type Asset, type ChromaSpec, type Clip, type Project, type TextSpec, type Track, type Transform, type Watermark } from "./types";
+import { renderWater } from "./water-draw";
 
 export interface FrameSource {
   image: CanvasImageSource;
@@ -119,6 +120,9 @@ export function renderTracks(tracks: Track[]): Track[] {
 /* Frame rendering                                                     */
 /* ------------------------------------------------------------------ */
 
+/** Layers that belong to the picture, whatever row they are on. */
+const isPicture = (c: Clip) => c.fx?.kind === "beatSteps" || c.fx?.kind === "water";
+
 export function renderFrame(target: Surface, project: RenderableProject, t: number, env: RenderEnv) {
   const { ctx, width: W, height: H } = target;
   resetCtx(ctx);
@@ -129,8 +133,8 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   const frame = Math.floor(t * 30 + 1e-6);
 
   const tracks = renderTracks(project.tracks);
-  // The falling ball is the picture itself: over the main videos, under everything else (colour looks, lights, overlays).
-  let balls = tracks.filter((x) => x.kind === "fx").flatMap((x) => (byTrack.get(x.id) ?? []).filter((c) => c.fx?.kind === "beatSteps"));
+  // The falling ball (or the water over a photo) is the picture itself: over the main videos, under everything else (colour looks, lights, overlays).
+  let balls = tracks.filter((x) => x.kind === "fx").flatMap((x) => (byTrack.get(x.id) ?? []).filter((c) => isPicture(c)));
   const drawBalls = () => {
     for (const c of balls) if (t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     balls = [];
@@ -141,7 +145,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
     if (!list?.length) continue;
     if (track.kind === "video") renderVideoTrack(target, list, t, env, frame);
     else if (track.kind === "fx") {
-      for (const c of list) if (c.fx?.kind !== "beatSteps" && t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
+      for (const c of list) if (!isPicture(c) && t >= c.start && t < c.start + c.duration) applyFx(target, c, t, env, frame, project.clips);
     } else if (track.kind === "text") {
       // Text behind the person: the person (from the picture so far) is drawn again over it.
       let front: Surface | null | undefined;
@@ -238,6 +242,7 @@ function renderVideoTrack(target: Surface, list: Clip[], t: number, env: RenderE
       intensity: tr.intensity ?? 1,
       pool: env.pool,
       frame,
+      at: tr.at,
     });
     return;
   }
@@ -693,6 +698,10 @@ export function applyFx(target: Surface, clip: Clip, t: number, env: RenderEnv, 
   }
   if (fx.kind === "beatSteps") {
     renderSteps(target, clip, t, env, clips);
+    return;
+  }
+  if (fx.kind === "water") {
+    renderWater(target, clip, t, env, clips);
     return;
   }
   const { ctx, width: W, height: H } = target;

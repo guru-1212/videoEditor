@@ -37,6 +37,7 @@ export const ACCEPT = {
   audio: FORMATS.audio.exts.map((e) => `.${e}`).join(","),
   /** Music pickers: a song, or a video whose sound becomes the song. */
   music: [...FORMATS.audio.exts, ...FORMATS.video.exts].map((e) => `.${e}`).join(","),
+  image: FORMATS.image.exts.map((e) => `.${e}`).join(","),
   media: [...FORMATS.image.exts, ...FORMATS.video.exts].map((e) => `.${e}`).join(","),
   all: [...FORMATS.image.exts, ...FORMATS.video.exts, ...FORMATS.audio.exts].map((e) => `.${e}`).join(","),
 };

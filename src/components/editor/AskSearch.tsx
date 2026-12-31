@@ -152,6 +152,7 @@ export function runHelpAction(id: HelpAction): string | void {
       return;
     }
     case "compare":
+      if (st.project?.water) return "For water drops, use New variation, or change the strength.";
       if (st.project?.steps) return "For a falling ball, use New variation, or pick another look.";
       st.makeAlternatives(3);
       return;

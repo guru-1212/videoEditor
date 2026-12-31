@@ -1,8 +1,8 @@
 "use client";
-import { AudioLines, Bot, Clapperboard, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
+import { AudioLines, Bot, Clapperboard, Droplets, Film, Flame, Gauge, MessageCircle, Trophy, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Type, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createAskReel, createReel, createStepsReel, createTalkReel } from "@/lib/client/actions";
+import { createAskReel, createReel, createStepsReel, createTalkReel, createWaterReel } from "@/lib/client/actions";
 import { usePrefs } from "@/lib/client/prefs";
 import { findLink } from "@/lib/client/link-download";
 import { canBeExact, useMyTemplates, useUserTemplates, type UserTemplate } from "@/lib/client/user-templates";
@@ -60,6 +60,31 @@ export default function TemplatesPage() {
             <p className="mt-0.5 text-xs leading-relaxed text-muted">{STYLES.simple.description}</p>
           </div>
           <Button variant="primary" disabled={!!busy} icon={busy === "simple" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />} onClick={() => use("simple")}>
+            Use template
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-accent/60 bg-accent-soft p-4" data-water-template>
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white">
+            <Droplets size={20} />
+          </span>
+          <div className="min-w-0 flex-1 basis-60">
+            <h2 className="font-semibold">Water drops</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">One photo or more, and a song. The photo stays still, without cuts, slides or zooms, and a soft drop of water falls on it on every beat. Choose how strong the drops are, where they fall and how slightly the photo floats.</p>
+          </div>
+          <Button
+            variant="primary"
+            disabled={!!busy}
+            icon={busy === "water" ? <Spinner className="h-3 w-3" /> : <Sparkles size={14} />}
+            onClick={async () => {
+              setBusy("water");
+              try {
+                router.push(await createWaterReel());
+              } catch (e) {
+                alert((e as Error).message);
+                setBusy(null);
+              }
+            }}
+          >
             Use template
           </Button>
         </div>

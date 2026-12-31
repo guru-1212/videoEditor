@@ -1,15 +1,15 @@
 "use client";
 /** What only a "Beat Steps" reel has: the part of the song, its words, and the look (ball, steps, hits, wall, ending) with a live preview. */
-import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2, Volume2, VolumeX } from "lucide-react";
+import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2 } from "lucide-react";
 import { current } from "immer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { load3D } from "@/lib/client/steps-3d";
 import { logoToGrid, nameToGrid } from "@/lib/client/steps-grid";
 import { BALLS, CAMERAS, type Choice, ENDS, HITS, KINDS, MOODS, RAILS, type Shot, shotOf, WALLS } from "@/lib/client/steps-shots";
 import { takePicture } from "@/lib/client/steps-tiles";
 import { whenReady } from "@/lib/client/talk-media";
 import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
+import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
 import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
@@ -17,12 +17,13 @@ import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { endingTime } from "@/lib/engine/beat-steps-path";
 import { flatLook } from "@/lib/engine/beat-steps-3d";
 import { NAME_MAX } from "@/lib/engine/beat-steps-shapes";
-import { renderFrame } from "@/lib/engine/compositor";
+import { waterSong } from "@/lib/engine/water";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
-import { ASPECT_RATIOS, type BeatStepsLook, type Project, type ReelLength, type StepsOn, type StepsWay } from "@/lib/engine/types";
+import { type BeatStepsLook, type Project, type ReelLength, type StepsOn, type StepsWay } from "@/lib/engine/types";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS } from "./LeftPanel";
+import { LoopPreview } from "./LoopPreview";
 import { LyricsFind, LyricsMissPart, LyricsStatus, LyricsWords, songLyrics, WritingChoice } from "./Lyrics";
 import { SyncWords } from "./LyricsSources";
 import { Hero, Uploads } from "./WizardParts";
@@ -101,6 +102,13 @@ const ONS: { value: StepsOn; label: string; title: string }[] = [
   { value: "auto", label: "Auto", title: "Every beat, and every note you clearly hear, also the fast ones" },
   { value: "all", label: "All", title: "Everything, also the very soft sounds" },
   { value: "beats", label: "Beats", title: "Only the steady beat, no notes between" },
+  { value: "half", label: "Half", title: "Calm: every second beat" },
+  { value: "strong", label: "Strong", title: "Only the strong beats" },
+];
+/** The same choices for water: calm first. */
+const DROPS_ON: typeof ONS = [
+  { value: "beats", label: "Beats", title: "One drop on every beat" },
+  { value: "auto", label: "Beats + notes", title: "Also a tiny drop for each fast note between the beats: livelier, like light rain" },
   { value: "half", label: "Half", title: "Calm: every second beat" },
   { value: "strong", label: "Strong", title: "Only the strong beats" },
 ];
@@ -597,21 +605,8 @@ export function StepStepsLook() {
 
 /** The reel as it will be, playing in a loop, with the song when the user wants to hear it. */
 function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onShow: (m: Moment) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
-  const [sound, setSound] = useState(false);
-  const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
-  const small = typeof window !== "undefined" && window.innerWidth < 640;
-  const high = small ? 236 : 400;
-  const height = w > h ? Math.round((Math.min(small ? 300 : 320, (high * w) / h) * h) / w) : high;
-  const width = Math.round((height * w) / h);
-  const media = useRef<PreviewMedia | null>(null);
-  useEffect(() => {
-    const m = (media.current = new PreviewMedia());
-    void document.fonts?.load(STEPS_FONT);
-    return () => m.dispose();
-  }, []);
   const { steps, tracks, settings, beats, analysis, lyrics, audioAssetId, style, media: own } = project;
   const scene = useMemo(() => {
     const p = { ...S().project!, steps, tracks, settings, beats, analysis, lyrics, audioAssetId, style, media: own };
@@ -628,71 +623,26 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
     if (solid) void load3D().then(() => setLoaded(true));
   }, [solid]);
   const wait = solid && !loaded;
-  const live = useRef({ scene, sound });
-  useEffect(() => {
-    live.current = { scene: wait ? null : scene, sound };
-  }, [scene, sound, wait]);
+  useEffect(() => void document.fonts?.load(STEPS_FONT), []);
   const clock = useRef({ t: 0 });
+  const now = useRef(scene);
+  useEffect(() => void (now.current = scene), [scene]);
   useEffect(() => {
-    const s = live.current.scene;
+    const s = now.current;
     if (!s || !show.n) return;
     clock.current.t = show.what === "start" ? 0 : show.what === "drop" ? Math.max(0, (s.drop ?? s.length * 0.4) - 1.6) : Math.max(0, s.length - endingTime(s.length) - 1.8);
   }, [show]);
-  useEffect(() => {
-    const el = canvas.current;
-    if (!el) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    el.width = Math.round(width * dpr);
-    el.height = Math.round(height * dpr);
-    const target = wrapCanvas(el);
-    let raf = 0;
-    let shown = performance.now();
-    const draw = (at: number) => {
-      raf = requestAnimationFrame(draw);
-      const { scene: s, sound: on } = live.current;
-      const m = media.current;
-      // 30 pictures a second are enough here, and leave the phone cool.
-      if (!s || !m || at - shown < 30) return;
-      const c = clock.current;
-      // The picture follows the song that is heard, never the other way round.
-      const heard = on ? m.masterTime(s.project, c.t) : null;
-      c.t = heard ?? c.t + Math.min(0.1, (at - shown) / 1000);
-      shown = at;
-      if (c.t >= s.length - 0.02) c.t = 0;
-      m.configure({ assets: S().assets });
-      m.sync(on ? s.project : s.mute, c.t, true);
-      if (!on) m.pauseSounds();
-      renderFrame(target, s.project, c.t, m.env(el.width, el.height));
-    };
-    raf = requestAnimationFrame(draw);
-    // The phone is locked or another app is opened: frames stop by themselves, the song doesn't.
-    const onHide = () => document.hidden && media.current?.pauseAll();
-    document.addEventListener("visibilitychange", onHide);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onHide);
-    };
-  }, [width, height]);
   const jump = (what: Moment, label: string) => (
     <button type="button" key={what} data-steps-show={what} onClick={() => onShow(what)} className="h-9 rounded-md bg-panel-2 px-2.5 text-xs font-medium text-muted hover:text-fg">
       {label}
     </button>
   );
   return (
-    <div className="flex items-center justify-center gap-3 sm:flex-col">
-      <div className="relative shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-line" style={{ width, height }}>
-        <canvas ref={canvas} className="h-full w-full" data-steps-preview={scene && !wait ? "on" : "off"} />
-        {(!scene || wait) && <Loader2 size={22} className="absolute inset-0 m-auto animate-spin text-accent-2" />}
-      </div>
-      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
-        <Button size="sm" variant={sound ? "primary" : "secondary"} className="h-9" icon={sound ? <Volume2 size={15} /> : <VolumeX size={15} />} aria-pressed={sound} data-steps-sound onClick={() => setSound(!sound)}>
-          {sound ? "Sound on" : "Hear it"}
-        </Button>
-        {jump("start", "Start")}
-        {scene?.drop != null && jump("drop", "Big moment")}
-        {jump("end", "End")}
-      </div>
-    </div>
+    <LoopPreview name="steps" scene={wait ? null : scene} clock={clock}>
+      {jump("start", "Start")}
+      {scene?.drop != null && jump("drop", "Big moment")}
+      {jump("end", "End")}
+    </LoopPreview>
   );
 }
 
@@ -700,25 +650,27 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
 /* The song                                                            */
 /* ------------------------------------------------------------------ */
 
-/** How long, which part, and how often the ball lands. In the Song step, and in the Style panel. */
+/** How long, which part, and how often the ball lands (or a drop falls). In the Song step, and in the Style panel. */
 export function StepsSongPart() {
   const project = useEditor((s) => s.project)!;
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; from: number } | null>(null);
   const st = project.style;
   const a = project.analysis;
-  const steps = project.steps!;
+  const { steps, water } = project;
   const own = st.songStart != null;
   const { beats } = project;
   const info = useMemo(() => {
     if (!a) return null;
-    const p = { ...S().project!, beats, analysis: a, style: st, steps };
+    const p = { ...S().project!, beats, analysis: a, style: st, steps, water };
     const win = stepsWindow(p);
-    const song = songOf(p, win.start, win.end);
+    const song = water ? waterSong(p, win.start, win.end) : songOf(p, win.start, win.end);
     return { win, song, landings: song.hits.filter((h) => h.t >= win.start && h.t < win.end).length };
-  }, [a, beats, st, steps]);
+  }, [a, beats, st, steps, water]);
   if (!a || !info) return null;
   const { win, song, landings } = info;
+  const on = (water ?? steps!).on;
+  const ons = water ? DROPS_ON : ONS;
   const D = a.duration;
   const full = win.end - win.start >= D - 0.5;
   // The chosen length, not the window: that ends on a beat, a little earlier.
@@ -797,13 +749,13 @@ export function StepsSongPart() {
           {song.drop != null && <span title="Biggest moment" className="absolute inset-y-0 w-0.5 bg-[#ff9d3c]" style={{ left: at(song.drop) }} />}
         </div>
         <p className="text-[11px] text-faint">
-          {full ? "The whole song is used." : "Drag to choose the part."} {song.drop != null && steps.look.burst ? "The orange line is where the ball bursts." : ""}
+          {full ? "The whole song is used." : "Drag to choose the part."} {song.drop == null ? "" : water?.look.wave ? "The orange line is where the big wave comes." : steps?.look.burst ? "The orange line is where the ball bursts." : ""}
         </p>
       </div>
-      <Field label="The ball lands on" hint={<span data-steps-landings={landings}>{landings} landings</span>}>
-        <Segmented<StepsOn> className="w-full [&>button]:h-9" value={steps.on} onChange={(v) => setSteps((s) => void (s.on = v))} options={ONS} />
+      <Field label={water ? "A drop falls on" : "The ball lands on"} hint={<span data-steps-landings={landings}>{landings} {water ? "drops" : "landings"}</span>}>
+        <Segmented<StepsOn> className="w-full [&>button]:h-9" value={on} onChange={(v) => (water ? setWater((s) => void (s.on = v)) : setSteps((s) => void (s.on = v)))} options={ons} />
         <p className="mt-1 text-[11px] text-faint" data-steps-on-text>
-          {ONS.find((o) => o.value === steps.on)?.title}.
+          {ons.find((o) => o.value === on)?.title}.
         </p>
       </Field>
     </div>

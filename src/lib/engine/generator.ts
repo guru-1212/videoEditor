@@ -44,6 +44,7 @@ import { averageTone, toneMatch, toneOfScore } from "./tone";
 import { autoStyle, findStyle, fitToTempo, resolveStyle, styleOf, type CutRecipe, type ReferenceCues, type RefShot, type StylePreset } from "./styles";
 import { BASE_TEXT, buildTemplateLayers, getTextTemplate, templateValues } from "./text-templates";
 import { lyricClips } from "./lyrics";
+import { generateWater } from "./water";
 import { TRANSITIONS } from "./transitions";
 import type {
   BeatInstrument,
@@ -1737,6 +1738,7 @@ function beatFx(ctx: Ctx, rng: Rng, main: Clip[], from: number, to: number, exis
       light: 0,
       aiTalk: 0,
       beatSteps: 0,
+      water: 0,
     };
     const d = r3(len[kind]);
     if (!d || t + d > ctx.duration || busy(t, t + d)) return false;
@@ -2043,6 +2045,7 @@ const isGenerated = (c: Clip) => !!c.gen;
 export function generateReel(project: Project, assets: Record<string, Asset>, opts: GenerateOptions): GenerateResult {
   if (project.talk) return generateTalk(project, assets, opts);
   if (project.steps) return generateSteps(project, assets, opts);
+  if (project.water) return generateWater(project, assets, opts);
   if (!project.ask) return generateCut(project, assets, opts);
   const p = { ...project, media: askMedia(project, assets) };
   return generateAsk(p, assets, opts, mediaPool(p, assets), generateCut);

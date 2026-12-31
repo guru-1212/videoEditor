@@ -1,4 +1,6 @@
 "use client";
+import { rememberWater } from "@/lib/client/water-prefs";
+import { staleWater, waterClips, waterPhotos, waterScene } from "@/lib/engine/water";
 import { LOCAL_MODE } from "@/lib/local/mode";
 import { CleanVoice } from "./CleanVoice";
 import { ownSound } from "@/lib/client/clean-voice";
@@ -45,6 +47,7 @@ import { validCut } from "@/lib/engine/cuts";
 import type { Asset, Project } from "@/lib/engine/types";
 import { StepChat, StepClips, StepList, StepSongLook } from "./AskSteps";
 import { cuttable, StepCut, useCutAt } from "./CutStep";
+import { StepWaterLook } from "./Water";
 import { Hero } from "./WizardParts";
 
 /** What "Continue video" does (media order). */
@@ -69,7 +72,7 @@ type StepName =
   | "Name" | "Music" | "Beats" | "Media" | "Cut" | "Order" | "Steady" | "Filter" | "Beat FX" | "Style" | "Text" | "Details" | "Words" | "Generate" | "Done"
   | "Chat" | "List" | "Clips" | "Song & look" | "Challenge" | "Count" | "Reaction"
   | "Voices" | "Who talks" | "Look"
-  | "Step words" | "Ball look";
+  | "Step words" | "Ball look" | "Water";
 type Step = { id: number; name: StepName; label?: string };
 /** The normal way: four steps. "Done" is the end of "Make" (it has no number of its own). */
 const STEPS: Step[] = [
@@ -103,8 +106,16 @@ const BALL_STEPS: Step[] = [
   { id: 6, name: "Generate", label: "Make" },
   { id: 7, name: "Done" },
 ];
+/** A "Water drops" reel: photos and a song. */
+const WATER_STEPS: Step[] = [
+  { id: 3, name: "Media", label: "Photos" },
+  { id: 1, name: "Music", label: "Song" },
+  { id: 28, name: "Water" },
+  { id: 6, name: "Generate", label: "Make" },
+  { id: 7, name: "Done" },
+];
 const TALK_STEPS_KNOWN = TALK_STEPS.filter((s) => s.name !== "Who talks");
-type Flow = Pick<Project, "ask" | "talk" | "steps" | "style">;
+type Flow = Pick<Project, "ask" | "talk" | "steps" | "water" | "style">;
 /** Clean voice for the whole "Simple" reel: also for the one that is on the timeline already. */
 const cleanOwnSound = (on: boolean) =>
   useEditor.getState().update((d) => {
@@ -112,7 +123,7 @@ const cleanOwnSound = (on: boolean) =>
     for (const c of d.clips) if (c.type === "media" && c.assetId) c.voice = on;
   });
 
-const isSimple = (p: Flow) => !p.ask && !p.talk && !p.steps && keepsWhole(p.style);
+const isSimple = (p: Flow) => !p.ask && !p.talk && !p.steps && !p.water && keepsWhole(p.style);
 
 /** Everything else is optional: a page opened from "More options" in the step it belongs to. */
 type Extra = Step & { of: "Media" | "Music" | "Style"; label: string; icon: React.ReactNode };
@@ -131,8 +142,8 @@ const EXTRAS: Extra[] = [
 const extraOf = (p: Flow & Pick<Project, "wizardStep">) => {
   if (p.ask || p.talk || flowOf(p).some((s) => s.id === p.wizardStep)) return undefined;
   const e = EXTRAS.find((x) => x.id === p.wizardStep);
-  // A falling ball has only the page with the beats that were found.
-  return p.steps && e?.name !== "Beats" ? undefined : e;
+  // A falling ball and water drops have only the page with the beats that were found.
+  return (p.steps || p.water) && e?.name !== "Beats" ? undefined : e;
 };
 /** The step whose "More options" has the pages of `of`: "Simple" has Text where the others have Style. */
 const homeOf = (p: Flow, of: Extra["of"]): StepName => (of === "Style" && isSimple(p) ? "Text" : of);
@@ -163,7 +174,7 @@ const CHALLENGE_STEPS: Step[] = [
 /** Steps of the normal way opened from elsewhere (Ask › "Beat effects"): the same choices are in "Song & look". */
 const SONG_LOOK_IDS = [1, 2, 12, 13];
 
-const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
+const flowOf = (p: Flow) => (p.steps ? BALL_STEPS : p.water ? WATER_STEPS : p.talk ? (p.talk.voices.length && p.talk.voices.every((v) => v.who !== "both") ? TALK_STEPS_KNOWN : TALK_STEPS) : p.ask?.challenge ? CHALLENGE_STEPS : p.ask ? ASK_STEPS : isSimple(p) ? SIMPLE_STEPS : STEPS);
 function stepOf(p: Project): number {
   const flow = flowOf(p);
   const extra = extraOf(p);
@@ -189,12 +200,12 @@ export function Wizard() {
   const setStep = (n: number) => go(flow[Math.max(0, Math.min(flow.length - 1, n))]);
   const numbered = project.ask ? flow : flow.filter((s) => s.name !== "Done");
   const simple = isSimple(project);
-  useLongVideoPlaysOn(open && !simple && !project.talk && !project.steps && step < at("Generate"));
+  useLongVideoPlaysOn(open && !simple && !project.talk && !project.steps && !project.water && step < at("Generate"));
   const close = () => {
     S().set({ wizardOpen: false });
-    // Another song was picked for a falling ball that is on the timeline already.
+    // Another song was picked for a falling ball (or water drops) that is on the timeline already.
     const p = S().project;
-    if (p?.analysis && staleSteps(p)) S().generate({ mode: "full", seed: newSeed() });
+    if (p?.analysis && (staleSteps(p) || staleWater(p))) S().generate({ mode: "full", seed: newSeed() });
   };
 
   return (
@@ -252,6 +263,7 @@ export function Wizard() {
             {cur === "Look" && <StepTalkLook />}
             {cur === "Step words" && <StepStepsWords />}
             {cur === "Ball look" && <StepStepsLook />}
+            {cur === "Water" && <StepWaterLook />}
             {cur === "Song & look" && <StepSongLook />}
             {cur === "Cut" && <StepCut />}
             {cur === "Order" && <StepOrder />}
@@ -268,6 +280,7 @@ export function Wizard() {
                   if (S().project?.ask) rememberAsk(S().project!);
                   rememberTalk(S().project!);
                   rememberSteps(S().project!);
+                  rememberWater(S().project!);
                   setStep(at("Done"));
                   if (straightToTimeline) {
                     straightToTimeline = false;
@@ -289,7 +302,7 @@ export function Wizard() {
 function Footer({ step, setStep, close }: { step: number; setStep: (n: number) => void; close: () => void }) {
   const project = useEditor((s) => s.project)!;
   const assets = useEditor((s) => s.assets);
-  const readyMedia = project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
+  const readyMedia = project.water ? waterPhotos(project, assets).length : project.media.filter((m) => assets[m.assetId]?.status === "ready").length;
   const processing = project.media.some((m) => assets[m.assetId]?.status === "processing");
   const uploading = useEditor((s) => s.uploads.some((u) => !u.error));
   const talkBusy = useTalkBusy();
@@ -301,13 +314,13 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   let canNext = true;
   let hint = "";
   if (cur === "Music" && !project.audioAssetId) hint = isSimple(project) ? "No song? Your video keeps its own sound" : "No song? The cuts then follow a steady beat";
-  if (project.steps && (cur === "Music" || cur === "Ball look")) {
+  if ((project.steps && (cur === "Music" || cur === "Ball look")) || (project.water && (cur === "Music" || cur === "Water"))) {
     const song = project.audioAssetId ? assets[project.audioAssetId] : undefined;
     const why = !song ? "Add your song first" : project.analysisStatus === "error" ? "The beats weren’t found: try again" : !project.analysis ? "Finding the beats…" : "";
     canNext = !why;
     hint = why;
-    if (cur === "Ball look" && !why && project.steps.look.ball === "photo" && !(project.steps.look.photo && assets[project.steps.look.photo])) hint = "No photo yet: a plain coin is used";
-    if (cur === "Ball look" && !why && project.steps.look.wall === "video" && (processing || uploading)) {
+    if (cur === "Ball look" && !why && project.steps?.look.ball === "photo" && !(project.steps.look.photo && assets[project.steps.look.photo])) hint = "No photo yet: a plain coin is used";
+    if (cur === "Ball look" && !why && project.steps?.look.wall === "video" && (processing || uploading)) {
       canNext = false;
       hint = "Getting your video ready…";
     }
@@ -315,7 +328,11 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
   if (cur === "Step words" && !songLyrics(project)?.lines.length) hint = "No words? Just go on";
   if ((cur === "Media" || cur === "Clips") && readyMedia === 0) {
     canNext = false;
-    hint = processing ? "Processing your files…" : cur === "Clips" ? "Add at least one clip" : "Add at least one photo or video";
+    hint = processing ? "Processing your files…" : cur === "Clips" ? "Add at least one clip" : project.water ? "Add at least one photo" : "Add at least one photo or video";
+  }
+  if (cur === "Media" && project.water && readyMedia > 0 && (processing || uploading)) {
+    canNext = false;
+    hint = "Getting your photos ready…";
   }
   if (cur === "Clips" && readyMedia > 0 && processing) {
     // Cut comes next: every clip has to be there for it.
@@ -389,7 +406,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
         </Button>
       )}
       <Button variant="primary" disabled={!canNext} onClick={next} data-wizard-next>
-        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" || cur === "Text" || cur === "Look" || cur === "Ball look" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
+        {cur === "Cut" && cutAt < videos - 1 ? "Next video" : extra ? "Done" : cur === "Song & look" || cur === "Style" || cur === "Text" || cur === "Look" || cur === "Ball look" || cur === "Water" ? "Make reel" : "Next"} {extra && !(cur === "Cut" && cutAt < videos - 1) ? <Check size={15} /> : <ArrowRight size={15} />}
       </Button>
     </div>
   );
@@ -425,7 +442,7 @@ function MoreOptions({ of, onOpen }: { of: Extra["of"]; onOpen: (e: Extra) => vo
   const values = useExtraValues();
   const project = useEditor((s) => s.project)!;
   const simple = isSimple(project);
-  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null && !(simple && (e.name === "Order" || e.name === "Text")) && !(project.steps && e.name !== "Beats"));
+  const rows = EXTRAS.filter((e) => e.of === of && values[e.name] !== null && !(simple && (e.name === "Order" || e.name === "Text")) && !((project.steps || project.water) && e.name !== "Beats"));
   if (!rows.length) return null;
   return (
     <div className={cn("border-line", of === "Style" ? "mb-4 border-b pb-3" : "mt-6 border-t pt-3")} data-more-options>
@@ -526,7 +543,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
   const [showLib, setShowLib] = useState(false);
   return (
     <>
-      <Hero icon={<Music4 size={20} />} title={project.steps ? "Add your song" : "Add your music"} text={project.steps ? "The ball lands on a step on every beat. The app finds the beats by itself." : isSimple(project) ? "Your video is not cut. The effects hit on the song’s big beats, and the beats are marked on the timeline." : "The edit is built around the song: cuts land on beats, energy drives the pace, and the drop gets your best shots."} />
+      <Hero icon={<Music4 size={20} />} title={project.steps || project.water ? "Add your song" : "Add your music"} text={project.steps ? "The ball lands on a step on every beat. The app finds the beats by itself." : project.water ? "A drop falls on your photo on every beat. The app finds the beats by itself." : isSimple(project) ? "Your video is not cut. The effects hit on the song’s big beats, and the beats are marked on the timeline." : "The edit is built around the song: cuts land on beats, energy drives the pace, and the drop gets your best shots."} />
       {music && (
         <div className="mb-4 flex items-center gap-3 rounded-xl border border-audio/40 bg-audio/10 p-3">
           <AudioLines size={20} className="text-audio" />
@@ -557,7 +574,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
             {showLib ? "Hide library" : `Pick from library (${library.length})`}
           </Button>
         )}
-        {!project.steps && <button type="button" onClick={onSkip} className="ml-auto text-xs text-muted hover:text-fg hover:underline">
+        {!project.steps && !project.water && <button type="button" onClick={onSkip} className="ml-auto text-xs text-muted hover:text-fg hover:underline">
           {isSimple(project) ? "No song: keep the video’s own sound" : "No music — use a steady 120 BPM grid"}
         </button>}
       </div>
@@ -573,7 +590,7 @@ function StepMusic({ onSkip }: { onSkip: () => void }) {
           <BeatsStatus />
         </div>
       )}
-      {music && project.analysisStatus === "done" && (project.steps ? <div className="mt-4"><StepsSongPart /></div> : <BeatPlanCard className="mt-4" />)}
+      {music && project.analysisStatus === "done" && (project.steps || project.water ? <div className="mt-4"><StepsSongPart /></div> : <BeatPlanCard className="mt-4" />)}
     </>
   );
 }
@@ -843,13 +860,15 @@ function StepMedia() {
   const assets = useEditor((s) => s.assets);
   const uploads = useEditor((s) => s.uploads);
   const items = project.media.map((m) => assets[m.assetId]).filter(Boolean);
-  const library = Object.values(assets).filter((a) => a.kind !== "audio" && a.status === "ready" && !project.media.some((m) => m.assetId === a.id));
+  /** Only photos can lie under water. */
+  const water = !!project.water;
+  const library = Object.values(assets).filter((a) => (water ? a.kind === "image" : a.kind !== "audio") && a.status === "ready" && !project.media.some((m) => m.assetId === a.id));
   const [showLib, setShowLib] = useState(false);
   return (
     <>
-      <Hero icon={<ImagePlus size={20} />} title={isSimple(project) ? "Add your video" : "Add photos & videos"} text={isSimple(project) ? "It plays whole, from start to end. Add more than one and they play one after the other, in this order." : "Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop."} />
-      <DropZone onFiles={(f) => void S().upload(f).then(askUsesFor)} accept={ACCEPT.media} title={touch ? "Tap to add photos and videos" : "Drop photos and videos here or click to browse"} hint={`${FORMATS.image.label} · ${FORMATS.video.label}`} />
-      {project.audioAssetId && !isSimple(project) && <BeatPlanCard className="mt-3" />}
+      <Hero icon={<ImagePlus size={20} />} title={water ? "Add your photo" : isSimple(project) ? "Add your video" : "Add photos & videos"} text={water ? "It stays still for the whole reel: no cuts, slides or zooms. Add more and each next photo opens softly inside a ring, on a strong beat." : isSimple(project) ? "It plays whole, from start to end. Add more than one and they play one after the other, in this order." : "Add as many as you like — each one is scored for sharpness, light and focus. Sharp, bright, colourful shots get the drop."} />
+      <DropZone onFiles={(f) => void S().upload(f).then(askUsesFor)} accept={water ? ACCEPT.image : ACCEPT.media} title={water ? (touch ? "Tap to add photos" : "Drop photos here or click to browse") : touch ? "Tap to add photos and videos" : "Drop photos and videos here or click to browse"} hint={water ? FORMATS.image.label : `${FORMATS.image.label} · ${FORMATS.video.label}`} />
+      {project.audioAssetId && !isSimple(project) && !water && <BeatPlanCard className="mt-3" />}
       {uploads.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {uploads.map((u) => (
@@ -1081,7 +1100,7 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
   const project = useEditor((s) => s.project)!;
   const [phase, setPhase] = useState(0);
   const [failed, setFailed] = useState(false);
-  const phases = project.steps ? ["Reading the song’s beats", "Placing a step on every beat", "Lighting the wall", "Preparing the ending"] : project.talk ? ["Placing your recording", "Placing the picture", "Teaching the ball to listen", "Adding your title"] : isSimple(project) ? ["Laying out your video", "Reading the song’s beats", "Adding beat effects", "Adding your text"] : ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
+  const phases = project.steps ? ["Reading the song’s beats", "Placing a step on every beat", "Lighting the wall", "Preparing the ending"] : project.water ? ["Reading the song’s beats", "Laying your photo under water", "Placing a drop on every beat"] : project.talk ? ["Placing your recording", "Placing the picture", "Teaching the ball to listen", "Adding your title"] : isSimple(project) ? ["Laying out your video", "Reading the song’s beats", "Adding beat effects", "Adding your text"] : ["Picking the best part of the song", "Scoring your shots", "Placing cuts on the beat", "Choreographing motion & transitions", "Grading colour"];
   useEffect(() => {
     if (project.analysisStatus === "pending") return;
     let i = 0;
@@ -1132,6 +1151,11 @@ function StepGenerate({ onDone }: { onDone: () => void }) {
   );
 }
 
+const dropCount = (p: Project) => {
+  const layer = waterClips(p.clips)[0];
+  return layer ? waterScene(layer, p.clips).drops.length : 0;
+};
+
 function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void }) {
   const project = useEditor((s) => s.project)!;
   const gen = project.generation;
@@ -1142,7 +1166,7 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Your reel is ready</h2>
         <p className="mt-1 text-sm text-muted">
-          {project.steps ? `${stepsClips(project.clips)[0]?.fx?.steps?.song.hits.filter((h) => gen && h.t >= gen.songStart && h.t < gen.songEnd).length ?? 0} landings on the beat · ${formatTime(timelineEnd(project.clips))}` : project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : project.talk || isSimple(project) ? `Nothing was cut · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && !project.talk && !project.steps && !isSimple(project) && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
+          {project.water ? `${dropCount(project)} drops on the beat · ${formatTime(timelineEnd(project.clips))}` : project.steps ? `${stepsClips(project.clips)[0]?.fx?.steps?.song.hits.filter((h) => gen && h.t >= gen.songStart && h.t < gen.songEnd).length ?? 0} landings on the beat · ${formatTime(timelineEnd(project.clips))}` : project.ask?.challenge ? `Day ${project.ask.day} · challenge ${project.ask.challenge.result === "pass" ? "passed" : "failed"} · ${formatTime(timelineEnd(project.clips))}` : project.ask ? `Day ${project.ask.day} · ${shots} exercises · ${formatTime(timelineEnd(project.clips))}` : project.talk || isSimple(project) ? `Nothing was cut · ${formatTime(timelineEnd(project.clips))}` : `${shots} shots · `}{!project.ask && !project.talk && !project.steps && !project.water && !isSimple(project) && gen ? `${styleOf(gen.styleId, project.style.custom).name} style · seed ${gen.seed}` : ""}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
@@ -1179,9 +1203,11 @@ function StepDone({ onClose, onRedo }: { onClose: () => void; onRedo: () => void
         {isSimple(project) && <li>• To cut: stop the white line where you want it, tap the video, then Split.</li>}
         {project.steps && <li>• Ball, steps, wall and colours: tap “Beat steps” on the timeline.</li>}
         {project.steps && <li>• A landing in the wrong place? Move, add or delete that beat on the Beats row: the ball follows.</li>}
-        {project.steps && <li>• Instagram may mute well-known songs. Its own music library is the safe choice.</li>}
+        {project.water && <li>• Strength, float and where the drops fall: tap “Water drops” on the timeline.</li>}
+        {project.water && <li>• A drop at the wrong moment? Move, add or delete that beat on the Beats row.</li>}
+        {(project.steps || project.water) && <li>• Instagram may mute well-known songs. Its own music library is the safe choice.</li>}
         <li>• Everything is editable: drag clips, trim, swap shots, change any transition or keyframe.</li>
-        {!project.talk && !project.steps && <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>}
+        {!project.talk && !project.steps && !project.water && <li>• Like a few shots? Lock them (L) and regenerate the rest.</li>}
         <li>• Every previous edit is kept in Versions.</li>
       </ul>
     </div>

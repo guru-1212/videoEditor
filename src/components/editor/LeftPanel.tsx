@@ -70,7 +70,7 @@ const TABS: { value: LeftTab; label: string; icon: typeof Images }[] = [
 
 export function LeftPanel() {
   const tab = useEditor((s) => s.leftTab);
-  const steps = useEditor((s) => !!s.project?.steps);
+  const steps = useEditor((s) => !!(s.project?.steps || s.project?.water));
   return (
     <div className="flex h-full w-full shrink-0 border-r border-line bg-panel md:h-auto md:w-auto">
       {/* On a phone these are in the bar at the bottom (PhonePanels.tsx). */}
@@ -583,15 +583,15 @@ function StepsStyleTab() {
     S().generate({ mode: "full", seed });
   };
   return (
-    <Section title="Falling ball">
-      <p className="-mt-1 text-[11px] text-faint">Ball, steps, wall and ending: tap “Beat steps” on the timeline.</p>
+    <Section title={project.water ? "Water drops" : "Falling ball"}>
+      <p className="-mt-1 text-[11px] text-faint">{project.water ? "Strength, float and where the drops fall: tap “Water drops” on the timeline." : "Ball, steps, wall and ending: tap “Beat steps” on the timeline."}</p>
       <StepsSongPart />
       <Button variant="primary" size="lg" className="w-full" disabled={!ready} icon={generating ? <Spinner /> : <Wand2 size={17} />} onClick={() => make()}>
         {project.clips.length ? "Make it again" : "Make my reel"}
       </Button>
       {project.clips.length > 0 && (
         <Button size="sm" className="w-full" icon={<Dices size={13} />} disabled={!ready} onClick={() => make(newSeed())}>
-          New variation (another way down)
+          {project.water ? "New variation (drops in other places)" : "New variation (another way down)"}
         </Button>
       )}
     </Section>

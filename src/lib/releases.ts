@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.65",
+    title: "Water drops: a photo that moves with the song",
+    items: [
+      {
+        id: "65-water",
+        title: "New template: Water drops",
+        what: "Add one photo or more, and a song. The photo stays still: no cuts, slides or zooms. On every beat a clear drop falls on it, and its rings bend the photo a little, like real water. One big, slow wave comes at the song’s best moment. Without music nothing falls, and the photo only floats by a hair.",
+        test: ["Home › Water drops (photo), and add a photo.", "Add a song and choose the length.", "Watch the preview in Water, then tap Make reel."],
+        help: "water-drops",
+      },
+      {
+        id: "65-control",
+        title: "Make the water yours",
+        what: "Drops fall on every beat; you can also add a tiny one for each fast note, or keep only the strong beats. Set how strong and how big the drops are, and how much the photo floats (Off keeps it perfectly still). Tap the photo where drops should fall, to keep a face clear. With more photos, each next one opens softly inside a ring on a strong beat.",
+        test: ["In Water, move “Drop strength”.", "Tap the small photo in two places: the drops take turns there.", "After making the reel, tap “Water drops” on the timeline to change it again."],
+        help: "water-drops",
+      },
+    ],
+  },
+  {
     version: "1.0.64",
     title: "Beat Steps in real 3D",
     items: [

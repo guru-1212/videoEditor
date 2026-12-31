@@ -184,6 +184,8 @@ export interface TransitionSpec {
   duration: number;
   easing: EasingName;
   intensity?: number;
+  /** "iris": where the circle opens (0..1 of the frame). It is then soft and slow, like a ring on water. */
+  at?: { x: number; y: number };
 }
 
 export type LookId =
@@ -243,7 +245,7 @@ export interface ClipEffect {
 
 /** Effects placed on the FX track (they affect everything below them). */
 /** "blur": a steady blur for as long as the layer lasts (fades in/out with the clip's fadeIn/fadeOut). */
-export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk" | "beatSteps";
+export type FxKind = "flash" | "zoomPunch" | "shake" | "rgbSplit" | "blurPulse" | "blur" | "adjust" | "letterbox" | "strobe" | "buildUp" | "light" | "impact" | "aiTalk" | "beatSteps" | "water";
 
 /** What a light layer draws (see lights.ts). "none" = atmosphere only. */
 export type LightKind =
@@ -322,6 +324,43 @@ export interface FxSpec {
   talk?: AiTalkLook & { voices: AiTalkVoice[]; /** The picture the ball lies on: moved, zoomed or cropped, the ball goes along. */ picture?: string | null };
   /** "beatSteps": the ball that falls from step to step on the song's beats (see beat-steps.ts). */
   steps?: BeatStepsLook & { song: BeatStepsSong };
+  /** "water": the drops that fall on the photo on the song's beats (see water.ts). */
+  water?: WaterLook & { song: WaterSong };
+}
+
+/* "Water drops" reels ------------------------------------------------ */
+
+/** A place on the frame, 0..1. */
+export interface WaterSpot {
+  x: number;
+  y: number;
+}
+
+export interface WaterLook {
+  /** 0..1: how strongly the rings bend the photo and catch the light. */
+  strength: number;
+  /** 0.5..1.5, 1 = normal. */
+  size: number;
+  /** How far the photo floats: 0 = perfectly still, 1 = very slightly, up to 2.5. */
+  float: number;
+  /** The drop is seen falling just before it touches. */
+  fall: boolean;
+  /** One big, slow wave at the song's best moment. */
+  wave: boolean;
+  /** The end looks like the start, so the reel starts over without a jump. */
+  loop: boolean;
+  /** Where drops fall on a photo (by asset). Missing = the app chooses, away from where a face usually is. */
+  spots: Record<string, WaterSpot[]>;
+}
+
+/** What the drops follow, in the song's own seconds. */
+export type WaterSong = Pick<BeatStepsSong, "assetId" | "from" | "drop"> & { hits: (StepHit & { /** Between the beats. */ note?: boolean })[] };
+
+export interface WaterSetup {
+  on: StepsOn;
+  /** How the next photo comes: inside the ring of a drop, or softly over the last one. */
+  change: "ring" | "fade";
+  look: WaterLook;
 }
 
 /* "Beat Steps" reels ------------------------------------------------- */
@@ -1235,6 +1274,8 @@ export interface Project {
   talk?: AiTalkSetup | null;
   /** Set for a "Beat Steps" reel. */
   steps?: BeatStepsSetup | null;
+  /** Set for a "Water drops" reel. */
+  water?: WaterSetup | null;
   /** "Simple" reel without a song: the videos play their cleaned sound. */
   cleanVoice?: boolean;
   generation: GenerationInfo | null;

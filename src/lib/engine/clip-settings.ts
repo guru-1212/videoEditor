@@ -11,13 +11,13 @@ import type { AnimProp, Clip, KeyframeMap } from "./types";
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Clips of the same family have the same settings, so they can be edited together. */
-export type ClipFamily = "media" | "text" | "fx" | "blur" | "light" | "grade" | "sound" | "steps";
+export type ClipFamily = "media" | "text" | "fx" | "blur" | "light" | "grade" | "sound" | "steps" | "water";
 
 export function familyOf(c: Pick<Clip, "type" | "fx">): ClipFamily {
   if (c.type === "media" || c.type === "text") return c.type;
   if (c.type === "audio") return "sound";
   const k = c.fx?.kind;
-  return k === "light" ? "light" : k === "adjust" ? "grade" : k === "blur" ? "blur" : k === "beatSteps" ? "steps" : "fx";
+  return k === "light" ? "light" : k === "adjust" ? "grade" : k === "blur" ? "blur" : k === "beatSteps" ? "steps" : k === "water" ? "water" : "fx";
 }
 
 const base = (c: Pick<Clip, "transform" | "speed">, p: AnimProp) => (p === "speed" ? c.speed : c.transform[p]);
@@ -86,6 +86,8 @@ export function pasteSettings(from: Clip, to: Clip, beats: number[] = [], sound 
     case "steps":
       // The look; the landings belong to the song.
       return f.fx?.steps && to.fx?.steps ? { ...to, assetId: f.assetId, fx: { ...f.fx, steps: { ...f.fx.steps, song: to.fx.steps.song } } } : to;
+    case "water":
+      return f.fx?.water && to.fx?.water ? { ...to, fx: { ...f.fx, water: { ...f.fx.water, song: to.fx.water.song } } } : to;
     default:
       return { ...to, fx: f.fx, fadeIn: Math.min(f.fadeIn, to.duration / 2), fadeOut: Math.min(f.fadeOut, to.duration / 2), ...(familyOf(to) === "light" ? { label: f.label } : {}) };
   }

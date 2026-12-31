@@ -15,10 +15,11 @@ export const FX_KINDS: Record<FxKind, { label: string; description: string; beat
   light: { label: "Light", description: "Cinematic light, neon or atmosphere over the picture", beat: false },
   aiTalk: { label: "Talking ball", description: "A ball of energy that grows and sparks with the voices", beat: false },
   beatSteps: { label: "Beat steps", description: "A glowing ball falls from step to step, one landing on every beat", beat: false },
+  water: { label: "Water drops", description: "Drops fall on the photo on the beat, and their rings bend it a little", beat: false },
 };
 
 /** Beat effects a beat-effect layer can be switched to (lights and colour layers have their own panels). */
-export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light" && k !== "blur" && k !== "aiTalk" && k !== "beatSteps");
+export const BEAT_FX_KINDS = (Object.keys(FX_KINDS) as FxKind[]).filter((k) => k !== "adjust" && k !== "light" && k !== "blur" && k !== "aiTalk" && k !== "beatSteps" && k !== "water");
 
 export const FX_KIND_IDS = Object.keys(FX_KINDS) as FxKind[];
 

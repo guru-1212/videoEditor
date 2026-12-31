@@ -5,6 +5,7 @@
  * (dragging a clip, scrubbing a slider) wrap their updates in begin()/commit() so they become a
  * single undo step.
  */
+import { refreshWater, staleWater } from "@/lib/engine/water";
 import { syncTalk } from "@/lib/engine/talk-fit";
 import { refreshSteps, staleSteps, stepsClips } from "@/lib/engine/beat-steps";
 import { produce, type Draft } from "immer";
@@ -311,7 +312,7 @@ export const useEditor = create<Editor>()((set, get) => {
   let noteJob: { id: string; asset: string } | null = null;
   async function hearNotes() {
     const p = get().project;
-    if (!p?.steps || !p.audioAssetId || p.analysisStatus !== "done" || !p.analysis || p.analysis.notes || !get().assets[p.audioAssetId]) return;
+    if (!(p?.steps || p?.water) || !p.audioAssetId || p.analysisStatus !== "done" || !p.analysis || p.analysis.notes || !get().assets[p.audioAssetId]) return;
     try {
       const job = await api.analyze(p.id, p.audioAssetId, p.beatSettings.sensitivity, p.beatSettings.manualBpm);
       noteJob = { id: job.id, asset: p.audioAssetId };
@@ -325,7 +326,7 @@ export const useEditor = create<Editor>()((set, get) => {
     noteJob = null;
     const p = get().project;
     const notes = (job.result?.analysis as BeatAnalysis | undefined)?.notes;
-    if (!notes || !p?.steps || !p.analysis || p.analysis.notes || p.audioAssetId !== asset) return;
+    if (!notes || !(p?.steps || p?.water) || !p.analysis || p.analysis.notes || p.audioAssetId !== asset) return;
     const count = (x: Project | null) => (x ? stepsClips(x.clips)[0]?.fx?.steps?.song.hits.length : undefined) ?? 0;
     const before = count(p);
     get().update((d) => void (d.analysis!.notes = notes), { history: false });
@@ -349,7 +350,7 @@ export const useEditor = create<Editor>()((set, get) => {
       }, { history: false });
       // A falling ball made for another song: made again for this one.
       const now = get().project;
-      if (now && !get().wizardOpen && staleSteps(now)) get().generate({ mode: "full", seed: newSeed() });
+      if (now && !get().wizardOpen && (staleSteps(now) || staleWater(now))) get().generate({ mode: "full", seed: newSeed() });
       void get().refreshAssets(p.audioAssetId ? [p.audioAssetId] : undefined);
       get().notify(`Found ${analysis.beats.length} beats · ${analysis.bpm} BPM`, "ok");
       // The song's words are only found when the user asks (Song words step or Text › Song lyrics).
@@ -418,6 +419,8 @@ export const useEditor = create<Editor>()((set, get) => {
       let next = produce(p, recipe);
       // The falling ball lands on the song's beats and words: when they change, so do its steps.
       if (next.steps && (next.beats !== p.beats || next.lyrics !== p.lyrics || next.analysis !== p.analysis) && next.analysis) next = { ...next, clips: refreshSteps(next) };
+      // So do the drops on a photo.
+      if (next.water && (next.beats !== p.beats || next.analysis !== p.analysis) && next.analysis) next = { ...next, clips: refreshWater(next) };
       if (next.talk && next.clips !== p.clips) next = syncTalk(next);
       commitProject(next, opts?.history !== false);
     },
@@ -617,6 +620,7 @@ export const useEditor = create<Editor>()((set, get) => {
           for (const c of d.clips) if (c.fx?.steps) delete c.fx.steps.shift;
           d.style.songStart = null;
         }
+        if (d.water && d.audioAssetId !== asset.id) d.style.songStart = null;
         d.audioAssetId = asset.id;
         d.analysis = null;
         d.analysisStatus = "none";

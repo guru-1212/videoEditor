@@ -59,6 +59,8 @@ export interface TransitionArgs {
   pool: SurfacePool;
   /** Frame-varying integer for stochastic transitions (glitch). */
   frame: number;
+  /** "iris": where it opens. */
+  at?: { x: number; y: number };
 }
 
 type Renderer = (args: TransitionArgs) => void;
@@ -275,9 +277,28 @@ const RENDERERS: Record<TransitionType, Renderer> = {
     }
   },
 
-  iris: ({ ctx, a, b, p, W, H }) => {
+  iris: ({ ctx, a, b, p: eased, W, H, at, pool }) => {
     draw(ctx, a);
     if (!b) return;
+    // "Overshoot" and "Back in" go past 0 and 1; a circle can't.
+    const p = Math.min(1, Math.max(0, eased));
+    if (at) {
+      // Like a ring on water: fast at first, then slower, with a wide soft edge.
+      const [x, y] = [at.x * W, at.y * H];
+      const far = Math.hypot(Math.max(x, W - x), Math.max(y, H - y));
+      const r = (far / 0.72) * 1.01 * (1 - Math.pow(1 - p, 1.7));
+      const layer = pool.acquire();
+      draw(layer.ctx, b);
+      layer.ctx.globalCompositeOperation = "destination-in";
+      const g = layer.ctx.createRadialGradient(x, y, r * 0.72, x, y, Math.max(0.01, r));
+      g.addColorStop(0, "#fff");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      layer.ctx.fillStyle = g;
+      layer.ctx.fillRect(0, 0, W, H);
+      layer.ctx.globalCompositeOperation = "source-over";
+      draw(ctx, layer);
+      return;
+    }
     ctx.save();
     ctx.beginPath();
     ctx.arc(W / 2, H / 2, (Math.hypot(W, H) / 2) * p, 0, Math.PI * 2);

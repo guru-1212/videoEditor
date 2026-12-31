@@ -16,6 +16,7 @@ import { FONT_FAMILIES } from "@/lib/engine/fonts";
 import { formatTime } from "@/lib/engine/formats";
 import { removeKeyframe, upsertKeyframe, valueAt, withSpeedOf } from "@/lib/engine/keyframes";
 import { CropSoundSection, FollowToggle, TalkMatch } from "./TalkSound";
+import { WaterControls } from "./Water";
 import { TalkLookControls } from "./TalkSteps";
 import { BEAT_FX_KINDS, CLIP_EFFECTS, CLIP_EFFECT_IDS, FX_KINDS, TEXT_ANIMATIONS, TEXT_OUT_ANIMATIONS } from "@/lib/engine/labels";
 import { ATMOS_KIND_IDS, ATMOS_KINDS, LIGHT_BLENDS, LIGHT_KIND_IDS, LIGHT_KINDS, makeAtmos, makeLight, placeLight, subjectPoint } from "@/lib/engine/lights";
@@ -75,8 +76,8 @@ function ClipSlider({ mixed, format, ...props }: { label: string; value: number;
 function editParts(c: Clip) {
   return {
     transition: JSON.stringify(c.transitionIn ?? null),
-    // A falling ball lasts the whole reel: a change of its look shows where the user is looking.
-    fx: c.fx?.kind === "beatSteps" ? "" : JSON.stringify(c.fx ?? null),
+    // A falling ball or water lasts the whole reel: a change of its look shows where the user is looking.
+    fx: c.fx?.kind === "beatSteps" || c.fx?.kind === "water" ? "" : JSON.stringify(c.fx ?? null),
     text: JSON.stringify(c.text ?? null),
     look: JSON.stringify([c.look, c.color, c.effects, c.crop ?? null]),
     motion: JSON.stringify(c.motion ?? null),
@@ -133,6 +134,7 @@ const FAMILY_NAMES: Record<ClipFamily, [one: string, many: string]> = {
   grade: ["colour layer", "colour layers"],
   sound: ["sound", "sounds"],
   steps: ["falling ball", "falling balls"],
+  water: ["water", "waters"],
 };
 
 /** The selected clips by family, the biggest group first. */
@@ -389,6 +391,8 @@ function ClipPanel({ clips }: ForClips) {
   const many = clips.length > 1;
   const asset = useEditor((s) => (clip.assetId ? s.assets[clip.assetId] : undefined));
   const videos = useWhere(clips, isVideo);
+  // Water drops and Beat Steps lay their pictures out themselves: there is no other shot or motion to try.
+  const rolls = useEditor((s) => !s.project?.water && !s.project?.steps);
   const again = (media: boolean, motion: boolean, transition: boolean) => S().generate({ mode: "clips", clipIds: clips.map((c) => c.id), reroll: { media, motion, transition } });
   return (
     <>
@@ -420,22 +424,24 @@ function ClipPanel({ clips }: ForClips) {
           <TextInput value={clip.label ?? ""} placeholder={asset?.name} onChange={(e) => patch(clips, (c) => void (c.label = e.target.value || undefined))} />
         </Section>
       )}
-      <Section title="Regenerate">
-        <div className="grid grid-cols-2 gap-2">
-          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(true, false, false)}>
-            New shot
-          </Button>
-          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(false, true, false)}>
-            New motion
-          </Button>
-          <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(false, false, true)}>
-            New transition
-          </Button>
-          <Button size="sm" icon={<Dices size={13} />} onClick={() => again(true, true, true)}>
-            All
-          </Button>
-        </div>
-      </Section>
+      {rolls && (
+        <Section title="Regenerate">
+          <div className="grid grid-cols-2 gap-2">
+            <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(true, false, false)}>
+              New shot
+            </Button>
+            <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(false, true, false)}>
+              New motion
+            </Button>
+            <Button size="sm" icon={<RefreshCw size={13} />} onClick={() => again(false, false, true)}>
+              New transition
+            </Button>
+            <Button size="sm" icon={<Dices size={13} />} onClick={() => again(true, true, true)}>
+              All
+            </Button>
+          </div>
+        </Section>
+      )}
     </>
   );
 }
@@ -1187,6 +1193,33 @@ export function FxPanel({ clips }: ForClips) {
           >
             Another song, part or length
           </Button>
+        </Section>
+        <Section title="Timing">
+          <TimingFields clips={clips} />
+        </Section>
+      </>
+    );
+  if (fx.kind === "water")
+    return (
+      <>
+        <Section title="Water drops">
+          <Toggle label="On" checked={clips.every((c) => !c.fx!.off)} onChange={(v) => set((x) => void (x.off = !v))} />
+          {fx.water && <WaterControls look={fx.water} />}
+          <div className="flex flex-wrap gap-2">
+            {([[3, "Change the photos"], [1, "Another song, part or length"]] as const).map(([id, label]) => (
+              <Button
+                key={id}
+                size="sm"
+                onClick={() => {
+                  S().setPlaying(false);
+                  S().update((d) => void (d.wizardStep = id), { history: false });
+                  S().set({ wizardOpen: true });
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
         </Section>
         <Section title="Timing">
           <TimingFields clips={clips} />

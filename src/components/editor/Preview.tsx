@@ -3,6 +3,7 @@ import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBa
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { load3D, uses3D } from "@/lib/client/steps-3d";
+import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { usePrefs } from "@/lib/client/prefs";
 import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
 import { setReelSnapper, toJpeg } from "@/lib/ai/snapshot";
@@ -90,6 +91,12 @@ export function Preview() {
   useEffect(() => {
     if (in3D) void load3D().then(() => (dirty.current = true));
   }, [in3D]);
+  const wet = useEditor((s) => !!s.project && usesWater(s.project.clips));
+  useEffect(() => {
+    if (!wet) return;
+    loadWater(() => (dirty.current = true));
+    dirty.current = true;
+  }, [wet]);
 
   // Render / playback loop.
   useEffect(() => {

@@ -5,6 +5,7 @@
  */
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { load3D, uses3D } from "@/lib/client/steps-3d";
+import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { makeNoiseTile, resetSurface, SurfacePool } from "@/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "@/lib/engine/compositor";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
@@ -492,6 +493,7 @@ async function loadFonts(project: Project) {
   await Promise.all([...wanted].map((f) => document.fonts.load(f).catch(() => undefined)));
   await document.fonts.ready;
   if (uses3D(project.clips)) await load3D();
+  if (usesWater(project.clips)) loadWater();
 }
 
 export { Cancelled as LocalCancelled };

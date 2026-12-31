@@ -79,6 +79,11 @@ export function useRegenerateItems() {
       { label: hasClips ? "Make the reel again" : "Make my reel", hint: "Same way down", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
       { label: "New variation", hint: "Another way down, same look", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
     ];
+  if (project.water)
+    return [
+      { label: hasClips ? "Make the reel again" : "Make my reel", hint: "With the photos and beats as they are now", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
+      { label: "New variation", hint: "The drops fall in other places", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
+    ];
   return [
             { label: hasClips ? "Regenerate entire edit" : "Generate my reel", hint: "Same seed — reproducible", icon: <RefreshCw size={14} />, onSelect: () => regenerate() },
             { label: "New variation", hint: "Fresh seed, same style", icon: <Dices size={14} />, onSelect: () => regenerate(newSeed()), disabled: !hasClips },
