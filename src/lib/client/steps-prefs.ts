@@ -20,6 +20,8 @@ export function nextSteps(): BeatStepsSetup {
   // The next reel has no video of its own yet; the correction of the beats belongs to one song.
   if (look.wall === "video") look.wall = "plain";
   delete look.shift;
+  // Before 1.0.64 there was only the flat look: the next reel is in 3D, with a 3D look.
+  if (!setup.look?.style) return { ...fresh, ...setup, look: { ...fresh.look, ...(({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }) => ({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }))(look) }, preset: fresh.preset, title: "" };
   return { ...fresh, ...setup, look, title: "" };
 }
 

@@ -79,7 +79,7 @@ export function describeReel(project: Project, assets: Record<string, Asset>): R
 
   if (project.steps) {
     const { look } = project.steps;
-    lines.push("", `This is a "Beat Steps" reel: a glowing ball (${look.ball}) falls on steps (${look.step}), one landing on every beat, in front of a wall (${look.wall}); at the end the steps form: ${look.ending}. The picture is the "beatSteps" effect layer over the whole reel. Never delete or cut that layer. It needs no photos or videos.`);
+    lines.push("", `This is a "Beat Steps" reel in ${look.style === "3d" ? "real 3D" : "a flat glowing style"}: a ball (${look.ball}) falls on steps (${look.step}), one landing on every beat, in front of a wall (${look.wall}); at the end the steps form: ${look.ending}. The picture is the "beatSteps" effect layer over the whole reel. Never delete or cut that layer. It needs no photos or videos.`);
   }
   const main = project.clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media").sort(byStart);
   lines.push("");

@@ -372,6 +372,11 @@ export const BALL_COLORS: Record<StepsBall, BeatStepsLook["ballColors"]> = {
   ice: ["#0c4fb4", "#5cc4ff", "#f2fcff"],
   disco: ["#3a2606", "#f0b040", "#fff6d8"],
   photo: ["#5a1fb0", "#ff3fa4", "#ffffff"],
+  chrome: ["#e8ecf4", "#a9c8ff", "#ffffff"],
+  gold: ["#ffbe3d", "#ffd98a", "#fff6d8"],
+  rainbow: ["#ff3f7e", "#ffd23c", "#38c8ff"],
+  bubble: ["#cfeaff", "#8fd0ff", "#ffd0f4"],
+  pearl: ["#fff4ee", "#ffd6e6", "#d6e6ff"],
 };
 
 /** A small round picture of the ball for buttons. */

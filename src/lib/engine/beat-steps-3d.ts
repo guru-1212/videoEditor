@@ -1,0 +1,145 @@
+/**
+ * What the real 3D scene of a "Beat Steps" reel needs for one picture, and the camera it is seen with.
+ * The scene itself (three.js) is loaded only when a reel uses it and puts itself in here; without it
+ * (tests, a phone without WebGL) the same reel is drawn flat by beat-steps-draw.ts. Pure.
+ */
+import type { Rgb } from "./beat-steps-ball";
+import type { Rail } from "./beat-steps-path";
+import type { BeatStepsLook, StepsBall, StepsKind } from "./types";
+
+export type V3 = [number, number, number];
+
+export interface View3 {
+  pos: V3;
+  right: V3;
+  up: V3;
+  /** Where it looks. */
+  fwd: V3;
+  /** From top to bottom, in radians. */
+  fov: number;
+}
+
+export interface Block3 {
+  kind: StepsKind;
+  x: number;
+  y: number;
+  /** -1.. 0: on its way out of the wall. */
+  z: number;
+  len: number;
+  h: number;
+  d: number;
+  tilt: number;
+  c: Rgb;
+  /** 0..1 */
+  lit: number;
+  size: number;
+  /** Stands on arms in front of the wall. */
+  arms: boolean;
+  /** Words lie on its front: it stays flat. */
+  words: boolean;
+  /** A piece of the shape at the end. */
+  small: boolean;
+  /** The how-many-th step it is. */
+  n: number;
+}
+
+export interface Rail3 {
+  rail: Rail;
+  /** Which of its parts. */
+  part: number;
+  /** 0..1: how far it has come out of the wall. */
+  out: number;
+  c: Rgb;
+  /** How bright it is at a place along the rail, 0..1. */
+  lit(k: number): number;
+}
+
+export interface Light3 {
+  x: number;
+  y: number;
+  z: number;
+  c: Rgb;
+  /** 1 = a strong hit. */
+  power: number;
+  reach: number;
+}
+
+export interface Frame3 {
+  W: number;
+  H: number;
+  look: BeatStepsLook;
+  colors: Rgb[];
+  /** Colour of the wall at this moment (it changes at the drop). */
+  wall: Rgb;
+  view: View3;
+  cam: { x: number; y: number; view: number };
+  t: number;
+  /** How loud the song is, 0..1. */
+  level: number;
+  blocks: Block3[];
+  rails: Rail3[];
+  lights: Light3[];
+  ball: { x: number; y: number; r: number; /** 0..0.2: pressed flat by a landing. */ flat: number; hot: number; roll: number; tumble: number; swing: number; kind: StepsBall; photo: CanvasImageSource | null; photoKey: string } | null;
+  /** The ball's last moments, oldest first. */
+  trail: { x: number; y: number; a: number }[];
+  /** 0..1: the big moment floods everything with light. */
+  flood: number;
+  /** 0..1: how far the shape at the end has come together. */
+  end: number;
+  seed: number;
+  best: boolean;
+}
+
+export interface Steps3D {
+  /** One picture; see-through where there is no wall. Null when it can't be drawn. */
+  draw(f: Frame3): CanvasImageSource | null;
+}
+
+let scene: Steps3D | null = null;
+export const setSteps3D = (s: Steps3D | null) => void (scene = s);
+export const steps3D = () => scene;
+
+/** How far the wall is behind the ball's way: far enough for long shadows. */
+export const WALL3 = -1.75;
+
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a: V3): V3 => {
+  const n = Math.hypot(...a) || 1;
+  return [a[0] / n, a[1] / n, a[2] / n];
+};
+export const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** Where the camera is. `t`: seconds into the reel; `straight` 0..1: it turns to the front, so a name can be read. */
+export function view3(cam: { x: number; y: number; view: number }, camera: BeatStepsLook["camera"], t: number, straight = 0): View3 {
+  // From the side, from above, and turned like a phone held at a slant (radians).
+  let [side, above, roll, near] = [0, 0.32, 0, 1];
+  if (camera === "tilt") [side, above, roll, near] = [-0.6, 0.36, -0.1, 1.1];
+  else if (camera === "close") [side, above, roll, near] = [-0.5, 0.4, -0.07, 0.72];
+  else if (camera === "swing") {
+    const a = Math.sin((t * Math.PI * 2) / 12);
+    [side, above, roll, near] = [0.72 * a, 0.34 + 0.06 * Math.cos((t * Math.PI * 2) / 9), 0.09 * a, 1.1];
+  }
+  const mid = (a: number, b: number) => a + (b - a) * straight;
+  [side, above, roll, near] = [mid(side, -0.12), mid(above, 0.24), mid(roll, 0), mid(near, 1.02)];
+  const dist = cam.view * 1.95 * near;
+  const pos: V3 = [cam.x + side * cam.view * near, cam.y + above * cam.view * near, Math.sqrt(Math.max(1, dist * dist - (side * cam.view * near) ** 2 - (above * cam.view * near) ** 2))];
+  const fwd = unit([cam.x - pos[0], cam.y - pos[1], -pos[2]]);
+  const r0 = unit(cross(fwd, [0, 1, 0]));
+  const u0 = cross(r0, fwd);
+  const [c, s] = [Math.cos(roll), Math.sin(roll)];
+  return {
+    pos,
+    fwd,
+    right: [r0[0] * c + u0[0] * s, r0[1] * c + u0[1] * s, r0[2] * c + u0[2] * s],
+    up: [u0[0] * c - r0[0] * s, u0[1] * c - r0[1] * s, u0[2] * c - r0[2] * s],
+    fov: 2 * Math.atan(1 / (2 * 1.95)),
+  };
+}
+
+const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice" };
+const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano" };
+/** The flat picture of something that exists only in 3D. */
+export function flatLook(look: BeatStepsLook): BeatStepsLook {
+  const wall = look.wall === "curtain" || look.wall === "wood" || look.wall === "hearts" ? "color" : look.wall === "grid" ? "plain" : look.wall;
+  return { ...look, wall, ball: FLAT_BALL[look.ball] ?? look.ball, step: FLAT_STEP[look.step] ?? look.step };
+}

@@ -34,25 +34,31 @@ export const STEP_COLORS: { id: string; name: string; colors: string[] }[] = [
   { id: "love", name: "Love", colors: ["#ff4d7e", "#ff86b8", "#c04dff"] },
   { id: "forest", name: "Forest", colors: ["#4dffc3", "#9dff5a", "#2ec8a0"] },
   { id: "white", name: "White", colors: ["#e9edff", "#aeb8e8"] },
+  { id: "rainbow", name: "Rainbow", colors: ["#ff4a6a", "#ffb02e", "#3fe07a", "#35b8ff", "#a45cff"] },
 ];
 
 const BASE: BeatStepsLook = {
-  ball: "swirl",
-  ballColors: BALL_COLORS.swirl,
+  style: "3d",
+  camera: "tilt",
+  rail: "ladder",
+  mood: "none",
+  decor: false,
+  ball: "chrome",
+  ballColors: BALL_COLORS.chrome,
   ballSize: 1,
   ballGlow: 1,
   trail: 1,
   photo: null,
-  step: "glass",
+  step: "chrome",
   way: "mix",
   colors: STEP_COLORS[0].colors,
   glow: 1,
   hits: ["light", "sparks"],
   power: 1,
   wall: "plain",
-  wallColor: "#8088cc",
+  wallColor: "#8c8fa6",
   dropColor: "#ff4fa0",
-  bright: 0.35,
+  bright: 0.58,
   burst: true,
   words: true,
   ending: "heart",
@@ -62,9 +68,35 @@ const BASE: BeatStepsLook = {
   loop: true,
 };
 
-/** Ready looks: one tap sets the ball, the steps, the hits, the wall and the colours. What is written (name, logo, words) stays. */
+/**
+ * Ready looks in 3D: one tap sets the ball, the steps, the hits, the wall, the camera and the colours.
+ * What is written (name, logo, words) stays.
+ */
 export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook> }[] = [
-  { id: "night", name: "Night glass", look: {} },
+  { id: "chrome", name: "Chrome", look: {} },
+  { id: "stage", name: "On stage", look: { ball: "gold", ballColors: BALL_COLORS.gold, step: "band", colors: STEP_COLORS[1].colors, hits: ["light", "sparks", "notes"], wall: "curtain", wallColor: "#c01420", bright: 0.52, decor: true, ending: "note" } },
+  { id: "neon", name: "Neon night", look: { ball: "lightning", ballColors: BALL_COLORS.lightning, step: "neon", rail: "pipe", hits: ["light", "sparks", "lightning"], wall: "grid", wallColor: "#a03cff", bright: 0.5 } },
+  { id: "hearts", name: "Sweet hearts", look: { ball: "rainbow", ballColors: BALL_COLORS.rainbow, step: "rainbow", colors: STEP_COLORS[8].colors, hits: ["light", "sparks", "notes"], wall: "hearts", wallColor: "#3fce7a", dropColor: "#ff7ab8", bright: 0.72 } },
+  { id: "home", name: "Cosy home", look: { ball: "gold", ballColors: BALL_COLORS.gold, step: "wood", colors: STEP_COLORS[1].colors, wall: "brick", wallColor: "#c8744c", bright: 0.62, decor: true, mood: "dust", ending: "star" } },
+  { id: "winter", name: "Winter night", look: { ball: "pearl", ballColors: BALL_COLORS.pearl, step: "crystal", colors: STEP_COLORS[4].colors, wallColor: "#6d86c4", bright: 0.5, decor: true, mood: "snow", ending: "star" } },
+  { id: "night", name: "Night glass", look: { ball: "swirl", ballColors: BALL_COLORS.swirl, step: "glass", wallColor: "#8088cc", bright: 0.35, mood: "none" } },
+  { id: "piano", name: "Piano", look: { step: "piano", colors: STEP_COLORS[5].colors, hits: ["light", "sparks", "notes"], wallColor: "#6a6f96", bright: 0.42, ending: "note" } },
+  { id: "drums", name: "Drums", look: { ball: "disco", ballColors: BALL_COLORS.disco, step: "drum", colors: STEP_COLORS[8].colors, hits: ["light", "sparks", "waves"], wall: "brick", wallColor: "#8f93b0", bright: 0.5, mood: "confetti", ending: "star" } },
+  { id: "love", name: "Love", look: { ball: "pearl", ballColors: ["#ffd9ec", "#ff7ab8", "#ffffff"], step: "glass", colors: STEP_COLORS[5].colors, hits: ["light", "sparks", "waves"], wall: "color", wallColor: "#b0306e", dropColor: "#ff4f8e", bright: 0.55, mood: "petals", camera: "swing" } },
+  { id: "gold", name: "Gold party", look: { ball: "gold", ballColors: BALL_COLORS.gold, step: "chrome", colors: STEP_COLORS[2].colors, hits: ["light", "sparks", "waves"], wallColor: "#5a4a34", dropColor: "#ffb02e", bright: 0.5, mood: "confetti", ending: "star" } },
+  { id: "fire", name: "Fire", look: { ball: "fire", ballColors: BALL_COLORS.fire, step: "chrome", colors: STEP_COLORS[3].colors, hits: ["light", "sparks", "break"], rail: "pipe", wall: "brick", wallColor: "#6e5a58", dropColor: "#ff5a2a", bright: 0.36, ending: "star" } },
+  { id: "bubble", name: "Bubble pop", look: { ball: "bubble", ballColors: BALL_COLORS.bubble, step: "bars", colors: STEP_COLORS[8].colors, hits: ["light", "sparks", "notes"], wall: "color", wallColor: "#3aa0e0", dropColor: "#ff8ac0", bright: 0.7, mood: "bubbles", camera: "front" } },
+  { id: "sky", name: "Among the stars", look: { ball: "ice", ballColors: BALL_COLORS.ice, step: "glass", colors: STEP_COLORS[0].colors, rail: "pipe", wall: "sky", wallColor: "#3a3f9a", bright: 0.45, camera: "swing", ending: "star" } },
+  { id: "holi", name: "Holi", look: { ball: "rainbow", ballColors: BALL_COLORS.rainbow, step: "rainbow", colors: STEP_COLORS[8].colors, hits: ["light", "powder", "sparks"], wallColor: "#8f8aa8", bright: 0.6 } },
+  { id: "guitar", name: "Guitar café", look: { ball: "chrome", step: "guitar", colors: ["#c8743c", "#e0a04c", "#8a4a2c", "#d85a4a"], hits: ["light", "sparks", "notes"], wall: "wood", wallColor: "#b98a5a", bright: 0.52, decor: true, mood: "dust", ending: "note" } },
+];
+
+/** The flat look the "Glow" style starts from. */
+const FLAT: Partial<BeatStepsLook> = { style: "glow", ball: "swirl", ballColors: BALL_COLORS.swirl, step: "glass", wallColor: "#8088cc", bright: 0.35 };
+
+/** Ready looks of the flat "Glow" style. */
+export const GLOW_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook> }[] = [
+  { id: "night", name: "Night glass", look: { bright: 0.35 } },
   { id: "neon", name: "Neon", look: { ball: "lightning", ballColors: BALL_COLORS.lightning, step: "neon", hits: ["light", "sparks", "lightning"], wallColor: "#6d6fb0", bright: 0.25 } },
   { id: "fire", name: "Fire", look: { ball: "fire", ballColors: BALL_COLORS.fire, colors: STEP_COLORS[3].colors, hits: ["light", "sparks", "break"], wall: "brick", wallColor: "#a08a86", dropColor: "#ff5a2a", ending: "star" } },
   { id: "gold", name: "Gold party", look: { ball: "disco", ballColors: BALL_COLORS.disco, step: "disc", colors: STEP_COLORS[2].colors, hits: ["light", "sparks", "waves"], wallColor: "#a8946e", dropColor: "#ffb02e", ending: "star" } },
@@ -75,29 +107,73 @@ export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
   { id: "laser", name: "DJ laser", look: { ball: "lightning", ballColors: ["#120a3a", "#35e0ff", "#ffffff"], step: "laser", hits: ["light", "waves", "lightning"], bright: 0.2 } },
 ];
 
+export const looksOf = (style: BeatStepsLook["style"]) => (style === "3d" ? STEP_LOOKS : GLOW_LOOKS);
+
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix" });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow" });
 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
-  const p = STEP_LOOKS.find((x) => x.id === id);
+  const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = { ...BASE, ...p.look, ...own(look) };
+  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look) };
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
   return next;
 }
 
+/** What each 3D wall looks best with. */
+const ROOMS: { wall: BeatStepsLook["wall"]; colors: string[]; bright: number; moods: NonNullable<BeatStepsLook["mood"]>[]; decor?: boolean }[] = [
+  { wall: "plain", colors: ["#8c8fa6", "#6d86c4", "#c9c4d8", "#7a8f86"], bright: 0.56, moods: ["none", "dust", "snow", "petals"], decor: true },
+  { wall: "color", colors: ["#ff5b6e", "#3aa0e0", "#8a4cff", "#18a88a", "#ff8a3c"], bright: 0.66, moods: ["none", "bubbles", "confetti", "petals"] },
+  { wall: "brick", colors: ["#c8744c", "#8f93b0", "#6e5a58"], bright: 0.55, moods: ["none", "dust", "snow", "confetti"], decor: true },
+  { wall: "wood", colors: ["#b98a5a", "#8a5a3c"], bright: 0.55, moods: ["none", "dust"], decor: true },
+  { wall: "hearts", colors: ["#3fce7a", "#ff8ac0", "#5aa8ff"], bright: 0.72, moods: ["none", "petals", "confetti"] },
+  { wall: "curtain", colors: ["#c01420", "#5a1aa0", "#0f5a8a"], bright: 0.52, moods: ["none", "confetti"], decor: true },
+  { wall: "grid", colors: ["#a03cff", "#1fd0ff", "#ff2f8a"], bright: 0.5, moods: ["none", "rain"] },
+  { wall: "sky", colors: ["#3a3f9a", "#5a2a7a"], bright: 0.42, moods: ["none", "dust"] },
+];
+
 /** A new mix of everything that goes together. `pick`: a random number 0..1. */
 export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook {
   const one = <T,>(list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(pick() * list.length))];
-  const ball = one(["swirl", "lightning", "fire", "ice", "disco"] as const);
+  const ending = look.ending === "name" || look.ending === "logo" || look.ending === "none" ? look.ending : one(["heart", "star", "note"] as const);
+  const kept = own(look);
   const set = one(STEP_COLORS).colors;
+  if (look.style === "3d") {
+    const room = one(ROOMS);
+    const ball = one(["chrome", "gold", "rainbow", "bubble", "pearl", "swirl", "lightning", "fire", "ice", "disco"] as const);
+    // Things you strike belong to a wall of a room, lines of light to a dark one.
+    const step = one(
+      room.wall === "grid" || room.wall === "sky"
+        ? (["neon", "glass", "chrome", "laser", "crystal", "rainbow", "disc"] as const)
+        : (["chrome", "rainbow", "band", "piano", "drum", "guitar", "bars", "wood", "glass", "crystal"] as const),
+    );
+    return {
+      ...BASE,
+      ...kept,
+      ball,
+      ballColors: BALL_COLORS[ball],
+      step,
+      colors: set,
+      hits: [...new Set(["light", "sparks", one(["notes", "waves", "break", "lightning", "powder", "notes"] as const)] as const)],
+      wall: room.wall,
+      wallColor: one(room.colors),
+      dropColor: set[0],
+      bright: room.bright,
+      mood: one(room.moods),
+      decor: !!room.decor && pick() > 0.4,
+      camera: one(["tilt", "tilt", "swing", "front", "close"] as const),
+      rail: one(["ladder", "pipe"] as const),
+      ending,
+    };
+  }
+  const ball = one(["swirl", "lightning", "fire", "ice", "disco"] as const);
   const second = one(["sparks", "waves", "break", "lightning", "powder"] as const);
   const wall = one(["plain", "plain", "brick", "color", "sky"] as const);
-  const kept = own(look);
   return {
     ...BASE,
+    ...FLAT,
     ...kept,
     ball,
     ballColors: BALL_COLORS[ball],
@@ -105,14 +181,14 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
     colors: set,
     hits: [...new Set(["light", "sparks", second] as const)],
     wall,
-    wallColor: wall === "color" ? one(["#3a2a8a", "#7a2a6a", "#1f5a7a", "#7a3a1f"]) : wall === "sky" ? "#3a3f9a" : BASE.wallColor,
+    wallColor: wall === "color" ? one(["#3a2a8a", "#7a2a6a", "#1f5a7a", "#7a3a1f"]) : wall === "sky" ? "#3a3f9a" : "#8088cc",
     dropColor: set[0],
-    ending: look.ending === "name" || look.ending === "logo" || look.ending === "none" ? look.ending : one(["heart", "star", "note"] as const),
+    ending,
   };
 }
 
 export function newSteps(): BeatStepsSetup {
-  return { look: { ...BASE }, on: "auto", title: "", preset: "night" };
+  return { look: { ...BASE }, on: "auto", title: "", preset: "chrome" };
 }
 
 /* ------------------------------------------------------------------ */

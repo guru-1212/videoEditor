@@ -4,7 +4,11 @@
  * Everything follows from the time alone (a spark is worked out from the hit it was born at), so a frame
  * looks the same in the preview, after a jump and in the export. Canvas 2D, no blur filters: soft light
  * is drawn with gradients, and the light on the wall is one small picture multiplied over it.
+ *
+ * With the look's style "3d" the wall, the steps, the rails and the ball come from a real 3D scene
+ * (beat-steps-3d.ts) and only what the hits throw around is drawn here, seen through the same camera.
  */
+import { dot3, flatLook, steps3D, view3, WALL3, type Block3, type Frame3, type Light3, type Rail3, type V3, type View3 } from "./beat-steps-3d";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
 import { ballAt, cameraAt, lastStepAt, lines, rnd, smooth, type Ending, type Step, type StepsLayout, WORD_H } from "./beat-steps-path";
@@ -36,6 +40,8 @@ interface Eye {
   px(x: number, y: number, z?: number): [number, number];
   /** Pixels per unit at this place. */
   scale(x: number, y: number, z?: number): number;
+  /** Where the wall is. */
+  wall: number;
 }
 
 /** How far the wall is behind the ball's way. */
@@ -71,6 +77,25 @@ function eyeAt(cam: { x: number; y: number; view: number }, W: number, H: number
       return [W / 2 + (x - cam.x) * k, H / 2 - ((y - cam.y) * c - z * s) * k];
     },
     scale: (_x, y, z = 0) => F / Math.max(0.5, depth(y, z)),
+    wall: WALL,
+  };
+}
+
+/** The same eye as the camera of the 3D scene. */
+function eyeOf(v: View3, view: number, W: number, H: number): Eye {
+  const F = H / 2 / Math.tan(v.fov / 2);
+  const to = (x: number, y: number, z: number): V3 => [x - v.pos[0], y - v.pos[1], z - v.pos[2]];
+  return {
+    W,
+    H,
+    unit: H / view,
+    px(x, y, z = 0) {
+      const p = to(x, y, z);
+      const k = F / Math.max(0.5, dot3(p, v.fwd));
+      return [W / 2 + dot3(p, v.right) * k, H / 2 - dot3(p, v.up) * k];
+    },
+    scale: (x, y, z = 0) => F / Math.max(0.5, dot3(to(x, y, z), v.fwd)),
+    wall: WALL3,
   };
 }
 
@@ -243,7 +268,7 @@ function discoSpots(ctx: Ctx, eye: Eye, bx: number, by: number, t: number, c: Rg
     if (Math.cos(turn) < 0.12) continue;
     const x = bx + Math.tan(Math.asin(clamp(Math.sin(turn), -0.94, 0.94))) * 2.5;
     const y = by + row * 5.4;
-    const [px, py] = eye.px(x, y, WALL);
+    const [px, py] = eye.px(x, y, eye.wall);
     if (px < -40 || px > eye.W + 40 || py < -40 || py > eye.H + 40) continue;
     const q = 0.4 + 0.6 * rnd(seed, 63, i);
     glow(ctx, px, py, eye.unit * 0.3 * q, eye.unit * 0.24 * q, c, a * q * Math.cos(turn));
@@ -280,7 +305,7 @@ function drawWall(target: Surface, env: RenderEnv, eye: Eye, look: BeatStepsLook
     }
     ctx.globalCompositeOperation = "lighter";
     for (const l of lights) {
-      const [x, y] = eye.px(l.x, l.y, WALL);
+      const [x, y] = eye.px(l.x, l.y, eye.wall);
       glow(ctx, x, y, l.r * u, l.r * u, l.c, l.a * 0.34);
     }
     ctx.globalCompositeOperation = "source-over";
@@ -288,7 +313,7 @@ function drawWall(target: Surface, env: RenderEnv, eye: Eye, look: BeatStepsLook
   }
   if (look.wall !== "video") {
     const tile = wallTile(env.factory, look.wall === "brick");
-    const deep = eye.scale(cam.x, cam.y, WALL);
+    const deep = eye.scale(cam.x, cam.y, eye.wall);
     const size = TILE_UNITS * deep;
     const ox = (((-cam.x * deep + W / 2) % size) - size) % size;
     const oy = (((cam.y * deep) % size) - size) % size;
@@ -302,7 +327,7 @@ function drawWall(target: Surface, env: RenderEnv, eye: Eye, look: BeatStepsLook
   map.ctx.fillRect(0, 0, w, h);
   map.ctx.globalCompositeOperation = "lighter";
   for (const l of lights) {
-    const [x, y] = eye.px(l.x, l.y, WALL);
+    const [x, y] = eye.px(l.x, l.y, eye.wall);
     glow(map.ctx, (x / W) * w, (y / H) * h, l.r * u * (w / W), l.r * u * (h / H), l.c, l.a);
   }
   // Darker towards the edges, so the eye stays with the ball.
@@ -678,6 +703,9 @@ const STAYS = 0.36;
 /** Seconds before its beat at which a step comes out of the wall. */
 const AHEAD = 2.4;
 
+/** How far each ball is pressed flat by a landing. */
+const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.15, fire: 0.16, ice: 0.04, disco: 0.04, photo: 0.05, chrome: 0.05, gold: 0.05, rainbow: 0.13, bubble: 0.17, pearl: 0.07 };
+
 /** The ball bursts at the drop and is back after this many seconds. */
 const REBORN = 0.42;
 
@@ -705,21 +733,301 @@ export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderE
   ctx.restore();
 }
 
-function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv) {
+/** A step that breaks is gone this long after its hit. */
+const BREAKS = 0.03;
+
+/** How bright a step is, 0..1: it wakes up when the ball comes, flashes, and glows on. */
+function glowOf(l: StepsLayout, i: number, t: number, strength: number): number {
+  const s = l.steps[i];
+  const since = t - s.at;
+  const lit = since >= 0 ? (0.62 + 0.38 * s.p) * Math.exp(-since / FADE) + STAYS : 0.16 * smooth(1 + since / 0.3);
+  return Math.min(1, lit * (0.55 + 0.45 * strength));
+}
+/** It gives way under the ball and swings back. */
+const dipOf = (s: Step, since: number) => (since >= 0 ? -0.13 * (0.5 + s.p) * Math.sin(since * 20) * Math.exp(-since * 8) : 0);
+
+/** The camera that stays near the ball: it follows its way without jumping along. */
+function closeUp(l: StepsLayout, t: number): { x: number; y: number; view: number } {
+  const cam = cameraAt(l, t);
+  let [x, y, n] = [0, 0, 0];
+  for (let i = -4; i <= 4; i++) {
+    const p = ballAt(l, clamp(t + i * 0.14, l.start, l.end));
+    const w = 5 - Math.abs(i);
+    if (p) [x, y, n] = [x + p.x * w, y + p.y * w, n + w];
+  }
+  // At the end it moves back like the other cameras.
+  const k = n ? 0.75 * clamp(1 - (cam.view / l.view - 1) * 12, 0, 1) * (l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1) : 0;
+  return n ? { x: lerp(cam.x, x / n, k), y: lerp(cam.y, y / n - 1.1, k), view: cam.view } : cam;
+}
+
+/** Everything the 3D scene shows at this moment. */
+function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv, W: number, H: number, view: View3, cam: { x: number; y: number; view: number }, level: number, colors: Rgb[], seed: number, cur: number): Frame3 {
+  const l = scene.layout;
+  const strength = clamp(look.glow, 0, 1.5);
+  const e = l.ending && t >= l.ending.from ? l.ending : null;
+  const colorOf = (s: { color: number }) => colors[s.color % colors.length];
+  const blocks: Block3[] = [];
+  if (!e || t < e.from + 0.5)
+    for (let i = 0; i < l.steps.length; i++) {
+      const s = l.steps[i];
+      if (Math.abs(s.y - cam.y) > cam.view * 1.1) continue;
+      const since = t - s.at;
+      const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
+      if (out <= 0 || (since > BREAKS && s.strong && look.hits.includes("break"))) continue;
+      const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1;
+      const dip = dipOf(s, since);
+      blocks.push({ kind: look.step, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: 1, tilt: s.tilt, c: colorOf(s), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: true, words: !!s.word && BOARDS.has(look.step), small: false, n: i });
+    }
+  if (e) endingBlocks(e, colors, t, 1, seed).forEach((b, n) => blocks.push({ kind: look.step === "band" || look.step === "guitar" ? "drum" : look.step, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
+
+  const rails: Rail3[] = [];
+  const fade = e ? 1 - smooth((t - e.from) / 0.5) : 1;
+  for (const r of l.rails) {
+    if (t <= r.from - AHEAD || t >= r.to + 3) continue;
+    const here = r.k(t);
+    const first = Math.abs(Math.round(r.from * 7 + seed));
+    r.parts.forEach((p, part) => {
+      const out = fade * smooth((t - (r.time(p.a) - AHEAD + 0.4)) / 0.5);
+      if (out <= 0.01) return;
+      const lit = (k: number) => {
+        const gone = (here - k) * r.length;
+        return Math.min(1, (gone >= 0 ? 0.25 + 0.75 * Math.exp(-gone / 1.1) : Math.exp(gone / 0.22) * 0.9) * (0.5 + 0.5 * strength));
+      };
+      rails.push({ rail: r, part, out, c: colors[(first + part) % colors.length], lit });
+    });
+  }
+
+  const power = clamp(look.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5) * (look.hits.includes("light") ? 1 : 0.18);
+  const lights: Light3[] = [];
+  for (let i = cur; i >= 0 && t - l.steps[i].at < 1.2; i--) {
+    const s = l.steps[i];
+    const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p) * power;
+    if (q > 0.01) lights.push({ x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
+  }
+  if (e) for (const b of e.beats) if (t >= b.at && t - b.at < 1.5) lights.push({ x: 0, y: e.y, z: 1, c: colors[0], power: 1.2 * Math.exp(-(t - b.at) * 3.4) * (0.4 + 0.6 * b.p) * power, reach: 11 });
+  const sinceDrop = look.burst && l.drop != null && t >= l.drop ? t - l.drop : -1;
+  const flood = sinceDrop >= 0 ? Math.exp(-sinceDrop * 1.15) : 0;
+  if (flood > 0.02)
+    for (const [x, y, k] of [[-2.4, 3, 1], [2.4, -2.6, 2], [0, 0.4, 0]]) lights.push({ x: cam.x + x, y: cam.y + y, z: 1.6, c: colors[k % colors.length], power: 2 * flood, reach: 13 });
+  lights.sort((a, b) => b.power - a.power);
+
+  const at = ballAt(l, t);
+  const gone = sinceDrop >= 0 && sinceDrop < REBORN;
+  const size = gone ? smooth((sinceDrop - 0.1) / (REBORN - 0.1)) : 1;
+  let ball: Frame3["ball"] = null;
+  if (at && size > 0.02) {
+    const asset = look.ball === "photo" && look.photo ? env.assets[look.photo] : undefined;
+    const pic = asset ? env.getFrame(clip, asset, 0) : null;
+    ball = {
+      x: at.x,
+      y: at.y,
+      r: l.r * size,
+      flat: at.since < 0.15 ? SOFT[look.ball] * (0.5 + 0.5 * at.p) * Math.sin((1 - at.since / 0.15) * Math.PI * 0.5) : 0,
+      hot: at.since < 1 ? Math.exp(-at.since * 6) * (0.4 + 0.6 * at.p) : 0,
+      roll: at.x / l.r,
+      tumble: 0.6 + (t - l.start) * 1.5,
+      swing: Math.sin(t * 1.9) * 0.5,
+      kind: look.ball,
+      photo: pic ? (pic.image as CanvasImageSource) : null,
+      photoKey: `${look.photo}${look.ballColors}`,
+    };
+  }
+  // Where the ball just was, but no further than its last two landings.
+  const trail: Frame3["trail"] = [];
+  const long = 0.32 * clamp(look.trail, 0, 1.5);
+  if (long > 0.03 && ball && !gone) {
+    const from = Math.max(l.start, t - long, cur > 0 ? l.steps[cur - 1].at : l.start, sinceDrop >= 0 ? l.drop! + REBORN : 0);
+    const n = Math.max(2, Math.round((t - from) / 0.014));
+    for (let i = 0; i <= n; i++) {
+      const p = ballAt(l, lerp(from, t, i / n));
+      if (p) trail.push({ x: p.x, y: p.y, a: 1 });
+    }
+  }
+  const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
+  const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
+  return { W, H, look, colors, wall, view, cam, t: t - l.start, level, blocks, rails, lights, ball, trail, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+}
+/** Steps with a flat front, where words can be written. */
+const BOARDS = new Set<StepsKind>(["glass", "chrome", "rainbow", "wood"]);
+/** Walls that take another colour at the big moment. */
+const COLOURED = new Set<BeatStepsLook["wall"]>(["color", "hearts", "grid"]);
+
+/** The song's words on a step of the 3D scene, or hanging under one without a front. */
+function solidWords(ctx: Ctx, base: Eye, kind: StepsKind, s: Step, c: Rgb, lit: number, a: number) {
+  if (a < 0.02) return;
+  const on = BOARDS.has(kind);
+  const eye = leaning(base, s.x, s.y, s.tilt);
+  const wide = on ? s.len : Math.max(s.len, 1.5);
+  const high = on ? s.h : lines(s.word!).length > 1 ? WORD_H * 1.35 : WORD_H;
+  const top = on ? s.y + s.h / 2 : s.y - s.h / 2 - 0.4;
+  const z = on ? 0.44 : 0.5;
+  const at = (k: number, y: number) => eye.px(s.x + (k * wide) / 2, y, z);
+  stepWords(ctx, [at(-1, top), at(1, top), at(1, top - high), at(-1, top - high)], s.word!, 0.45 + 0.55 * lit, a, on ? WHITE : mix(c, WHITE, 0.6 + 0.4 * lit), c);
+}
+
+/** What is bright shines over its edges: a small copy of the picture, dark parts taken out, laid over it. */
+function bloom(target: Surface, env: RenderEnv, strength: number) {
+  if (strength < 0.05) return;
+  const { ctx, width: W, height: H } = target;
+  const [w, h] = [Math.max(8, Math.round(W / 9)), Math.max(8, Math.round(H / 9))];
+  const small = sideSurface(env.pool, env.factory, w, h);
+  small.ctx.drawImage(target.canvas, 0, 0, w, h);
+  small.ctx.globalCompositeOperation = "multiply";
+  small.ctx.drawImage(small.canvas, 0, 0);
+  small.ctx.drawImage(small.canvas, 0, 0);
+  small.ctx.drawImage(small.canvas, 0, 0);
+  small.ctx.globalCompositeOperation = "source-over";
+  const less = sideSurface(env.pool, env.factory, Math.max(4, w >> 2), Math.max(4, h >> 2));
+  less.ctx.drawImage(small.canvas, 0, 0, less.width, less.height);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = Math.min(1, 0.26 * strength);
+  ctx.drawImage(small.canvas, 0, 0, W, H);
+  ctx.globalAlpha = Math.min(1, 0.34 * strength);
+  ctx.drawImage(less.canvas, 0, 0, W, H);
+  ctx.restore();
+}
+
+/** Music notes that fly off a step when it is hit. */
+function flyingNotes(ctx: Ctx, eye: Eye, s: Step, since: number, c: Rgb, seed: number, power: number) {
+  const n = s.p > 0.7 ? 3 : s.p > 0.35 ? 2 : 1;
+  const before = ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation = "source-over";
+  for (let i = 0; i < n; i++) {
+    const r = (k: number) => rnd(seed + Math.round(s.at * 983), 90 + k, i);
+    const life = 0.95 + 0.6 * r(1);
+    const q = since / life;
+    if (q >= 1 || q < 0) continue;
+    const go = 1 - (1 - q) ** 2;
+    const [x, y] = eye.px(s.x + (r(2) - 0.5) * s.len + (r(3) - 0.5) * 1.9 * go + 0.14 * Math.sin(q * 7 + i * 2), s.y + 0.35 + (1 + 1.1 * r(4)) * go, 0.7);
+    const size = eye.unit * (0.15 + 0.1 * r(5)) * smooth(Math.min(1, since / 0.12)) * (0.7 + 0.3 * power);
+    const a = Math.min(1, (1 - q) * 2.2);
+    const two = r(6) > 0.5;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(0.3 * Math.sin(q * 6 + i) - 0.1);
+    const draw = (fill: string, off: number, grow: number) => {
+      ctx.fillStyle = ctx.strokeStyle = fill;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.lineWidth = size * 0.2 + grow;
+      const heads = two ? [-0.55, 0.65] : [0];
+      ctx.beginPath();
+      for (const hx of heads) {
+        ctx.moveTo((hx + 0.36) * size + off, off);
+        ctx.lineTo((hx + 0.36) * size + off, -1.75 * size + off);
+      }
+      if (two) ctx.lineTo((heads[0] + 0.36) * size + off, -1.55 * size + off);
+      else ctx.quadraticCurveTo(0.5 * size + off, -1.1 * size + off, 0.95 * size + off, -0.95 * size + off);
+      ctx.stroke();
+      for (const hx of heads) {
+        ctx.beginPath();
+        ctx.ellipse(hx * size + off, off, size * 0.42 + grow / 2, size * 0.31 + grow / 2, -0.35, 0, TAU);
+        ctx.fill();
+      }
+    };
+    draw(css(BLACK, 0.35 * a), size * 0.09, 0);
+    draw(css(mix(c, WHITE, 0.55), a), 0, 0);
+    ctx.restore();
+  }
+  ctx.globalCompositeOperation = before;
+}
+
+/** Snow, petals and the like, near and far, falling through the picture. They stay where they are while the camera moves past. */
+function drawMood(ctx: Ctx, eye: Eye, mood: NonNullable<BeatStepsLook["mood"]>, cam: { x: number; y: number }, t: number, colors: Rgb[], seed: number, much: number) {
+  const { W, H, unit: u } = eye;
+  const kind = { none: [0, 0, 0], snow: [150, 0.9, 0.035], petals: [64, 1, 0.16], dust: [110, -0.12, 0.034], confetti: [120, 1.7, 0.105], rain: [170, 11, 0.02], bubbles: [42, -0.8, 0.19] }[mood];
+  const [n, fall, size] = kind;
+  ctx.save();
+  ctx.globalCompositeOperation = mood === "dust" || mood === "rain" || mood === "bubbles" ? "lighter" : "source-over";
+  ctx.lineCap = "round";
+  const count = Math.round(n * (0.5 + 0.5 * much));
+  for (let i = 0; i < count; i++) {
+    const r = (k: number) => rnd(seed, 200 + k, i);
+    // Near ones are bigger, faster and fewer.
+    const near = 0.55 + 1.7 * r(1) ** 3;
+    const span = H * 1.2;
+    const y0 = r(2) * span + (cam.y + fall * t * (0.8 + 0.4 * r(3))) * u * near;
+    const y = (((y0 % span) + span) % span) - H * 0.1;
+    const sway = mood === "rain" ? 0 : (0.25 + 0.3 * r(4)) * Math.sin(t * (0.6 + r(5)) + i);
+    const wide = W * 1.2;
+    const x = (((r(6) * wide + (sway - cam.x) * u * near) % wide) + wide) % wide - W * 0.1;
+    const s = Math.max(0.8, size * u * near * (0.7 + 0.6 * r(7)));
+    const soft = near > 1.5 ? 0.5 : 0.9;
+    if (mood === "snow" || mood === "dust") {
+      const a = mood === "snow" ? soft : 0.3 + 0.7 * Math.sin(t * (1 + r(8)) + i) ** 2;
+      const c: Rgb = mood === "snow" ? WHITE : [255, 214, 130];
+      if (mood === "dust") {
+        ctx.fillStyle = css([255, 170, 60], 0.22 * a);
+        ctx.beginPath();
+        ctx.arc(x, y, s * 2.6, 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = css(c, a);
+      ctx.beginPath();
+      ctx.arc(x, y, s, 0, TAU);
+      ctx.fill();
+    } else if (mood === "rain") {
+      ctx.strokeStyle = css([190, 215, 255], 0.5 * soft);
+      ctx.lineWidth = s;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - u * 0.03, y + u * 0.42 * near);
+      ctx.stroke();
+    } else if (mood === "bubbles") {
+      ctx.strokeStyle = css(mix(WHITE, colors[i % colors.length], 0.35), 0.72);
+      ctx.lineWidth = Math.max(0.8, s * 0.09);
+      ctx.beginPath();
+      ctx.arc(x, y, s, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.72, Math.PI * 1.08, Math.PI * 1.42);
+      ctx.stroke();
+    } else {
+      // Petals and paper turn as they fall.
+      const turn = t * (1.2 + 2 * r(8)) + r(9) * TAU;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(turn * 0.7);
+      ctx.scale(1, 0.25 + 0.75 * Math.abs(Math.cos(turn)));
+      if (mood === "petals") {
+        ctx.fillStyle = css(mix([255, 150, 185], [255, 214, 226], r(10)), soft);
+        ctx.beginPath();
+        ctx.moveTo(-s, 0);
+        ctx.quadraticCurveTo(-s * 0.2, -s * 0.95, s, -s * 0.1);
+        ctx.quadraticCurveTo(-s * 0.1, s * 0.75, -s, 0);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = css(mix(colors[i % colors.length], WHITE, 0.15), soft);
+        ctx.fillRect(-s * 0.7, -s * 0.4, s * 1.4, s * 0.8);
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, clip: Clip, t: number, env: RenderEnv) {
+  const world = asked.style === "3d" ? steps3D() : null;
   const { ctx, width: W, height: H } = target;
   const l = scene.layout;
   const seed = hashString(`${clip.gen?.seed ?? clip.id}-look`);
-  const cam = cameraAt(l, t);
-  const eye = eyeAt(cam, W, H);
-  const u = eye.unit;
+  const cam = world && asked.camera === "close" ? closeUp(l, t) : cameraAt(l, t);
+  const seen = view3(cam, asked.camera ?? "tilt", t - l.start, l.ending ? smooth((t - l.ending.from) / Math.max(0.6, l.ending.done - l.ending.from)) : 0);
   const level = scene.level(t);
-  const power = clamp(look.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5);
+  const power = clamp(asked.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5);
   const much = env.quality === "export" ? 1 : 0.6;
-  const colors: Rgb[] = (look.colors.length ? look.colors : ["#8a6bff"]).map(rgb);
-  const [ballA, ballB, ballC] = look.ballColors.map(rgb);
+  const colors: Rgb[] = (asked.colors.length ? asked.colors : ["#8a6bff"]).map(rgb);
+  const [ballA, ballB, ballC] = asked.ballColors.map(rgb);
   const ball = ballAt(l, t);
   const has = (k: BeatStepsLook["hits"][number]) => power > 0.01 && look.hits.includes(k);
   const cur = lastStepAt(l, t);
+  const picture = world?.draw(solidFrame(scene, asked, clip, t, env, W, H, seen, cam, level, colors, seed, cur)) ?? null;
+  // Without 3D (or on a phone that can't) everything is drawn flat.
+  const look = picture ? asked : flatLook(asked);
+  const eye = picture ? eyeOf(seen, cam.view, W, H) : eyeAt(cam, W, H);
+  const u = eye.unit;
   // Steps hit in the last seconds: what their hits set off is still there.
   const recent: Step[] = [];
   for (let i = cur; i >= 0 && t - l.steps[i].at < 1.7; i--) recent.push(l.steps[i]);
@@ -756,13 +1064,24 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
     x.a *= closing;
   }
   const dim = clamp(look.bright, 0, 1) * (look.wall === "video" ? 0.9 : look.wall === "color" ? 1.1 : 0.62) * (0.94 + 0.12 * level);
-  drawWall(target, env, eye, look, cam, lights, mix(BLACK, wallC, dim), t, level, seed);
+  if (!picture || look.wall === "sky" || look.wall === "video") drawWall(target, env, eye, look, cam, lights, mix(BLACK, wallC, dim), t, level, seed);
+  if (picture) {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(picture, 0, 0, W, H);
+    bloom(target, env, clamp(look.glow, 0, 1.5));
+    // Darker towards the edges, so the eye stays with the ball.
+    const v = ctx.createRadialGradient(W / 2, H * 0.44, H * 0.22, W / 2, H * 0.46, H * 0.68);
+    v.addColorStop(0, "rgba(4,3,14,0)");
+    v.addColorStop(1, `rgba(4,3,14,${look.bright > 0.6 ? 0.3 : 0.5})`);
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+  }
 
   /* On the wall */
   ctx.globalCompositeOperation = "lighter";
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  if (look.ball === "disco" && ball) discoSpots(ctx, eye, ball.x, ball.y, t, ballC, 0.34 * (0.5 + 0.6 * level) * closing * look.ballGlow, seed);
+  if ((look.ball === "disco" || look.ball === "gold") && ball) discoSpots(ctx, eye, ball.x, ball.y, t, ballC, 0.34 * (0.5 + 0.6 * level) * closing * look.ballGlow, seed);
   if (has("waves"))
     for (const s of recent) {
       if (!s.bass && s.p < 0.5) continue;
@@ -773,7 +1092,7 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
   ctx.globalCompositeOperation = "source-over";
   // A song that ends softly: the rail goes as the steps become the shape.
   const rails = opening * closing * (e ? 1 - smooth((t - e.from) / 0.5) : 1);
-  if (rails > 0.01) for (const r of l.rails) if (t > r.from - AHEAD && t < r.to + 3) drawRail(ctx, eye, r, t, l, level, colors, seed, rails);
+  if (rails > 0.01 && !picture) for (const r of l.rails) if (t > r.from - AHEAD && t < r.to + 3) drawRail(ctx, eye, r, t, l, level, colors, seed, rails);
   const glowBy = clamp(look.glow, 0, 1.5);
   if (!e || t < e.from + 0.5) {
     for (let i = 0; i < l.steps.length; i++) {
@@ -782,19 +1101,21 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
       const since = t - s.at;
       const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
       if (out <= 0) continue;
-      if (since > 0.03 && s.strong && has("break")) {
+      if (since > BREAKS && s.strong && has("break")) {
         if (since < 1.3) shards(ctx, eye, s, since, colorOf(s), seed + i, much);
+        continue;
+      }
+      if (picture) {
+        if (s.word) solidWords(ctx, eye, look.step, s, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1));
         continue;
       }
       // Pieces of the last shape take over from here.
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) * (i === l.steps.length - 1 ? 1 : 0.8) : 1;
-      const soon = since < 0 ? 0.16 * smooth(1 + since / 0.3) : 0;
-      const lit = since >= 0 ? (0.62 + 0.38 * s.p) * Math.exp(-since / FADE) + STAYS : soon;
-      const dip = since >= 0 ? -0.13 * (0.5 + s.p) * Math.sin(since * 20) * Math.exp(-since * 8) : 0;
-      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, len: s.len * out, h: s.h, d: 1 * out, c: colorOf(s), lit: Math.min(1, lit * (0.55 + 0.45 * glowBy)), a: out * going * opening * closing, word: s.word, tilt: s.tilt, pins: true, since, seed: seed + i }, glowBy);
+      const dip = dipOf(s, since);
+      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, len: s.len * out, h: s.h, d: 1 * out, c: colorOf(s), lit: glowOf(l, i, t, glowBy), a: out * going * opening * closing, word: s.word, tilt: s.tilt, pins: true, since, seed: seed + i }, glowBy);
     }
   }
-  if (e) drawEnding(ctx, eye, e, look, colors, t, glowBy, closing, seed);
+  if (e && !picture) for (const b of endingBlocks(e, colors, t, closing, seed)) drawBlock(ctx, eye, look.step, b, glowBy);
 
   /* Colour powder, behind the ball */
   if (has("powder")) for (const s of recent) if (s.p > 0.3) powder(ctx, eye, env.factory, s, t - s.at, colors, seed, power, much);
@@ -802,7 +1123,7 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
   /* The ball */
   const gone = sinceDrop >= 0 && sinceDrop < REBORN;
   const size = gone ? smooth((sinceDrop - 0.1) / (REBORN - 0.1)) : 1;
-  if (ball && size > 0.02) {
+  if (ball && size > 0.02 && !picture) {
     const d = -WALL + 0.1;
     const [sx, sy] = eye.px(ball.x + SHADE[0] * d, ball.y + SHADE[1] * d, WALL);
     ctx.globalCompositeOperation = "source-over";
@@ -822,6 +1143,7 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
     const at = t >= b.at && t - b.at < 1.1 && b.at < l.end - 0.5 ? ballAt(l, b.at) : null;
     if (at) sparks(ctx, eye, at.x, at.y - l.r, t - b.at, Math.round(40 * power * much * b.p), 2.2, 1.7, [WHITE, ...colors], seed + Math.round(b.at * 991));
   }
+  if (has("notes")) for (const s of recent) flyingNotes(ctx, eye, s, t - s.at, colorOf(s), seed, power);
   if (has("lightning"))
     for (const s of recent) {
       const since = t - s.at;
@@ -854,6 +1176,13 @@ function drawScene(target: Surface, scene: StepsScene, look: BeatStepsLook, clip
     waves(ctx, eye, bx, y, sinceDrop, mix(ballB, WHITE, 0.4), 6.2, 1.2 * p, 1);
     waves(ctx, eye, bx, y, sinceDrop - 0.12, colorOf(at), 5, p, 1);
     sparks(ctx, eye, bx, y, sinceDrop, Math.round(330 * Math.min(1.2, p) * much), 4.6, Math.PI, [WHITE, ballB, ballC, ...colors], seed + 5, 1.8);
+  }
+  if (look.mood && look.mood !== "none") drawMood(ctx, eye, look.mood, cam, t - l.start, colors, seed, much);
+  const dark = 1 - Math.min(opening, closing);
+  if (picture && dark > 0.003) {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = css(BLACK, dark);
+    ctx.fillRect(0, 0, W, H);
   }
   resetCtx(ctx);
 }
@@ -1135,7 +1464,7 @@ function drawBall(target: Surface, scene: StepsScene, look: BeatStepsLook & obje
   ctx.globalCompositeOperation = "source-over";
   ctx.save();
   // It flattens on the step and stretches a little when it is fast.
-  const soft = { swirl: 0.1, lightning: 0.15, fire: 0.16, ice: 0.04, disco: 0.04, photo: 0.05 }[look.ball];
+  const soft = SOFT[look.ball];
   const flat = ball.since < 0.15 ? soft * (0.5 + 0.5 * ball.p) * Math.sin((1 - ball.since / 0.15) * Math.PI * 0.5) : 0;
   const speed = Math.hypot(ball.vx, ball.vy);
   const long = flat || ball.rail ? 0 : clamp((speed - 4) / 90, 0, 0.09);
@@ -1198,9 +1527,8 @@ function drawBall(target: Surface, scene: StepsScene, look: BeatStepsLook & obje
 }
 
 /** All the steps fly together into the shape, which then lights up on every beat. */
-function drawEnding(ctx: Ctx, eye: Eye, e: Ending, look: BeatStepsLook, colors: Rgb[], t: number, glowBy: number, closing: number, seed: number) {
+function endingBlocks(e: Ending, colors: Rgb[], t: number, closing: number, seed: number): Block[] {
   const fly = (e.done - e.from) * 0.5;
-  const kind: StepsKind = look.step;
   const beat = (k: number) => {
     let v = 0;
     for (const b of e.beats) {
@@ -1217,14 +1545,13 @@ function drawEnding(ctx: Ctx, eye: Eye, e: Ending, look: BeatStepsLook, colors: 
     const i = Math.min(n - 2, Math.floor(q));
     return mix(colors[i], colors[i + 1], q - i);
   };
-  for (let i = 0; i < e.pieces.length; i++) {
-    const p = e.pieces[i];
+  return e.pieces.map((p, i) => {
     const k = smooth((t - p.go) / fly);
     const side = Math.sin(k * Math.PI) * (rnd(seed, 81, i) - 0.5) * 2.6;
     const c = mix(colors[p.color % colors.length], shade(p.k), k);
     // It comes to its place with a flash.
     const land = t - p.go - fly;
     const lit = clamp(0.3 * k + (land >= 0 ? 0.6 * Math.exp(-land * 4) : 0) + 0.75 * beat(p.k), 0, 1);
-    drawBlock(ctx, eye, kind, { x: lerp(p.sx, p.x, k) + side, y: lerp(p.sy, p.y, k) + Math.sin(k * Math.PI) * 0.5, len: lerp(p.slen, p.len, k), h: lerp(0.24, p.h, k), d: lerp(1, 0.42, Math.min(1, k * 1.6)), c, lit, a: closing, since: -1, seed: seed + i }, glowBy);
-  }
+    return { x: lerp(p.sx, p.x, k) + side, y: lerp(p.sy, p.y, k) + Math.sin(k * Math.PI) * 0.5, len: lerp(p.slen, p.len, k), h: lerp(0.24, p.h, k), d: lerp(1, 0.42, Math.min(1, k * 1.6)), c, lit, a: closing, since: -1, seed: seed + i };
+  });
 }

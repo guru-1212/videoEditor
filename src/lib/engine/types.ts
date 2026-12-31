@@ -326,12 +326,18 @@ export interface FxSpec {
 
 /* "Beat Steps" reels ------------------------------------------------- */
 
-export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo";
-export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal";
+export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl";
+/** "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
+export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band";
 /** What a hit does. "light": it lights up the wall. */
-export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder";
+export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder" | "notes";
 /** What is behind the ball. "video": the reel's own video or photo, kept faint. */
-export type StepsWall = "plain" | "brick" | "color" | "sky" | "video";
+export type StepsWall = "plain" | "brick" | "color" | "sky" | "video" | "curtain" | "grid" | "hearts" | "wood";
+/** What the ball rolls on where nothing is played. */
+export type StepsRail = "ladder" | "pipe";
+export type StepsCamera = "front" | "tilt" | "swing" | "close";
+/** What falls through the picture all the time. */
+export type StepsMood = "none" | "snow" | "petals" | "dust" | "confetti" | "rain" | "bubbles";
 /** What the steps turn into at the end. */
 export type StepsEnding = "heart" | "name" | "logo" | "note" | "star" | "none";
 
@@ -342,6 +348,15 @@ export type StepsWay = "mix" | "zigzag" | "stairs";
 
 /** How a "Beat Steps" reel looks. */
 export interface BeatStepsLook {
+  /** "3d": a real 3D scene with light and shadows. Missing = "glow", drawn flat (reels made before 1.0.64). */
+  style?: "3d" | "glow";
+  /** 3D only. Missing = "tilt". */
+  camera?: StepsCamera;
+  /** 3D only. Missing = "ladder". */
+  rail?: StepsRail;
+  mood?: StepsMood;
+  /** 3D only: windows, lamps and the like on the wall. */
+  decor?: boolean;
   ball: StepsBall;
   /** Base, pattern, second pattern (photo ball: the ring is the second). */
   ballColors: [string, string, string];

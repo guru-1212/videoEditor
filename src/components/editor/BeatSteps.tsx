@@ -3,21 +3,23 @@
 import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2, Volume2, VolumeX } from "lucide-react";
 import { current } from "immer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { browserFactory, PreviewMedia, wrapCanvas } from "@/lib/client/preview";
+import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
+import { load3D } from "@/lib/client/steps-3d";
 import { logoToGrid, nameToGrid } from "@/lib/client/steps-grid";
+import { BALLS, CAMERAS, type Choice, ENDS, HITS, KINDS, MOODS, RAILS, type Shot, shotOf, WALLS } from "@/lib/client/steps-shots";
+import { takePicture } from "@/lib/client/steps-tiles";
 import { whenReady } from "@/lib/client/talk-media";
 import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
 import { useEditor } from "@/lib/editor/store";
-import { layVideo, newSteps, previewSteps, sampleClips, sampleSong, songOf, STEP_COLORS, STEP_LOOKS, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { endingTime } from "@/lib/engine/beat-steps-path";
-import { NAME_MAX, nameGrid } from "@/lib/engine/beat-steps-shapes";
-import { SurfacePool } from "@/lib/engine/canvas";
+import { flatLook } from "@/lib/engine/beat-steps-3d";
+import { NAME_MAX } from "@/lib/engine/beat-steps-shapes";
 import { renderFrame } from "@/lib/engine/compositor";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
-import { defaultTracks } from "@/lib/engine/project";
-import { ASPECT_RATIOS, type AspectRatio, type BeatStepsLook, type Project, type ReelLength, type StepsBall, type StepsEnding, type StepsHitFx, type StepsKind, type StepsOn, type StepsWay, type StepsWall } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type BeatStepsLook, type Project, type ReelLength, type StepsOn, type StepsWay } from "@/lib/engine/types";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS } from "./LeftPanel";
@@ -32,9 +34,6 @@ const percent = (v: number) => `${Math.round(v * 100)}%`;
 /* Little pictures of the choices                                      */
 /* ------------------------------------------------------------------ */
 
-type Shot = { look: Partial<BeatStepsLook>; /** Seconds into the sample song. */ at: number; /** The square cut out of the picture: its width (1 = all) and where its middle is. */ zoom: number; y: number; x?: number; rest?: "bare" };
-
-const SAMPLE = 12;
 /** Drawn one after the other, so a phone doesn't stop for them. */
 const queue: (() => void)[] = [];
 let working = false;
@@ -46,28 +45,14 @@ function next() {
   setTimeout(next, 0);
 }
 const pictures = new Map<string, string>();
-let pool: SurfacePool | null = null;
 
-function takePicture(shot: Shot): string {
-  const [W, H] = [270, 480];
-  pool ??= new SurfacePool(browserFactory, W, H);
-  pool.resize(W, H);
-  const s = browserFactory(W, H);
-  const look = { ...newSteps().look, words: false, ...shot.look };
-  const project = { tracks: defaultTracks(), clips: sampleClips(look, sampleSong(SAMPLE), SAMPLE), settings: { aspectRatio: "9:16" as AspectRatio, fps: 30, background: "#000000", safeZones: false } } as Project;
-  renderFrame(s, project, shot.at, { pool, factory: browserFactory, assets: {}, quality: "preview", getFrame: () => null });
-  const size = Math.round(W * shot.zoom);
-  const out = browserFactory(160, 160);
-  out.ctx.drawImage(s.canvas, (W - size) * (shot.x ?? 0.5), Math.max(0, Math.min(H - size, H * shot.y - size / 2)), size, size, 0, 0, 160, 160);
-  return (out.canvas as HTMLCanvasElement).toDataURL("image/jpeg", 0.86);
-}
-
-function useShot(shot: Shot): string | undefined {
-  const key = JSON.stringify(shot);
+/** A flat picture, drawn here (`null`: there is a ready one). */
+function useShot(shot: Shot | null): string | undefined {
+  const key = shot && JSON.stringify(shot);
   const [, drawn] = useState(0);
   useEffect(() => {
     let here = true;
-    if (pictures.has(key)) return;
+    if (!key || pictures.has(key)) return;
     void (document.fonts?.load(STEPS_FONT) ?? Promise.resolve([])).catch(() => []).then(() => {
       queue.push(() => {
         if (!here) return;
@@ -78,11 +63,14 @@ function useShot(shot: Shot): string | undefined {
     });
     return () => void (here = false);
   }, [key]);
-  return pictures.get(key);
+  return key ? pictures.get(key) : undefined;
 }
 
-function Tile({ id, name, shot, on, onClick, multi, children }: { id: string; name: string; shot: Shot; on: boolean; onClick: () => void; multi?: boolean; children?: React.ReactNode }) {
-  const url = useShot(shot);
+function Tile({ id, name, solid, logo, on, onClick, multi, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; children?: React.ReactNode }) {
+  // The user's own logo is always drawn here.
+  const own = !solid || (id === "end-logo" && !!logo);
+  const drawn = useShot(own ? shotOf("glow", id, logo) : null);
+  const url = own ? drawn : `/steps/${id}.jpg`;
   return (
     <button
       type="button"
@@ -109,46 +97,6 @@ const Grid = ({ label, children }: { label: string; children: React.ReactNode })
   </div>
 );
 
-const HIT = 0.6 * 9;
-const BALLS: { id: StepsBall; name: string }[] = [
-  { id: "swirl", name: "Swirl glass" },
-  { id: "lightning", name: "Lightning" },
-  { id: "fire", name: "Fire" },
-  { id: "ice", name: "Ice" },
-  { id: "disco", name: "Gold disco" },
-  { id: "photo", name: "Photo or logo" },
-];
-const KINDS: { id: StepsKind; name: string }[] = [
-  { id: "glass", name: "Glass" },
-  { id: "neon", name: "Neon" },
-  { id: "piano", name: "Piano keys" },
-  { id: "disc", name: "Light circles" },
-  { id: "laser", name: "Laser lines" },
-  { id: "crystal", name: "Crystals" },
-];
-const HITS: { id: StepsHitFx; name: string }[] = [
-  { id: "light", name: "Light on the wall" },
-  { id: "sparks", name: "Sparks" },
-  { id: "waves", name: "Light waves" },
-  { id: "break", name: "Step breaks" },
-  { id: "lightning", name: "Lightning" },
-  { id: "powder", name: "Colour powder" },
-];
-const WALLS: { id: StepsWall; name: string; color?: string }[] = [
-  { id: "plain", name: "Dark wall", color: "#8088cc" },
-  { id: "brick", name: "Dark brick", color: "#8f93b0" },
-  { id: "color", name: "Coloured wall", color: "#3a2a8a" },
-  { id: "sky", name: "Night sky", color: "#3a3f9a" },
-  { id: "video", name: "My video, faint" },
-];
-const ENDS: { id: StepsEnding; name: string }[] = [
-  { id: "heart", name: "Heart" },
-  { id: "name", name: "Name" },
-  { id: "logo", name: "My logo" },
-  { id: "note", name: "Music note" },
-  { id: "star", name: "Star" },
-  { id: "none", name: "No shape" },
-];
 const ONS: { value: StepsOn; label: string; title: string }[] = [
   { value: "auto", label: "Auto", title: "Every beat, and every note you clearly hear, also the fast ones" },
   { value: "all", label: "All", title: "Everything, also the very soft sounds" },
@@ -167,7 +115,7 @@ const WAYS: { value: StepsWay; label: string; title: string }[] = [
 /* ------------------------------------------------------------------ */
 
 type Moment = "start" | "drop" | "end";
-type Tab = "ball" | "steps" | "hits" | "wall" | "end";
+type Tab = "ball" | "steps" | "hits" | "wall" | "scene" | "end";
 
 function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
@@ -219,8 +167,12 @@ function PickPicture({ label, busy, onPick, id }: { label: string; busy?: boolea
 }
 
 /** Everything about the look: in the setup, and in the ball's own panel on the timeline. `onShow`: play that moment. */
-export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onShow?: (m: Moment) => void }) {
+export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook; onShow?: (m: Moment) => void }) {
   const [tab, setTab] = useState<Tab>("ball");
+  const solid = asked.style === "3d";
+  // What exists only in 3D shows as its flat twin.
+  const look = solid ? asked : flatLook(asked);
+  const some = <T extends string>(list: Choice<T>[]) => list.filter((c) => solid || !c.solid);
   const [busy, setBusy] = useState(false);
   const start = () => S().begin();
   const end = () => S().commit();
@@ -250,12 +202,19 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
       setBusy(false);
     }
   };
-  const wallShot = (w: (typeof WALLS)[number]): Shot => ({ look: { wall: w.id === "video" ? "plain" : w.id, ...(w.color && { wallColor: w.color }), hits: ["light"], ...(w.id === "color" && { bright: 0.6 }) }, at: HIT + 0.08, zoom: 1, y: 0.38 });
-
   return (
     <div className="space-y-4" data-steps-look>
+      <Segmented<"3d" | "glow">
+        className="w-full [&>button]:h-9"
+        value={solid ? "3d" : "glow"}
+        onChange={(style) => put({ style })}
+        options={[
+          { value: "3d", label: "Real 3D", title: "Real light, shadows and shiny metal" },
+          { value: "glow", label: "Flat glow", title: "Drawn flat: lighter for an older phone" },
+        ]}
+      />
       <Segmented<Tab>
-        className="w-full [&>button]:h-10"
+        className="w-full [&>button]:h-10 [&>button]:px-1"
         value={tab}
         onChange={setTab}
         options={[
@@ -263,19 +222,20 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
           { value: "steps", label: "Steps" },
           { value: "hits", label: "Hits" },
           { value: "wall", label: "Wall" },
+          { value: "scene", label: "Scene" },
           { value: "end", label: "End" },
         ]}
       />
       {tab === "ball" && (
         <div className="space-y-4" data-steps-tab="ball">
           <Grid label="Ball">
-            {BALLS.map((b) => (
+            {some(BALLS).map((b) => (
               <Tile
                 key={b.id}
                 id={`ball-${b.id}`}
                 name={b.name}
                 on={look.ball === b.id}
-                shot={{ look: { ball: b.id, ballColors: BALL_COLORS[b.id], hits: [] }, at: HIT + 0.17, zoom: 0.42, y: 0.265, x: 0.56 }}
+                solid={solid}
                 onClick={() => look.ball !== b.id && put({ ball: b.id, ballColors: BALL_COLORS[b.id] })}
               >
                 {b.id === "photo" && !photo && <Camera size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
@@ -284,7 +244,7 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
           </Grid>
           {look.ball === "photo" && <PickPicture id="photo" busy={busy} label={photo ? "Another photo or logo" : "Choose a photo or logo"} onPick={(f) => void photoBall(f)} />}
           <div className="flex gap-3">
-            {(look.ball === "photo" ? ["Behind it", "Ring"] : ["Ball", "Pattern", "Pattern 2"]).map((label, i) => (
+            {(look.ball === "photo" ? ["Behind it", "Ring"] : ["chrome", "gold", "pearl", "bubble"].includes(look.ball) ? ["Ball", "Its light"] : ["Ball", "Pattern", "Pattern 2"]).map((label, i) => (
               <Color key={label} label={label} value={look.ballColors[i]} onChange={(v) => set((l) => void (l.ballColors[i] = v))} />
             ))}
           </div>
@@ -299,10 +259,20 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
             <Segmented<StepsWay> className="w-full [&>button]:h-9" value={look.way ?? "mix"} onChange={(way) => put({ way })} options={WAYS} />
           </Field>
           <Grid label="Steps">
-            {KINDS.map((k) => (
-              <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} shot={{ look: { step: k.id, hits: ["light"], words: k.id === "glass" }, at: HIT + 0.12, zoom: 0.94, y: 0.4 }} onClick={() => put({ step: k.id })} />
+            {some(KINDS).map((k) => (
+              <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} solid={solid} onClick={() => put({ step: k.id })} />
             ))}
           </Grid>
+          {solid && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted">Where nothing is played, it rolls on a</p>
+              <Grid label="Rail">
+                {RAILS.map((x) => (
+                  <Tile key={x.id} id={`rail-${x.id}`} name={x.name} on={(look.rail ?? "ladder") === x.id} solid onClick={() => put({ rail: x.id })} />
+                ))}
+              </Grid>
+            </div>
+          )}
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted">Colours of the steps</p>
             <div className="flex flex-wrap gap-2">
@@ -351,14 +321,14 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
         <div className="space-y-4" data-steps-tab="hits">
           <p className="text-xs text-muted">What happens when the ball lands. Pick as many as you like.</p>
           <Grid label="When it lands">
-            {HITS.map((h) => (
+            {some(HITS).map((h) => (
               <Tile
                 key={h.id}
                 id={`hit-${h.id}`}
                 name={h.name}
                 multi
                 on={look.hits.includes(h.id)}
-                shot={{ look: { hits: [h.id] }, at: HIT + (h.id === "light" ? 0.05 : h.id === "lightning" ? 0.06 : h.id === "powder" ? 0.3 : 0.16), zoom: 0.94, y: 0.36 }}
+                solid={solid}
                 onClick={() => set((l) => void (l.hits = l.hits.includes(h.id) ? l.hits.filter((x) => x !== h.id) : [...l.hits, h.id]))}
               />
             ))}
@@ -386,14 +356,17 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
       {tab === "wall" && (
         <div className="space-y-4" data-steps-tab="wall">
           <Grid label="Wall">
-            {WALLS.map((w) => (
+            {some(WALLS).map((w) => (
               <Tile
                 key={w.id}
                 id={`wall-${w.id}`}
                 name={w.name}
                 on={look.wall === w.id}
-                shot={wallShot(w)}
-                onClick={() => look.wall !== w.id && put({ wall: w.id, ...(w.color && { wallColor: w.color }), bright: w.id === "color" ? 0.5 : w.id === "video" ? 0.35 : newSteps().look.bright })}
+                solid={solid}
+                onClick={() => {
+                  const [color, bright] = solid ? [(w as (typeof WALLS)[number]).color3, (w as (typeof WALLS)[number]).bright3] : [(w as (typeof WALLS)[number]).color, (w as (typeof WALLS)[number]).bright ?? 0.35];
+                  if (look.wall !== w.id) put({ wall: w.id, ...(color && { wallColor: color }), bright });
+                }}
               >
                 {w.id === "video" && <Play size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
               </Tile>
@@ -410,6 +383,29 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
           )}
         </div>
       )}
+      {tab === "scene" && (
+        <div className="space-y-4" data-steps-tab="scene">
+          {solid && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted">Camera</p>
+              <Grid label="Camera">
+                {CAMERAS.map((x) => (
+                  <Tile key={x.id} id={`camera-${x.id}`} name={x.name} on={(look.camera ?? "tilt") === x.id} solid onClick={() => put({ camera: x.id })} />
+                ))}
+              </Grid>
+            </div>
+          )}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted">In the air</p>
+            <Grid label="In the air">
+              {some(MOODS).map((x) => (
+                <Tile key={x.id} id={`mood-${x.id}`} name={x.name} on={(look.mood ?? "none") === x.id} solid={solid} onClick={() => put({ mood: x.id })} />
+              ))}
+            </Grid>
+          </div>
+          {solid && look.wall !== "sky" && look.wall !== "video" && <Toggle label={look.wall === "curtain" || look.wall === "grid" ? "Fairy lights on the wall" : "Windows and fairy lights on the wall"} checked={!!look.decor} onChange={(v) => put({ decor: v })} />}
+        </div>
+      )}
       {tab === "end" && (
         <div className="space-y-4" data-steps-tab="end">
           <p className="text-xs text-muted">At the end all steps fly together into a shape.</p>
@@ -420,7 +416,8 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
                 id={`end-${e.id}`}
                 name={e.name}
                 on={look.ending === e.id}
-                shot={{ look: { ending: e.id === "logo" ? (look.logoGrid ? "logo" : "note") : e.id, name: "LOVE", nameGrid: nameGrid("LOVE"), ...(e.id === "logo" && look.logoGrid && { logoGrid: look.logoGrid }), loop: false }, at: e.id === "none" ? HIT + 0.17 : SAMPLE - 0.35, zoom: 1, y: e.id === "none" ? 0.36 : 0.53 }}
+                solid={solid}
+                logo={look.logoGrid}
                 onClick={() => {
                   put({ ending: e.id });
                   onShow?.("end");
@@ -541,9 +538,9 @@ function Looks({ look, preset }: { look: BeatStepsLook; preset?: string | null }
         </Button>
       </div>
       <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1.5" role="group" aria-label="Ready looks">
-        {STEP_LOOKS.map((l) => (
+        {looksOf(look.style).map((l) => (
           <div key={l.id} className="w-[92px] shrink-0 snap-start">
-            <Tile id={`look-${l.id}`} name={l.name} on={preset === l.id} shot={{ look: l.look, at: HIT + 0.1, zoom: 0.94, y: 0.38 }} onClick={() => setSteps((s) => void ((s.look = withPreset(look, l.id)), (s.preset = l.id)))} />
+            <Tile id={`look-${l.id}`} name={l.name} on={preset === l.id} solid={look.style === "3d"} onClick={() => setSteps((s) => void ((s.look = withPreset(look, l.id)), (s.preset = l.id)))} />
           </div>
         ))}
       </div>
@@ -624,10 +621,17 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
     const { song } = ball.fx!.steps!;
     return { project: { ...p, clips }, mute: { ...p, clips: clips.filter((c) => c.type !== "audio") }, length: Math.max(1, ball.duration), drop: song.drop == null ? null : song.drop - song.from };
   }, [steps, tracks, settings, beats, analysis, lyrics, audioAssetId, style, own, assets]);
+  // The first 3D reel loads the 3D part of the app; until it is there, a wheel turns instead of a flat picture.
+  const solid = steps?.look.style === "3d";
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (solid) void load3D().then(() => setLoaded(true));
+  }, [solid]);
+  const wait = solid && !loaded;
   const live = useRef({ scene, sound });
   useEffect(() => {
-    live.current = { scene, sound };
-  }, [scene, sound]);
+    live.current = { scene: wait ? null : scene, sound };
+  }, [scene, sound, wait]);
   const clock = useRef({ t: 0 });
   useEffect(() => {
     const s = live.current.scene;
@@ -677,8 +681,8 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
   return (
     <div className="flex items-center justify-center gap-3 sm:flex-col">
       <div className="relative shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-line" style={{ width, height }}>
-        <canvas ref={canvas} className="h-full w-full" data-steps-preview={scene ? "on" : "off"} />
-        {!scene && <Loader2 size={22} className="absolute inset-0 m-auto animate-spin text-accent-2" />}
+        <canvas ref={canvas} className="h-full w-full" data-steps-preview={scene && !wait ? "on" : "off"} />
+        {(!scene || wait) && <Loader2 size={22} className="absolute inset-0 m-auto animate-spin text-accent-2" />}
       </div>
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
         <Button size="sm" variant={sound ? "primary" : "secondary"} className="h-9" icon={sound ? <Volume2 size={15} /> : <VolumeX size={15} />} aria-pressed={sound} data-steps-sound onClick={() => setSound(!sound)}>

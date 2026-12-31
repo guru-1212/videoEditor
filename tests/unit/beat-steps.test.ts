@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, STEP_LOOKS, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, looksOf, STEP_LOOKS, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { ballAt, cameraAt, endingTime, lastStepAt } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { canSpell, endingPieces, nameGrid } from "@/lib/engine/beat-steps-shapes";
@@ -378,7 +378,7 @@ describe("Beat Steps: changing it", () => {
     make(r);
     const hits = ballOf(r.project.clips).fx!.steps!.song;
     const before = structuredClone(r.project.steps!);
-    r.project.steps!.look = withPreset(r.project.steps!.look, "ice");
+    r.project.steps!.look = withPreset(r.project.steps!.look, "winter");
     r.project.steps!.title = "Wait for it";
     r.project.clips = restyleSteps(before, r.project, r.assets);
     expect(ballOf(r.project.clips).fx!.steps!.step).toBe("crystal");
@@ -410,7 +410,8 @@ describe("Beat Steps: changing it", () => {
 
   it("ready looks keep what the user wrote, chose and uploaded", () => {
     const mine: BeatStepsLook = { ...newSteps().look, ending: "name", name: "SAI", words: false, photo: "face", logoGrid: ["#"] };
-    for (const { id } of STEP_LOOKS) expect(withPreset(mine, id)).toMatchObject({ ending: "name", name: "SAI", words: false, photo: "face", logoGrid: ["#"] });
+    for (const style of ["3d", "glow"] as const)
+      for (const { id } of looksOf(style)) expect(withPreset({ ...mine, style }, id)).toMatchObject({ style, ending: "name", name: "SAI", words: false, photo: "face", logoGrid: ["#"] });
     let n = 0;
     expect(surprise(mine, () => (n = (n + 0.37) % 1))).toMatchObject({ ending: "name", name: "SAI", photo: "face" });
   });

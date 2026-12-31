@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.64",
+    title: "Beat Steps in real 3D",
+    items: [
+      {
+        id: "64-3d",
+        title: "A real 3D world for the ball",
+        what: "New Beat Steps reels are now in real 3D: light that falls on the wall, long shadows, metal that mirrors its room, and steps that stand on arms. There are 16 ready looks, such as On stage, Neon night, Sweet hearts, Cosy home and Winter night. The old look is still there as “Flat glow”, and reels you made before keep it until you change it.",
+        test: ["Home › Beat Steps, add a song and go to Look.", "Tap a few of the ready looks: the preview changes at once.", "Tap “Surprise me” for a new mix.", "Compare “Real 3D” and “Flat glow” at the top."],
+        help: "beat-steps",
+      },
+      {
+        id: "64-choices",
+        title: "Many more balls, steps, walls and cameras",
+        what: "Balls of chrome, gold, rainbow, soap bubble and pearl. Steps of chrome, rainbow metal and wood, and instruments: drums, guitars, piano keys, a xylophone, or the whole band. Walls with a stage curtain, a neon grid, hearts, bricks or wood, with windows and lamps. A ladder rail or a glowing pipe for quiet parts. The camera can be tilted, straight, swinging or close, and snow, petals, gold dust, confetti, rain or bubbles can fly through the air.",
+        test: ["In Look, open Ball, Steps, Hits, Wall and Scene.", "Steps › Whole band and Hits › Music notes, then play it.", "Scene › Swinging and Snow."],
+        help: "beat-steps",
+      },
+    ],
+  },
+  {
     version: "1.0.63",
     title: "Beat Steps: every note is hit, and a new way down",
     items: [

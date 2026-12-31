@@ -7,7 +7,7 @@
  *
  *   npm run build:mobile && node scripts/e2e-steps.mjs      (E2E_HEADED=1 to watch it)
  *
- * Makes its own 120 BPM song; STEPS_SONG=file.mp3 uses a real one. Pictures go to samples/e2e/steps-*.png.
+ * Makes its own 120 BPM song; STEPS_SONG=file.mp3 uses a real one, STEPS_HD=1 exports in full size. Pictures go to samples/e2e/steps-*.png.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -69,7 +69,7 @@ const ok = (cond, m) => {
   console.log(`✔ ${m}`);
 };
 const exe = [process.env.BROWSER_PATH, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => p && existsSync(p));
-const browser = await chromium.launch({ executablePath: exe, headless: !process.env.E2E_HEADED, args: ["--autoplay-policy=no-user-gesture-required"] });
+const browser = await chromium.launch({ executablePath: exe, headless: !process.env.E2E_HEADED, args: ["--autoplay-policy=no-user-gesture-required", "--enable-gpu", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: true });
 page.setDefaultTimeout(30000);
 const errors = [];
@@ -102,7 +102,7 @@ const saved = async () => {
 };
 const exportReel = async (name) => {
   await page.getByRole("button", { name: "Export" }).first().click();
-  await d.getByRole("button", { name: /Quick draft/ }).click();
+  if (!process.env.STEPS_HD) await d.getByRole("button", { name: /Quick draft/ }).click();
   const t0 = Date.now();
   await d.getByRole("button", { name: "Export MP4" }).click();
   await d.getByText("Export ready · verified").waitFor({ timeout: 180000 });
@@ -195,12 +195,32 @@ try {
   await d.locator("canvas[data-steps-preview=on]").waitFor();
   await page.waitForTimeout(600);
   await shot("4-look");
-  for (const l of ["neon", "ice", "night"]) await choose(`look-${l}`);
-  const all = { Ball: ["lightning", "fire", "ice", "disco", "swirl"], Steps: ["neon", "piano", "disc", "laser", "crystal", "glass"], Hits: ["waves", "break", "lightning", "powder", "powder"], Wall: ["brick", "color", "sky", "plain"], End: ["note", "star", "none", "name", "heart"] };
-  const key = { Ball: "ball", Steps: "step", Hits: "hit", Wall: "wall", End: "end" };
+  const drawn3D = () => page.evaluate(() => {
+    const c = document.querySelector("canvas[data-steps-preview]");
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 40) n += d[i] + d[i + 1] + d[i + 2] > 60;
+    return n / (d.length / 40);
+  });
+  for (const l of ["neon", "stage", "hearts", "home", "winter", "love", "guitar"]) {
+    await choose(`look-${l}`);
+    await page.waitForTimeout(700);
+    if (l === "stage" || l === "winter") await shot(`4-look-${l}`);
+    if (l !== "neon") ok((await drawn3D()) > 0.4, `${l}: the preview shows its wall`);
+  }
+  await choose("look-chrome");
+  const all = {
+    Ball: ["gold", "rainbow", "bubble", "pearl", "lightning", "fire", "ice", "disco", "swirl", "chrome"],
+    Steps: ["rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal", "chrome"],
+    Hits: ["notes", "waves", "break", "lightning", "powder", "powder"],
+    Wall: ["brick", "curtain", "grid", "hearts", "wood", "color", "sky", "plain"],
+    Scene: ["snow", "petals", "dust", "confetti", "rain", "bubbles", "none"],
+    End: ["star", "note", "name", "none", "heart"],
+  };
+  const key = { Ball: "ball", Steps: "step", Hits: "hit", Wall: "wall", Scene: "mood", End: "end" };
   for (const [name, ids] of Object.entries(all)) {
     await tab(name);
-    await d.locator(`[data-steps-tab=${{ Ball: "ball", Steps: "steps", Hits: "hits", Wall: "wall", End: "end" }[name]}]`).waitFor();
+    await d.locator(`[data-steps-tab=${{ Ball: "ball", Steps: "steps", Hits: "hits", Wall: "wall", Scene: "scene", End: "end" }[name]}]`).waitFor();
     await d.locator(`[data-steps-choice="${key[name]}-${ids[0]}"]`).scrollIntoViewIfNeeded();
     await pictures();
     await shot(`5-${name.toLowerCase()}`);
@@ -211,6 +231,11 @@ try {
     if (name === "Steps") for (const w of ["Side to side", "Stairs", "Mix"]) {
       await d.locator("[data-steps-tab=steps]").getByText(w, { exact: true }).first().tap();
       await page.waitForTimeout(150);
+    }
+    if (name === "Steps") for (const id of ["rail-pipe", "rail-ladder"]) await choose(id);
+    if (name === "Scene") for (const id of ["camera-front", "camera-swing", "camera-close", "camera-tilt"]) {
+      await choose(id);
+      await page.waitForTimeout(300);
     }
     ok(true, `${name}: ${ids.length} choices tapped`);
   }
@@ -224,8 +249,18 @@ try {
   let p = await saved();
   ok(p.steps.look.logoGrid?.length > 4 && p.steps.look.ending === "logo", "the logo became steps");
   await choose("end-heart");
-  await d.locator("[data-steps-surprise]").tap();
-  await choose("look-night");
+  await d.getByRole("button", { name: "Flat glow" }).or(d.getByRole("radio", { name: "Flat glow" })).first().tap();
+  await tab("Steps");
+  ok(!(await d.locator('[data-steps-choice="step-guitar"]').count()) && (await d.locator('[data-steps-choice="step-glass"][aria-checked=true]').count()) === 1, "Flat glow shows only what it can draw");
+  await pictures();
+  await shot("6-glow");
+  await d.getByRole("button", { name: "Real 3D" }).or(d.getByRole("radio", { name: "Real 3D" })).first().tap();
+  for (let i = 0; i < 5; i++) {
+    await d.locator("[data-steps-surprise]").tap();
+    await page.waitForTimeout(500);
+  }
+  await shot("6-surprise");
+  await choose("look-chrome");
   await d.locator("[data-steps-sound]").tap();
   await page.waitForTimeout(1500);
   ok(await page.evaluate(() => !!document.querySelector("[data-steps-sound][aria-pressed=true]")), "Hear it");
@@ -250,7 +285,7 @@ try {
   await page.locator('[data-steps-choice="ball-fire"]').tap();
   let q = await saved();
   ok(ball(q).fx.steps.ball === "fire" && q.steps.look.ball === "fire", "another ball, in the reel and in its setup");
-  await page.locator('[data-steps-choice="ball-swirl"]').tap();
+  await page.locator('[data-steps-choice="ball-chrome"]').tap();
   await page.keyboard.press("Escape");
   q = await saved();
 
@@ -259,10 +294,14 @@ try {
   ok(Math.abs(out.seconds - len) < 0.1, `the MP4 is ${out.seconds.toFixed(2)} s, made in ${out.took.toFixed(1)} s`);
   const from = q.clips.find((c) => c.type === "audio").sourceIn;
   const hits = ball(q).fx.steps.song.hits.map((h) => ({ ...h, at: h.t - from })).filter((h) => h.at > 0.4 && h.at < len - 3.6);
-  // The brightness of every picture; a landing makes the next pictures brighter than the ones before it.
-  const px = ff("-i", out.mp4, "-map", "0:v", "-vf", "fps=30,scale=1:1:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-");
-  const jump = (t) => Math.max(px[Math.ceil(t * 30)], px[Math.ceil(t * 30) + 1]) - px[Math.floor(t * 30) - 1];
-  const on = hits.filter((h) => jump(h.at) >= 1).length;
+  // The brightness of every picture (from 36 x 64 fields: finer than whole steps of 1/255). It falls between landings, and each one lifts it.
+  const px = ff("-i", out.mp4, "-map", "0:v", "-vf", "fps=30,scale=36:64:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-");
+  const mean = (f) => px.subarray(f * 2304, (f + 1) * 2304).reduce((x, v) => x + v, 0) / 2304;
+  const jump = (t) => Math.round((Math.max(mean(Math.ceil(t * 30)), mean(Math.ceil(t * 30) + 1)) - mean(Math.floor(t * 30) - 1)) * 100) / 100;
+  const on = hits.filter((h) => jump(h.at) >= 0.3).length;
+  // The same between the landings, to be sure that this measures the landings.
+  const quiet = hits.slice(1).flatMap((h, i) => (h.at - hits[i].at > 0.4 ? [jump(hits[i].at + 0.24)] : []));
+  if (quiet.length) console.log(`  (light: ${hits.map((h) => jump(h.at)).join(" ")} · between: ${quiet.join(" ")})`);
   ok(on >= hits.length * 0.85, `the picture lights up on ${on} of ${hits.length} beats`);
   if (!process.env.STEPS_SONG) ok(Math.abs(ball(q).fx.steps.song.drop - 19) < 0.3, `the ball bursts where the song gets loud (${ball(q).fx.steps.song.drop} s)`);
   ok(out.sound(hits[2].at) > 0.02, "the song is heard");
@@ -300,7 +339,7 @@ try {
   const at = 4.3;
   const rgb = ff("-ss", String(at), "-i", wide.mp4, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-");
   let green = 0;
-  for (let i = 0; i < rgb.length; i += 3) if (rgb[i + 1] > 170 && rgb[i] < 120 && rgb[i + 2] < 130) green++;
+  for (let i = 0; i < rgb.length; i += 3) if (rgb[i + 1] > 150 && rgb[i + 1] > rgb[i] + 60 && rgb[i + 1] > rgb[i + 2] + 60) green++;
   ok(green > 60, `the photo is on the ball in the MP4 (${green} green dots)`);
   [1.5, at, wide.seconds - 1].forEach((t, i) => ff("-ss", String(t), "-i", wide.mp4, "-frames:v", "1", "-vf", "scale=640:-1", path.join(tmp, `w${i}.png`)));
   ff(...[0, 1, 2].flatMap((i) => ["-i", path.join(tmp, `w${i}.png`)]), "-filter_complex", "vstack=inputs=3", path.join(outDir, "steps-13-wide.png"));

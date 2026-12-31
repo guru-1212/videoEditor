@@ -2,6 +2,7 @@
 import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBack, SkipForward, StepBack, StepForward, Volume2, VolumeX, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
+import { load3D, uses3D } from "@/lib/client/steps-3d";
 import { usePrefs } from "@/lib/client/prefs";
 import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
 import { setReelSnapper, toJpeg } from "@/lib/ai/snapshot";
@@ -84,6 +85,11 @@ export function Preview() {
   useEffect(() => {
     dirty.current = true;
   }, [project, RW, RH]);
+
+  const in3D = useEditor((s) => !!s.project && uses3D(s.project.clips));
+  useEffect(() => {
+    if (in3D) void load3D().then(() => (dirty.current = true));
+  }, [in3D]);
 
   // Render / playback loop.
   useEffect(() => {
