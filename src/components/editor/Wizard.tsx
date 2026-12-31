@@ -485,7 +485,7 @@ function StepName() {
         <Field label="Project name">
           <TextInput value={project.name} onChange={(e) => S().update((d) => void (d.name = e.target.value), { history: false })} className="h-10 text-base" />
         </Field>
-        <Field label="Format">
+        <Field group label="Format">
           <div className="grid grid-cols-4 gap-2">
             {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((a) => {
               const { w, h } = ASPECT_RATIOS[a];

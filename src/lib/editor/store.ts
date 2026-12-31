@@ -307,8 +307,35 @@ export const useEditor = create<Editor>()((set, get) => {
     if (p?.audioAssetId && p.audioAssetId !== before.audioAssetId && !p.analysis) void get().analyze();
   }
 
+  /** A "Beat Steps" reel whose song was listened to before the app could hear every note: the job that listens again. */
+  let noteJob: { id: string; asset: string } | null = null;
+  async function hearNotes() {
+    const p = get().project;
+    if (!p?.steps || !p.audioAssetId || p.analysisStatus !== "done" || !p.analysis || p.analysis.notes || !get().assets[p.audioAssetId]) return;
+    try {
+      const job = await api.analyze(p.id, p.audioAssetId, p.beatSettings.sensitivity, p.beatSettings.manualBpm);
+      noteJob = { id: job.id, asset: p.audioAssetId };
+      get().trackJob(job);
+    } catch {
+      /* The reel works as before; it is tried again when it is opened the next time. */
+    }
+  }
+  /** Only the notes are taken over: beats moved, added or deleted by hand stay as they are. */
+  function applyNotes(job: Job, asset: string) {
+    noteJob = null;
+    const p = get().project;
+    const notes = (job.result?.analysis as BeatAnalysis | undefined)?.notes;
+    if (!notes || !p?.steps || !p.analysis || p.analysis.notes || p.audioAssetId !== asset) return;
+    const count = (x: Project | null) => (x ? stepsClips(x.clips)[0]?.fx?.steps?.song.hits.length : undefined) ?? 0;
+    const before = count(p);
+    get().update((d) => void (d.analysis!.notes = notes), { history: false });
+    const more = count(get().project) - before;
+    if (more > 0) get().notify(`The ball now lands on ${more} more notes of your song`, "ok");
+  }
+
   /** Apply a finished analysis job to the project (the server never edits project.json itself). */
   function applyAnalysis(job: Job) {
+    if (noteJob?.id === job.id) return applyNotes(job, noteJob.asset);
     const p = get().project;
     if (!p || p.analysisJobId !== job.id) return;
     if (job.status === "done") {
@@ -367,6 +394,7 @@ export const useEditor = create<Editor>()((set, get) => {
         }
         // A song taken over from the last reel: find its beats now.
         if (project.audioAssetId && project.analysisStatus === "none" && byId[project.audioAssetId]) void get().analyze();
+        void hearNotes();
         const processing = assets.filter((a) => a.status === "processing").map((a) => a.id);
         if (processing.length) void get().refreshAssets(processing);
         api.jobs({ projectId: id, type: "render" }).then((jobs) => {

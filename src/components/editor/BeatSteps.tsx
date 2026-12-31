@@ -17,7 +17,7 @@ import { SurfacePool } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
 import { ACCEPT, FORMATS, formatTime } from "@/lib/engine/formats";
 import { defaultTracks } from "@/lib/engine/project";
-import { ASPECT_RATIOS, type AspectRatio, type BeatStepsLook, type Project, type ReelLength, type StepsBall, type StepsEnding, type StepsHitFx, type StepsKind, type StepsOn, type StepsWall } from "@/lib/engine/types";
+import { ASPECT_RATIOS, type AspectRatio, type BeatStepsLook, type Project, type ReelLength, type StepsBall, type StepsEnding, type StepsHitFx, type StepsKind, type StepsOn, type StepsWay, type StepsWall } from "@/lib/engine/types";
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS } from "./LeftPanel";
@@ -150,10 +150,16 @@ const ENDS: { id: StepsEnding; name: string }[] = [
   { id: "none", name: "No shape" },
 ];
 const ONS: { value: StepsOn; label: string; title: string }[] = [
-  { value: "auto", label: "Auto", title: "Every beat; every second one in fast songs" },
-  { value: "all", label: "Every beat", title: "One landing on every beat" },
-  { value: "half", label: "Every 2nd", title: "Calmer: every second beat" },
+  { value: "auto", label: "Auto", title: "Every beat, and every note you clearly hear, also the fast ones" },
+  { value: "all", label: "All", title: "Everything, also the very soft sounds" },
+  { value: "beats", label: "Beats", title: "Only the steady beat, no notes between" },
+  { value: "half", label: "Half", title: "Calm: every second beat" },
   { value: "strong", label: "Strong", title: "Only the strong beats" },
+];
+const WAYS: { value: StepsWay; label: string; title: string }[] = [
+  { value: "mix", label: "Mix", title: "Side to side and stairs, in turn" },
+  { value: "zigzag", label: "Side to side", title: "Right and down, left and down" },
+  { value: "stairs", label: "Stairs", title: "Down a staircase, then back the other way" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -289,6 +295,9 @@ export function StepsLookControls({ look, onShow }: { look: BeatStepsLook; onSho
       )}
       {tab === "steps" && (
         <div className="space-y-4" data-steps-tab="steps">
+          <Field label="The ball’s way down" hint="fast notes are always stairs">
+            <Segmented<StepsWay> className="w-full [&>button]:h-9" value={look.way ?? "mix"} onChange={(way) => put({ way })} options={WAYS} />
+          </Field>
           <Grid label="Steps">
             {KINDS.map((k) => (
               <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} shot={{ look: { step: k.id, hits: ["light"], words: k.id === "glass" }, at: HIT + 0.12, zoom: 0.94, y: 0.4 }} onClick={() => put({ step: k.id })} />
@@ -789,6 +798,9 @@ export function StepsSongPart() {
       </div>
       <Field label="The ball lands on" hint={<span data-steps-landings={landings}>{landings} landings</span>}>
         <Segmented<StepsOn> className="w-full [&>button]:h-9" value={steps.on} onChange={(v) => setSteps((s) => void (s.on = v))} options={ONS} />
+        <p className="mt-1 text-[11px] text-faint" data-steps-on-text>
+          {ONS.find((o) => o.value === steps.on)?.title}.
+        </p>
       </Field>
     </div>
   );

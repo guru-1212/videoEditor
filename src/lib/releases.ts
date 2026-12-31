@@ -18,6 +18,32 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.63",
+    title: "Beat Steps: every note is hit, and a new way down",
+    items: [
+      {
+        id: "63-every-note",
+        title: "The ball lands on every note",
+        what: "The app listens much more closely: drums, piano, guitar and singing, soft notes, and runs of about ten notes a second. Reels you made before listen to their song again when you open them. In the Song step you choose what the ball lands on: Auto, All, Beats, Half or Strong.",
+        test: ["Open a Beat Steps reel, or make one with a fast song.", "Play a fast part: the ball hits a step on each note.", "Too many hits? Choose “Beats” in the Song step."],
+        help: "beat-steps",
+      },
+      {
+        id: "63-way-down",
+        title: "Right and down, left and down",
+        what: "The steps lean, and the ball shoots from one side to the other. Fast notes become a staircase. In parts without music it rolls down a rail that winds from side to side. The steps stand on pins in front of the wall, with long shadows, and stay lit after they are hit.",
+        test: ["Play a Beat Steps reel.", "In Look › Steps, try “Side to side” and “Stairs”.", "Use a song with a quiet part: the ball rolls down the rail there."],
+        help: "beat-steps",
+      },
+      {
+        id: "63-headings",
+        title: "Tapping a heading no longer changes a setting",
+        what: "Tapping the words above a row of choices, such as Resolution, Format or Start, used to press the first button under them without asking. Now only the buttons do something.",
+        test: ["Open Export and tap the word “Resolution”: your choice stays."],
+      },
+    ],
+  },
+  {
     version: "1.0.62",
     title: "Crop any sound, and AI Talk stays matched after every cut",
     items: [

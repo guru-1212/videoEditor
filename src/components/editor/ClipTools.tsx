@@ -316,7 +316,7 @@ function TrimPanel({ clips }: { clips: Clip[] }) {
       </div>
       <div className="grid grid-cols-2 gap-3">
         {(["start", "end"] as const).map((edge) => (
-          <Field key={edge} label={edge === "start" ? "Start" : "End"} hint={name}>
+          <Field group key={edge} label={edge === "start" ? "Start" : "End"} hint={name}>
             <span className="grid grid-cols-2 gap-1">
               <Button size="sm" data-nudge={`${edge}-back`} aria-label={`${edge === "start" ? "Start" : "End"} earlier by ${name}`} onClick={() => by(edge, -1)}>
                 −

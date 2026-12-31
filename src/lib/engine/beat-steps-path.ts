@@ -1,7 +1,8 @@
 /**
- * Where the ball of a "Beat Steps" reel is at every moment: it falls from step to step and lands on
- * each one exactly on its beat, glides on a rail of light while there are no beats, and at the end the
- * steps fly together into a shape. Lengths are "world units": the picture is about 9.4 of them high,
+ * Where the ball of a "Beat Steps" reel is at every moment: it shoots to the right and down, to the left
+ * and down, from step to step, and hits each one exactly on its beat. Fast notes are a staircase. While
+ * nothing is played it rolls down a rail that winds from side to side, and at the end the steps fly
+ * together into a shape. A step leans the way it has to for the ball to come off it as it does. Lengths are "world units": the picture is about 9.4 of them high,
  * x to the right, y up.
  *
  * Everything is worked out once from the hits (`layoutSteps`); after that each moment is a formula of
@@ -32,9 +33,11 @@ export const WORD_H = 0.54;
 /** The ball's radius at size 1. */
 export const BALL_R = 0.46;
 /** Without a beat for longer than this (seconds) the ball glides on a rail. */
-export const QUIET = 1.55;
+export const QUIET = 1.3;
+/** Notes that come faster than this (seconds) are a staircase. */
+const FAST = 0.2;
 /** The jump off the end of a rail. */
-const LEAP = 0.62;
+const LEAP = 0.55;
 /** What the world shows from top to bottom. */
 const VIEW = 9.4;
 
@@ -46,6 +49,8 @@ export interface Step extends StepHit {
   y: number;
   len: number;
   h: number;
+  /** How far it leans, in radians: more than 0 = its right end is higher. */
+  tilt: number;
   /** Which of the colours it has. */
   color: number;
   /** The step breaks when the ball leaves it. */
@@ -69,10 +74,16 @@ interface Leg {
 export interface Rail {
   from: number;
   to: number;
-  /** The ball's middle along it, 0..1. */
-  at(k: number): { x: number; y: number };
+  /** How long it is. */
+  length: number;
+  /** The ball's middle along it, 0..1, and the way it goes there. */
+  at(k: number): { x: number; y: number; hx: number; hy: number };
   /** How far along it is at a time. */
   k(t: number): number;
+  /** When it is somewhere along it. */
+  time(k: number): number;
+  /** The parts that are really there (0..1 along it), each under the ball or outside its turn. `side`: which way it runs. */
+  parts: { a: number; b: number; side: 1 | -1 }[];
 }
 
 export interface Ending {
@@ -119,7 +130,7 @@ function onLeg(l: Leg, t: number): { x: number; y: number; vx: number; vy: numbe
 }
 
 /** How far down the next step is, for the time until its beat. */
-const dropFor = (dt: number) => clamp(0.3 + 2.5 * dt, 0.5, 2.7);
+const dropFor = (dt: number) => clamp(0.42 + 2.7 * dt, 0.5, 2.9);
 /** How high the ball jumps before it. */
 const peakFor = (dt: number, p: number) => clamp(dt * (0.7 + 1.1 * p), 0.04, 1.7);
 
@@ -176,104 +187,175 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const withEnd = shape.length > 0 && end - start > 5 && last >= 0;
   const hits = all.slice(0, last + 1);
 
-  /* The steps */
+  /* The steps: first where the ball hits them, then how they stand. */
   const steps: Step[] = [];
-  let dir = rnd(seed, 1) < 0.5 ? -1 : 1;
-  let x = -dir * reach * 0.35;
+  const legs: Leg[] = [];
+  const rails: Rail[] = [];
+  /** The ball's middle at each landing. */
+  const spots: { x: number; y: number }[] = [];
+  const addRail = (from: number, to: number, x0: number, y0: number, side: 1 | -1) => {
+    const rail = windingRail(from, to, x0, y0, side, reach);
+    const [a, b] = [rail.at(0), rail.at(1)];
+    rails.push(rail);
+    legs.push({ from, to, x0: a.x, y0: a.y, x1: b.x, y1: b.y, peak: 0, rail });
+    return { x: b.x, y: b.y, dir: (b.hx < 0 ? -1 : 1) as 1 | -1 };
+  };
+  let dir: 1 | -1 = rnd(seed, 1) < 0.5 ? -1 : 1;
+  let x = dir * reach * 0.6;
   let y = 0;
   let color = Math.floor(rnd(seed, 2) * colors);
+
+  /* The way in */
+  const first = hits[0];
+  if (first) {
+    const wait = first.at - start;
+    if (wait > QUIET) {
+      const off = addRail(start - 0.5, first.at - LEAP, -dir * (half + 0.5), 0, dir);
+      dir = off.dir;
+      x = clamp(off.x + dir * 1.1, -reach, reach);
+      y = off.y - dropFor(LEAP);
+      legs.push({ from: first.at - LEAP, to: first.at, x0: off.x, y0: off.y, x1: x, y1: y, peak: 0.12 });
+    } else {
+      // It falls in from the top. (`from` is before the start when the first beat comes at once.)
+      const from = Math.min(start, first.at - 0.45);
+      legs.push({ from, to: first.at, x0: x - dir * 1.3, y0: y + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
+    }
+    spots.push({ x, y });
+  }
+
+  /* From step to step: a few of them in one way, then another way. */
+  const way = look.way ?? "mix";
+  let figure: "zigzag" | "walls" | "stairs" = way === "stairs" ? "stairs" : "zigzag";
+  let left = 8;
+  let middle = 0;
+  const reads = hits.some((h) => h.word);
+  // How far down the last jump went, and whether the way turned there.
+  let fell = 9;
+  let turned = false;
+  /** The last jump was on stairs. */
+  let ran = false;
+  for (let i = 1; i < hits.length; i++) {
+    const [was, h] = [hits[i - 1], hits[i]];
+    const dt = h.at - was.at;
+    if (dt > QUIET) {
+      const side = (Math.abs(x) > 0.4 ? -Math.sign(x) : dir) as 1 | -1;
+      const off = addRail(was.at, h.at - LEAP, x, y, side);
+      dir = off.dir;
+      x = clamp(off.x + dir * 1.1, -reach, reach);
+      y = off.y - dropFor(LEAP);
+      legs.push({ from: h.at - LEAP, to: h.at, x0: off.x, y0: off.y, x1: x, y1: y, peak: 0.12 + 0.2 * h.p });
+      spots.push({ x, y });
+      [fell, turned, ran] = [9, false, false];
+      continue;
+    }
+    if (--left <= 0 && dt >= FAST) {
+      const pick = rnd(seed, 13, i);
+      // Between steep walls words could not be read.
+      figure = way === "stairs" ? "stairs" : figure !== "zigzag" ? "zigzag" : way === "mix" && (pick < 0.5 || reads) ? "stairs" : reads ? "zigzag" : "walls";
+      left = 5 + Math.floor(rnd(seed, 16, i) * 6);
+      middle = (rnd(seed, 17, i) - 0.5) * reach * 0.7;
+    }
+    const [x0, y0] = [x, y];
+    const before = dir;
+    let peak = peakFor(dt, h.p);
+    let drop = dropFor(dt) * lerp(0.95, 1.08, rnd(seed, 11, i));
+    if (dt < FAST) {
+      const far = 0.38 + 4 * dt;
+      if (Math.abs(x + dir * far) > reach * 1.12) dir = -dir as 1 | -1;
+      x += dir * far;
+      drop = 0.32 + 2.2 * dt;
+      // The next one turns: deeper already, so the ball comes back under this staircase freely.
+      if (Math.abs(x + dir * far) > reach * 1.12) drop += 0.24;
+      peak = 0.02 + 0.5 * dt;
+    } else if (figure === "stairs") {
+      const far = clamp(0.62 + 1.25 * dt, 0.8, 1.6);
+      if (Math.abs(x + dir * far) > reach * 1.15) dir = -dir as 1 | -1;
+      x += dir * far;
+    } else {
+      // Off a staircase it first goes on the same way: turning there would lead back under the stairs.
+      if (!ran || Math.abs(x + dir * 0.9) > reach * 1.1) dir = -dir as 1 | -1;
+      const wide = figure === "walls" ? clamp(0.72 + 0.6 * dt, 0.8, 1.15) : clamp(0.6 + 1.3 * dt, 0.8, reach);
+      x = clamp(middle + dir * wide * lerp(0.86, 1.08, rnd(seed, 12, i)), -reach, reach);
+      // It must always be seen to cross over.
+      if ((x - x0) * dir < 0.9) x = x0 + dir * 0.9;
+      if (figure === "walls") [peak, drop] = [0.015 + 0.12 * dt * h.p, clamp(0.55 + 2.3 * dt, 1.05, 2.4)];
+    }
+    // Where stairs turn, the way back goes under the steps before.
+    const straight = dt < FAST || figure === "stairs";
+    if ((straight || ran) && dir !== before) drop += straight ? 0.26 : 0.6;
+    if (turned) drop += 0.26;
+    turned = (straight || ran) && dir !== before;
+    ran = straight;
+    // It must not jump into the step it was on before.
+    peak = Math.min(peak, Math.max(0.03, fell - 1.02));
+    fell = drop;
+    // Leave room for the words of this step and of the one before.
+    if (h.word) drop += (lines(h.word).length > 1 ? WORD_H * 1.45 : WORD_H) * 0.45;
+    y -= drop;
+    legs.push({ from: was.at, to: h.at, x0, y0, x1: x, y1: y, peak });
+    spots.push({ x, y });
+  }
+
   hits.forEach((h, i) => {
     const word = look.words && h.word ? h.word : undefined;
     const tall = word ? (lines(word).length > 1 ? WORD_H * 1.45 : WORD_H) : STEP_H;
     // Only a glass block is as high as its words; under the others they hang in the air.
     const height = look.step === "glass" ? tall : STEP_H;
-    if (i) {
-      const dt = h.at - hits[i - 1].at;
-      const quiet = dt > QUIET;
-      y -= quiet ? dropFor(LEAP) + railDrop(dt - LEAP) : dropFor(dt) * lerp(0.94, 1.1, rnd(seed, 11, i));
-      // Leave room for the words of this step and of the one before.
-      if (!quiet && word) y -= (tall - STEP_H) * 0.6;
-      const far = clamp(0.5 + 2.3 * dt, 0.45, 1.9) * lerp(0.75, 1.15, rnd(seed, 12, i));
-      // Like stairs for a while, then the other way; a roll runs straight on.
-      if (!h.small && rnd(seed, 13, i) < 0.45) dir = -dir;
-      if (Math.abs(x + dir * far) > reach) dir = -dir;
-      x = clamp(x + dir * far, -reach, reach);
-      if (quiet) x = clamp(-Math.sign(x || 1) * reach * 0.3, -reach, reach);
-      color = (color + 1 + (colors > 2 && rnd(seed, 14, i) < 0.25 ? 1 : 0)) % colors;
+    if (i) color = (color + 1 + (colors > 2 && rnd(seed, 14, i) < 0.25 ? 1 : 0)) % colors;
+    const gap = Math.min(i ? h.at - hits[i - 1].at : 9, hits[i + 1] ? hits[i + 1].at - h.at : 9);
+    const len = word ? wordLen(word) : lerp(0.74, 1, clamp((gap - 0.08) / 0.17, 0, 1)) * (gap < FAST ? 1 : lerp(1.4, 1.65, rnd(seed, 15, i)));
+    // As a mirror turns light: half way between where the ball comes from and where it goes.
+    const come = legs.find((l) => l.to === h.at && !l.rail);
+    const go = legAfter(legs, h.at);
+    let tilt = 0;
+    if (go?.rail) {
+      const e = go.rail.at(0);
+      tilt = Math.atan2(e.hy, Math.abs(e.hx)) * Math.sign(e.hx);
+    } else if (come && go) {
+      const [vi, vo] = [onLeg(come, h.at), onLeg(go, h.at)];
+      const [nx, ny] = [vo.vx - vi.vx, vo.vy - vi.vy];
+      tilt = Math.atan2(-nx, Math.max(0.01, ny));
+      // On a staircase they lean a little the way it goes.
+      if (vi.vx * vo.vx > 0) tilt -= Math.sign(vo.vx) * 0.14;
     }
-    const len = word ? wordLen(word) : h.small ? 0.95 : lerp(1.45, 1.75, rnd(seed, 15, i));
-    steps.push({ ...h, word, x, y, len, h: height, color, strong: h.p >= 0.78 });
-  });
-
-  const onTop = (s: Step) => s.y + s.h / 2 + r;
-  const legs: Leg[] = [];
-  const rails: Rail[] = [];
-  const addRail = (from: number, to: number, x0: number, y0: number, x1: number, y1: number, sway: number) => {
-    const rail: Rail = {
-      from,
-      to,
-      at(k) {
-        // Starts and ends level, so it meets the step and the jump smoothly.
-        const q = clamp(k, 0, 1);
-        const down = lerp(q, smooth(q), 0.6) + 0.05 * Math.sin(q * Math.PI * 4) * Math.sin(q * Math.PI);
-        return { x: lerp(x0, x1, smooth(q)) + sway * Math.sin(q * Math.PI * Math.max(1, Math.round((to - from) / 2.2))), y: lerp(y0, y1, down) };
-      },
-      k: (t) => {
-        const q = clamp((t - from) / Math.max(1e-3, to - from), 0, 1);
-        return lerp(q, q * q, 0.35);
-      },
+    const most = word ? 0.3 : 1.12;
+    tilt = clamp(tilt, -most, most);
+    const under = height / 2 + r;
+    const at = spots[i];
+    // Words stay inside the picture.
+    // The ball leaves over the near end: the step reaches back, so it doesn't fall through the front.
+    const out = go ? Math.sign(go.rail ? go.rail.at(0).hx : go.x1 - go.x0) : 0;
+    const place = (lean: number, more: number) => {
+      const back = -out * (clamp(len / 2 - 0.36, 0, word ? 0.3 : 0.42) + more);
+      const sx = at.x + Math.sin(lean) * under + Math.cos(lean) * back;
+      return { tilt: lean, x: word ? clamp(sx, Math.min(at.x, -half + len / 2 + 0.1), Math.max(at.x, half - len / 2 - 0.1)) : sx, y: at.y - Math.cos(lean) * under + Math.sin(lean) * back };
     };
-    rails.push(rail);
-    legs.push({ from, to, x0, y0, x1, y1, peak: 0, rail });
-    return rail;
-  };
-
-  /* The way in */
-  const first = steps[0];
-  if (first) {
-    const wait = first.at - start;
-    if (wait > QUIET) {
-      const fall = dropFor(LEAP);
-      const y1 = onTop(first) + fall;
-      const span = wait - LEAP;
-      const x1 = clamp(first.x - Math.sign(first.x || 1) * 1.1, -reach, reach);
-      addRail(start - 0.5, first.at - LEAP, -Math.sign(first.x || 1) * -(half + 0.4), y1 + railDrop(span) + 0.9, x1, y1, reach * 0.35);
-      legs.push({ from: first.at - LEAP, to: first.at, x0: x1, y0: y1, x1: first.x, y1: onTop(first), peak: peakFor(LEAP, first.p) });
-    } else {
-      // It falls in from the top. (`from` is before the start when the first beat comes at once.)
-      const from = Math.min(start, first.at - 0.45);
-      legs.push({ from, to: first.at, x0: first.x - dir * 0.7, y0: onTop(first) + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: first.x, y1: onTop(first), peak: 0 });
-    }
-  }
-
-  /* From step to step */
-  for (let i = 0; i + 1 < steps.length; i++) {
-    const [a, b] = [steps[i], steps[i + 1]];
-    const dt = b.at - a.at;
-    if (dt <= QUIET) {
-      legs.push({ from: a.at, to: b.at, x0: a.x, y0: onTop(a), x1: b.x, y1: onTop(b), peak: peakFor(dt, b.p) });
-      continue;
-    }
-    const y1 = onTop(b) + dropFor(LEAP) * 0.9;
-    const side = a.x > 0 ? -1 : 1;
-    const x1 = clamp(b.x - side * 1.1, -reach, reach);
-    addRail(a.at, b.at - LEAP, a.x, onTop(a), x1, y1, side * reach * 0.8);
-    legs.push({ from: b.at - LEAP, to: b.at, x0: x1, y0: y1, x1: b.x, y1: onTop(b), peak: peakFor(LEAP, b.p) });
-  }
+    // The ball must not brush through the step before or after it hits it: try until there is room.
+    let best = place(tilt, 0);
+    let room = -1;
+    search: for (const more of len < 1.05 ? [0, 0.12, 0.24] : [0, 0.2])
+      for (const k of [1, 0.75, 0.5, 0.2, -0.2]) {
+        const one = place(tilt * k, more);
+        const free = roomAround(legs, h.at, one, len, height);
+        if (free > room + 0.02) [best, room] = [one, free];
+        if (room > r * 0.82) break search;
+      }
+    steps.push({ ...h, word, ...best, len, h: height, color, strong: h.p >= 0.78 });
+  });
 
   /* The end */
   let ending: Ending | null = null;
   const lastStep = steps[steps.length - 1];
+  const lastSpot = spots[spots.length - 1];
+  const rollOff = (): 1 | -1 => (Math.abs(lastSpot.x) > 0.4 ? (lastSpot.x > 0 ? -1 : 1) : dir);
   if (withEnd && lastStep) {
     // The song ends softly: a glide on the light first, so the shape comes only at the end.
     const glide = end - endingTime(end - start) - lastStep.at;
     let from = lastStep.at;
-    let off = { x: lastStep.x, y: onTop(lastStep) };
+    let off = { x: lastSpot.x, y: lastSpot.y };
     if (glide > 1.2) {
       from += glide;
-      const to = { x: 0, y: off.y - railDrop(glide) };
-      addRail(lastStep.at, from, off.x, off.y, to.x, to.y, (off.x > 0 ? -1 : 1) * reach * 0.8);
-      off = to;
+      off = addRail(lastStep.at, from, off.x, off.y, rollOff());
     }
     const time = end - from;
     const done = from + Math.min(time * 0.5, 1.7);
@@ -311,13 +393,13 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     ending = { from, done, to: end, pieces, y: cy, view: view * 1.12, beats: [{ at: arrive, p: 0.9 }, ...after] };
   } else if (lastStep) {
     // Nothing more to land on: it jumps off and is gone.
-    let off = { at: lastStep.at, x: lastStep.x, y: onTop(lastStep) };
+    let off = { at: lastStep.at, x: lastSpot.x, y: lastSpot.y, dir: rollOff() };
+    let peak = 0.8;
     if (end - off.at > 2.2) {
-      const to = { at: end - 1, x: -Math.sign(off.x || 1) * reach * 0.4, y: off.y - railDrop(end - 1 - off.at) };
-      addRail(off.at, to.at, off.x, off.y, to.x, to.y, -Math.sign(off.x || 1) * reach * 0.6);
-      off = to;
+      off = { at: end - 1, ...addRail(off.at, end - 1, off.x, off.y, off.dir) };
+      peak = 0.1;
     }
-    legs.push({ from: off.at, to: Math.max(end, off.at + 1), x0: off.x, y0: off.y, x1: off.x - Math.sign(off.x || 1) * 1.2, y1: off.y - view, peak: 0.8 });
+    legs.push({ from: off.at, to: Math.max(end, off.at + 1), x0: off.x, y0: off.y, x1: off.x + off.dir * 1.2, y1: off.y - view, peak });
   }
 
   /* The camera: the ball's way without its jumps, smoothed over the seconds before and after. */
@@ -332,26 +414,143 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     if (!l) continue;
     const q = clamp((t - l.from) / Math.max(1e-3, l.to - l.from), 0, 1);
     const p = l.rail ? l.rail.at(l.rail.k(t)) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
-    wayY[i] = first && t < first.at && !l.rail ? Math.min(p.y, onTop(first) + 1.2) : p.y;
+    wayY[i] = first && t < first.at && !l.rail ? Math.min(p.y, spots[0].y + 1.2) : p.y;
     wayX[i] = p.x;
   }
   const cam = soften(soften(wayY, 12), 9);
-  const camX = soften(soften(wayX, 20), 14);
+  const camX = soften(soften(wayX, 26), 18);
   // The picture's middle lies under the ball: more of what comes is seen than of what was.
   for (let i = 0; i < n; i++) {
     cam[i] -= view * 0.1;
-    camX[i] *= 0.22;
+    // It goes along sideways, but not with every swing; the ball never leaves the picture.
+    camX[i] = clamp(camX[i] * 0.6, wayX[i] - (half - r - 0.25), wayX[i] + (half - r - 0.25));
     if (!ending) continue;
     const k = smooth((start + i / CAM_RATE - ending.from) / (ending.done - ending.from));
     cam[i] = lerp(cam[i], ending.y + 0.5, k);
     camX[i] = lerp(camX[i], 0, k);
   }
-  const drop = input.drop == null ? null : (steps.find((s) => Math.abs(s.at - input.drop!) < 0.13)?.at ?? null);
+  camX.set(soften(camX, 7));
+  const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
   return { steps, legs, rails, ending, drop, view, r, start, end, cam, camX };
 }
 
-/** How far a rail goes down in this time. */
-const railDrop = (seconds: number) => clamp(seconds * 0.95, 0.5, 9);
+function nearestStep(steps: Step[], at: number, far: number): number | null {
+  let best: number | null = null;
+  for (const s of steps) if (Math.abs(s.at - at) < Math.min(far, best == null ? Infinity : Math.abs(best - at))) best = s.at;
+  return best;
+}
+
+/** How close the ball's middle comes to a step in the moments around its landing there. */
+function roomAround(legs: Leg[], at: number, s: { x: number; y: number; tilt: number }, len: number, h: number): number {
+  const [c, n] = [Math.cos(s.tilt), Math.sin(s.tilt)];
+  let least = 9;
+  let i = Math.max(0, legIndex(legs, at) - 4);
+  for (let t = at - 0.3; t <= at + 0.36; t += 0.02) {
+    if (Math.abs(t - at) < 0.03) continue;
+    while (i + 1 < legs.length && legs[i + 1].from <= t) i++;
+    const l = legs[i];
+    if (!l || t < l.from || l.rail) continue;
+    const p = onLeg(l, t);
+    const [dx, dy] = [p.x - s.x, p.y - s.y];
+    least = Math.min(least, Math.hypot(Math.max(0, Math.abs(dx * c + dy * n) - len / 2), Math.max(0, Math.abs(dy * c - dx * n) - h / 2)));
+  }
+  return least;
+}
+
+/** The leg that starts at a landing. */
+function legAfter(legs: Leg[], at: number): Leg | null {
+  const l = legs[legIndex(legs, at)];
+  return l?.from === at ? l : null;
+}
+
+/** The first leg that doesn't start before a moment. */
+function legIndex(legs: Leg[], at: number): number {
+  let lo = 0;
+  let hi = legs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (legs[mid].from < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** How fast the ball rolls (units a second), how steep a rail is, and how wide it turns. */
+const ROLL = 3;
+const SLOPE = 0.27;
+const TURN = 0.6;
+
+/**
+ * A rail from side to side: down to the right, round, down to the left… The ball drops off the end of one
+ * piece into the bend of the next. It ends on a straight part, so the ball can jump off it.
+ */
+function windingRail(from: number, to: number, x0: number, y0: number, start: 1 | -1, reach: number): Rail {
+  const T = Math.max(0.05, to - from);
+  const GRID = 0.04;
+  const xs = [x0];
+  const ys = [y0];
+  const turns: { from: number; mid: number; to: number }[] = [];
+  let side = start;
+  let [x, y] = [x0, y0];
+  const walk = (hx: number, hy: number) => {
+    x += hx * GRID;
+    y += hy * GRID;
+    xs.push(x);
+    ys.push(y);
+  };
+  const [cs, sn] = [Math.cos(SLOPE), Math.sin(SLOPE)];
+  const edge = Math.max(0.3, reach - 0.35);
+  const want = ROLL * T;
+  // Straight, round, straight… as long as there is time for it.
+  for (let guard = 0; guard < 400; guard++) {
+    const here = (xs.length - 1) * GRID;
+    // To the edge, or only a little beyond the middle when this is the last piece.
+    const toEdge = Math.max(0.2, (edge - x * side) / cs);
+    const more = want - here;
+    if (more <= toEdge + Math.PI * TURN * 0.8 + 0.8) {
+      const len = clamp(more, 0.5, Math.max(0.5, toEdge * 0.9));
+      for (let k = 0; k < len / GRID; k++) walk(side * cs, -sn);
+      break;
+    }
+    for (let k = 0; k < toEdge / GRID; k++) walk(side * cs, -sn);
+    const a = xs.length - 1;
+    const angle = Math.PI - 2 * SLOPE;
+    const n = Math.round((angle * TURN) / GRID);
+    for (let k = 0; k < n; k++) {
+      const h = SLOPE + (angle * (k + 0.5)) / n;
+      walk(side * Math.cos(h), -Math.sin(h));
+    }
+    turns.push({ from: a, mid: a + Math.round(n * 0.42), to: xs.length - 1 });
+    side = -side as 1 | -1;
+  }
+  const n = xs.length - 1;
+  const parts: Rail["parts"] = [];
+  let a = 0;
+  let s = start;
+  for (const t of turns) {
+    parts.push({ a: a / n, b: t.from / n, side: s });
+    a = t.mid;
+    s = -s as 1 | -1;
+  }
+  parts.push({ a: a / n, b: 1, side: s });
+  // It gets going from the landing, then rolls evenly.
+  const slow = Math.min(0.35, 0.25 / T);
+  const ease = (q: number) => q - slow * (1 - q) * q * 2 * (1 - q);
+  return {
+    from,
+    to,
+    length: n * GRID,
+    parts,
+    at(k) {
+      const q = clamp(k, 0, 1) * n;
+      const i = Math.min(n - 1, Math.floor(q));
+      const [hx, hy] = [(xs[i + 1] - xs[i]) / GRID, (ys[i + 1] - ys[i]) / GRID];
+      return { x: lerp(xs[i], xs[i + 1], q - i), y: lerp(ys[i], ys[i + 1], q - i), hx, hy };
+    },
+    k: (t) => ease(clamp((t - from) / T, 0, 1)),
+    time: (k) => from + clamp(k, 0, 1) * T,
+  };
+}
 
 const CAM_RATE = 30;
 
@@ -432,7 +631,7 @@ export function ballAt(l: StepsLayout, t: number): BallState | null {
   if (leg.rail) {
     const at = leg.rail.at(leg.rail.k(t));
     const next = leg.rail.at(leg.rail.k(t + 0.02));
-    return { ...at, vx: (next.x - at.x) / 0.02, vy: (next.y - at.y) / 0.02, rail: leg.rail, since, p };
+    return { x: at.x, y: at.y, vx: (next.x - at.x) / 0.02, vy: (next.y - at.y) / 0.02, rail: leg.rail, since, p };
   }
   return { ...onLeg(leg, t), rail: null, since, p };
 }

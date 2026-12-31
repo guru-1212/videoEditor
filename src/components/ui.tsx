@@ -2,7 +2,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { X } from "lucide-react";
 import { Dialog as D, DropdownMenu as DM, Tooltip as TT } from "radix-ui";
-import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Children, forwardRef, isValidElement, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { twMerge } from "tailwind-merge";
 
 export function cn(...c: ClassValue[]) {
@@ -101,15 +101,27 @@ export function TipProvider({ children }: { children: ReactNode }) {
 /* Form controls                                                       */
 /* ------------------------------------------------------------------ */
 
-export function Field({ label, hint, children, className, help }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; help?: string }) {
-  return (
-    <label data-help={help} className={cn("block space-y-1.5", className)}>
+/** `group`: what is inside is several buttons, not one field (rows of choices are recognised by themselves). */
+export function Field({ label, hint, children, className, help, group }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; help?: string; group?: boolean }) {
+  const body = (
+    <>
       <span className="flex items-center justify-between text-xs font-medium text-muted">
         {label}
         {hint && <span className="font-normal text-faint">{hint}</span>}
       </span>
       {children}
-    </label>
+    </>
+  );
+  // A <label> passes a tap on its text to the first button inside: over a row of choices that would
+  // pick the first one by accident.
+  const choices = group || Children.toArray(children).some((c) => isValidElement(c) && (c.type === Segmented || c.type === Button || c.type === "button"));
+  const props = { "data-help": help, className: cn("block space-y-1.5", className) };
+  return choices ? (
+    <div role="group" aria-label={typeof label === "string" ? label : undefined} {...props}>
+      {body}
+    </div>
+  ) : (
+    <label {...props}>{body}</label>
   );
 }
 

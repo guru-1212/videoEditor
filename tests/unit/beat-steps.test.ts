@@ -1,7 +1,7 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, STEP_LOOKS, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
-import { ballAt, endingTime, lastStepAt } from "@/lib/engine/beat-steps-path";
+import { ballAt, cameraAt, endingTime, lastStepAt } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { canSpell, endingPieces, nameGrid } from "@/lib/engine/beat-steps-shapes";
 import { api } from "@/lib/client/api";
@@ -45,7 +45,7 @@ function songProject({ bpm = 120, seconds = 60, drop = 30, silent = [] as [numbe
       { start: 0, end: drop, label: "verse", energy: 0.35 },
       { start: drop, end: seconds, label: "drop", energy: 0.9 },
     ],
-    beats: [],
+    beats: beats.map((b) => ({ time: b.time, strength: b.strength, isDownbeat: b.downbeat })),
     downbeats: [],
   } as unknown as BeatAnalysis;
   project.steps = newSteps();
@@ -147,15 +147,16 @@ describe("Beat Steps: the reel", () => {
     expect(songOf(r.project, 20, 40).drop).toBeCloseTo(30, 0);
   });
 
-  it("fewer landings when asked, and by itself in very fast songs", () => {
+  it("fewer landings when asked, and never by itself, also in very fast songs", () => {
     const r = songProject();
     const n = (on: "auto" | "all" | "half" | "strong") => songOf({ ...r.project, steps: { ...r.project.steps!, on } }, 10, 25).hits.filter((h) => h.t >= 10 && h.t < 25).length;
     expect(n("all")).toBe(30);
     expect(n("half")).toBe(15);
     expect(n("strong")).toBeLessThan(n("all"));
     const fast = songProject({ bpm: 200 });
-    const count = (on: "auto" | "all") => songOf({ ...fast.project, steps: { ...fast.project.steps!, on } }, 10, 25).hits.length;
-    expect(count("auto")).toBeLessThan(count("all") * 0.6);
+    const count = (on: "auto" | "beats") => songOf({ ...fast.project, steps: { ...fast.project.steps!, on } }, 10, 25).hits.length;
+    expect(count("auto")).toBe(fast.project.beats.length);
+    expect(count("beats")).toBe(fast.project.beats.length);
   });
 
   it("a beat moved by hand moves the landing; a deleted one is gone", () => {
@@ -241,6 +242,133 @@ describe("Beat Steps: the reel", () => {
       for (const x of layout.steps) expect(Number.isFinite(x.x) && Number.isFinite(x.y) && x.at >= 0 && x.at <= seconds).toBe(true);
       for (const t of [0, seconds / 2, seconds - 0.05]) draw(r.project, t, 90, 160);
     }
+  });
+});
+
+/** The song with fast notes between its beats from 12 to 14 s, a quiet note, and an echo. */
+function noteProject() {
+  const r = songProject();
+  const beats = r.project.beats.map((b) => ({ time: b.time + 0.012, strength: 0.8 }));
+  const fast = Array.from({ length: 20 }, (_, i) => 12 + i * 0.1).filter((t) => beats.every((b) => Math.abs(b.time - t) > 0.05));
+  const notes = [...beats, ...fast.map((time) => ({ time, strength: 0.3 })), { time: 20.69, strength: 0.1 }, { time: 21.09, strength: 0.17 }].sort((a, b) => a.time - b.time);
+  r.project.analysis!.notes = notes;
+  return { ...r, fast };
+}
+
+describe("Beat Steps: every note", () => {
+  it("lands on the fast notes between the beats, and on the sound itself", () => {
+    const r = noteProject();
+    const ts = songOf(r.project, 0, 30).hits.map((h) => h.t);
+    for (const t of r.fast) expect(Math.min(...ts.map((x) => Math.abs(x - t)))).toBeLessThan(0.002);
+    // The beat grid says 10.5, the drum is heard at 10.512.
+    expect(ts).toContain(10.512);
+    expect(ts).not.toContain(10.5);
+    // Only the steady beat, when asked.
+    r.project.steps!.on = "beats";
+    expect(songOf(r.project, 0, 30).hits.filter((h) => h.t > 12 && h.t < 14).length).toBe(4);
+  });
+
+  it("leaves out an echo and a sound hardly heard, unless all are wanted", () => {
+    const r = noteProject();
+    const has = (t: number) => songOf(r.project, 0, 30).hits.some((h) => Math.abs(h.t - t) < 0.01);
+    expect(has(20.69)).toBe(false);
+    expect(has(21.09)).toBe(false);
+    r.project.steps!.on = "all";
+    expect(has(20.69)).toBe(true);
+  });
+
+  it("a beat deleted by hand stays deleted although its sound is heard", () => {
+    const r = noteProject();
+    r.project.beats = r.project.beats.filter((b) => b.time !== 8);
+    expect(songOf(r.project, 0, 30).hits.some((h) => Math.abs(h.t - 8) < 0.06)).toBe(false);
+  });
+
+  it("music without any beat, such as a piano alone, is followed by its notes", () => {
+    const r = songProject();
+    r.project.beats = [];
+    r.project.analysis!.beats = [];
+    r.project.analysis!.notes = Array.from({ length: 100 }, (_, i) => ({ time: 0.7 + i * 0.57, strength: 0.6 }));
+    expect(make(r).warnings).toEqual([]);
+    const { hits } = ballOf(r.project.clips).fx!.steps!.song;
+    expect(hits.length).toBe(100);
+  });
+
+  it("words are not on every one of the fast steps", () => {
+    const r = noteProject();
+    r.project.lyrics = { assetId: "song", lines: [{ id: "l", start: 12, end: 14, text: "a b c d e f g h i j", words: Array.from({ length: 10 }, (_, i) => ({ s: i * 0.2, e: i * 0.2 + 0.2 })) }] } as unknown as Project["lyrics"];
+    const said = songOf(r.project, 0, 30).hits.filter((h) => h.word);
+    expect(said.map((h) => h.word).join(" ")).toBe("a b c d e f g h i j");
+    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThan(0.27);
+  });
+});
+
+describe("Beat Steps: the way down", () => {
+  const lay = (way: "mix" | "zigzag" | "stairs", seed = "s") => {
+    const r = noteProject();
+    r.project.analysis!.energy.values = r.project.analysis!.energy.values.map((v, i) => (i >= 180 && i < 220 ? 0 : v));
+    r.project.analysis!.notes = r.project.analysis!.notes!.filter((n) => n.time < 18 || n.time > 22);
+    r.project.steps!.look.way = way;
+    r.project.style = { ...r.project.style, reelLength: 30, songPart: "start" };
+    make(r, { seed });
+    return sceneOf(r.project).layout;
+  };
+
+  it("side to side: right and down, then left and down", () => {
+    const l = lay("zigzag");
+    const spots = l.steps.filter((s) => s.at < 12).map((s) => ballAt(l, s.at)!);
+    let turns = 0;
+    for (let i = 1; i < spots.length; i++) {
+      expect(spots[i].y).toBeLessThan(spots[i - 1].y);
+      expect(Math.abs(spots[i].x - spots[i - 1].x)).toBeGreaterThan(0.85);
+      if (i > 1 && Math.sign(spots[i].x - spots[i - 1].x) !== Math.sign(spots[i - 1].x - spots[i - 2].x)) turns++;
+    }
+    expect(turns).toBe(spots.length - 2);
+    // The steps on the right lean to the left, and the other way round.
+    for (const [i, s] of l.steps.filter((x) => x.at < 11).entries()) if (i) expect(Math.sign(s.tilt)).toBe(Math.sign(spots[i].x - spots[i - 1].x));
+  });
+
+  it("fast notes and “stairs” go several steps the same way", () => {
+    const same = (l: ReturnType<typeof lay>, from: number, to: number) => {
+      const xs = l.steps.filter((s) => s.at >= from && s.at < to).map((s) => ballAt(l, s.at)!.x);
+      return xs.slice(2).filter((x, i) => Math.sign(x - xs[i + 1]) === Math.sign(xs[i + 1] - xs[i])).length / (xs.length - 2);
+    };
+    expect(same(lay("zigzag"), 12.1, 14)).toBeGreaterThan(0.5);
+    expect(same(lay("stairs"), 0, 12)).toBeGreaterThan(0.3);
+    expect(same(lay("zigzag"), 0, 12)).toBe(0);
+  });
+
+  it("without music it rolls down a rail that winds to both sides", () => {
+    const l = lay("mix");
+    const rail = l.rails.find((r) => r.from > 17 && r.from < 19)!;
+    expect(rail.parts.length).toBeGreaterThan(1);
+    expect(new Set(rail.parts.map((p) => p.side)).size).toBe(2);
+    let last = ballAt(l, rail.from)!;
+    for (let t = rail.from; t <= rail.to; t += 0.05) {
+      const b = ballAt(l, t)!;
+      expect(b.y).toBeLessThanOrEqual(last.y + 1e-6);
+      last = b;
+    }
+  });
+
+  it("the ball touches each step on its note, passes the others freely, and stays in the picture", () => {
+    for (const way of ["mix", "zigzag", "stairs"] as const)
+      for (const seed of ["a", "b"]) {
+        const l = lay(way, seed);
+        const gap = (b: { x: number; y: number }, s: (typeof l.steps)[number]) => {
+          const [c, n, dx, dy] = [Math.cos(s.tilt), Math.sin(s.tilt), b.x - s.x, b.y - s.y];
+          return Math.hypot(Math.max(0, Math.abs(dx * c + dy * n) - s.len / 2), Math.max(0, Math.abs(dy * c - dx * n) - s.h / 2));
+        };
+        for (const s of l.steps) expect(gap(ballAt(l, s.at)!, s)).toBeLessThan(l.r + 0.02);
+        let brushes = 0;
+        let n = 0;
+        for (let t = 0; t < l.ending!.from; t += 1 / 60, n++) {
+          const b = ballAt(l, t)!;
+          const c = cameraAt(l, t);
+          expect(Math.abs(b.x - c.x)).toBeLessThan((c.view * 9) / 32 - 0.2);
+          if (l.steps.some((s) => Math.abs(s.at - t) > 0.03 && Math.abs(s.at - t) < 2 && gap(b, s) < l.r * 0.55)) brushes++;
+        }
+        expect(brushes / n).toBeLessThan(0.02);
+      }
   });
 });
 
@@ -444,6 +572,28 @@ describe("Beat Steps: in the editor", () => {
     expect(p.clips.filter((c) => c.type === "audio").map((c) => c.assetId)).toEqual(["song2"]);
     expect(ballOf(p.clips).fx!.steps!.song.assetId).toBe("song2");
     expect(ballOf(p.clips).fx!.steps!.shift).toBeUndefined();
+  });
+
+  it("a reel made before every note was heard listens again when it is opened, and keeps beats changed by hand", async () => {
+    const e = open();
+    const p = structuredClone(e.one);
+    p.steps!.look.shift = undefined;
+    p.beats = p.beats.filter((b) => b.time !== 26);
+    p.analysis!.notes = undefined;
+    p.clips = refreshSteps(p);
+    const notes = [...p.beats.map((b) => ({ time: b.time, strength: 0.8 })), { time: 26.0, strength: 0.8 }, { time: 27.25, strength: 0.7 }].sort((a, b) => a.time - b.time);
+    vi.spyOn(api, "getProject").mockResolvedValue(p);
+    vi.spyOn(api, "listAssets").mockResolvedValue(Object.values(e.assets));
+    vi.spyOn(api, "jobs").mockResolvedValue([]);
+    await S().load(p.id);
+    await vi.waitFor(() => expect(e.analyze).toHaveBeenCalled());
+    await vi.waitFor(() => expect(S().jobs.job1).toBeTruthy());
+    const ts = () => ballOf(S().project!.clips).fx!.steps!.song.hits.map((h) => h.t);
+    expect(ts()).not.toContain(27.25);
+    S().trackJob({ id: "job1", type: "analyze", status: "done", result: { analysis: { ...p.analysis, notes } } } as never);
+    expect(ts()).toContain(27.25);
+    expect(ts()).not.toContain(26);
+    expect(S().project!.beats).toEqual(p.beats);
   });
 
   it("taking back the song change while the new beats are being found keeps the first song's landings", async () => {

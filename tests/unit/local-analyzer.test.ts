@@ -132,6 +132,7 @@ const diffs = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]);
 
 /** Port of conftest.validate_schema plus BeatAnalysis typing checks. */
 function validateSchema(r: BeatAnalysis, duration?: number) {
+  // So is "notes" (every sound that starts, for Beat Steps).
   // "rolls" is an extra of the in-app analyzer (drum rolls for build-up effects); optional.
   if (r.rolls) for (const x of r.rolls) expect(x.end).toBeGreaterThan(x.start);
   // "bass" (bass hits, kicks/808s) is another in-app extra; beats on one carry `bass: true`.
@@ -142,7 +143,7 @@ function validateSchema(r: BeatAnalysis, duration?: number) {
       if (i > 0) expect(r.bass[i].time).toBeGreaterThan(r.bass[i - 1].time);
     }
   }
-  expect(Object.keys(r).filter((k) => k !== "rolls" && k !== "bass").sort()).toEqual(
+  expect(Object.keys(r).filter((k) => k !== "rolls" && k !== "bass" && k !== "notes").sort()).toEqual(
     ["version", "duration", "sampleRate", "bpm", "bpmConfidence", "meter", "beats", "downbeats", "onsets", "energy", "tempoCurve", "tempoChanges", "sections", "params", "analyzedAt"].sort(),
   );
   expect(r.version).toBe(1);

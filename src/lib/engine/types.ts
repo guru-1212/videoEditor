@@ -338,6 +338,8 @@ export type StepsEnding = "heart" | "name" | "logo" | "note" | "star" | "none";
 /** A small black-and-white picture: one string per row, "#" = filled. */
 export type StepsGrid = string[];
 
+export type StepsWay = "mix" | "zigzag" | "stairs";
+
 /** How a "Beat Steps" reel looks. */
 export interface BeatStepsLook {
   ball: StepsBall;
@@ -352,6 +354,8 @@ export interface BeatStepsLook {
   /** Photo ball: the picture (an asset). */
   photo: string | null;
   step: StepsKind;
+  /** How the ball goes down: from side to side, on staircases, or both in turn. Missing = "mix". */
+  way?: StepsWay;
   /** The steps take these colours in turn. */
   colors: string[];
   /** 0..1.5: how strongly the steps light up. */
@@ -388,8 +392,6 @@ export interface StepHit {
   p: number;
   /** On a deep bass hit. */
   bass?: boolean;
-  /** One of the fast hits of a drum roll: a small step. */
-  small?: boolean;
   /** What is sung here. */
   word?: string;
 }
@@ -406,8 +408,11 @@ export interface BeatStepsSong {
   level: string;
 }
 
-/** Which beats the ball lands on. "auto": as many as look good at this speed. */
-export type StepsOn = "auto" | "all" | "half" | "strong";
+/**
+ * What the ball lands on. "auto": every beat and every clear sound between them; "all": also the softest
+ * ones; "beats": only the beat; "half": every second beat; "strong": only the strong beats.
+ */
+export type StepsOn = "auto" | "all" | "beats" | "half" | "strong";
 
 /** The setup of a "Beat Steps" reel. */
 export interface BeatStepsSetup {
@@ -857,6 +862,8 @@ export interface BeatAnalysis {
   rolls?: { start: number; end: number; strength: number }[];
   /** Bass hits (kicks, 808s) with strength 0..1 (= how sure). Missing in analyses made before. */
   bass?: { time: number; strength: number }[];
+  /** Every sound that starts: drums, but also notes and soft or very fast ones. Missing in analyses made before. */
+  notes?: { time: number; strength: number }[];
   params: { sensitivity: number; manualBpm: number | null };
   analyzedAt: string;
 }

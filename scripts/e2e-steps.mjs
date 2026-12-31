@@ -165,6 +165,16 @@ try {
   await page.waitForTimeout(300);
   const n = await landings();
   ok(n > 12, `${n} landings in 15 seconds`);
+  const landOn = async (name) => {
+    await d.getByRole("radio", { name, exact: true }).or(d.getByRole("button", { name, exact: true })).first().tap();
+    await page.waitForTimeout(250);
+    return landings();
+  };
+  const [all_, beats_, half_] = [await landOn("All"), await landOn("Beats"), await landOn("Half")];
+  ok(all_ >= n && n >= beats_ && beats_ > half_, `landings: all ${all_}, auto ${n}, beats ${beats_}, half ${half_}`);
+  await d.getByText("The ball lands on").first().tap();
+  ok((await landings()) === half_, "tapping the heading of the choices changes nothing");
+  ok((await landOn("Auto")) === n, "back to Auto");
   await d.locator("[data-steps-song]").scrollIntoViewIfNeeded();
   await shot("2-part");
   const box = await d.locator("[data-steps-part]").boundingBox();
@@ -197,6 +207,10 @@ try {
     for (const id of ids) {
       await choose(`${key[name]}-${id}`);
       await page.waitForTimeout(120);
+    }
+    if (name === "Steps") for (const w of ["Side to side", "Stairs", "Mix"]) {
+      await d.locator("[data-steps-tab=steps]").getByText(w, { exact: true }).first().tap();
+      await page.waitForTimeout(150);
     }
     ok(true, `${name}: ${ids.length} choices tapped`);
   }

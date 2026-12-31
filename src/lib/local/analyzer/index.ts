@@ -28,6 +28,7 @@ import {
 import { findRolls } from "../../engine/buildups";
 import { detectBassHits, markBassBeats } from "./bass";
 import { beatSounds } from "./instruments";
+import { findNotes } from "./notes";
 import { buildSections, energyBoundaries, mergeBoundaries, MIN_SECTION_S, segmentBoundaries, snapToDownbeats, type Section } from "./sections";
 
 export const SCHEMA_VERSION = 1;
@@ -109,8 +110,11 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
       secs = [{ start: 0, end: r3(duration), label, energy: r3(meanE) }];
     }
     report(100, "Done");
-    return result({ sections: secs, onsets });
+    return result({ sections: secs, onsets, notes });
   };
+
+  report(12, "Listening for every note");
+  const notes = findNotes(y, sr);
 
   if (y.length < N_FFT) {
     let loud = false;
@@ -218,6 +222,7 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
 
   report(100, "Done");
   return result({
+    notes,
     rolls,
     bass,
     bpm: pyRound(bpm, 1),

@@ -639,7 +639,7 @@ function StyleTab() {
             options={SONG_PARTS}
           />
         </Field>
-        <Field help="cut-speed" label="Beats and shots">
+        <Field group help="cut-speed" label="Beats and shots">
           <BeatPlanCard />
         </Field>
         <Field help="media-order" label="Media order">
@@ -657,7 +657,7 @@ function StyleTab() {
           />
           {st.orderMode === "continue" && <p data-continue-hint className="mt-1.5 text-[11px] text-muted">{CONTINUE_HINT}</p>}
         </Field>
-        <Field help="feel" label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
+        <Field group help="feel" label="Feel" hint={FEELS[st.feel ?? "auto"].description}>
           <div className="grid grid-cols-3 gap-1.5" data-feel-picker>
             {FEEL_IDS.map((f) => (
               <button

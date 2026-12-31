@@ -11,12 +11,11 @@ import { BALL_COLORS } from "./beat-steps-ball";
 import { endingTime, QUIET } from "./beat-steps-path";
 import { STEPS_SEED } from "./beat-steps-scene";
 import { beatDb } from "./beat-recipe";
-import { findBuildUps } from "./buildups";
 import { validCut } from "./cuts";
 import { chooseSongWindow, type GenerateOptions, type GenerateResult } from "./generator";
 import { makeClip, meanEnergy, syntheticBeats, TRACK_IDS } from "./project";
 import { BASE_TEXT } from "./text-templates";
-import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit } from "./types";
+import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -45,6 +44,7 @@ const BASE: BeatStepsLook = {
   trail: 1,
   photo: null,
   step: "glass",
+  way: "mix",
   colors: STEP_COLORS[0].colors,
   glow: 1,
   hits: ["light", "sparks"],
@@ -76,7 +76,7 @@ export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
 ];
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix" });
 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = STEP_LOOKS.find((x) => x.id === id);
@@ -121,10 +121,12 @@ export function newSteps(): BeatStepsSetup {
 
 type SongProject = Pick<Project, "analysis" | "beats" | "audioAssetId" | "lyrics" | "steps">;
 
-/** Landings closer than this (seconds) can't be told apart. */
-const CLOSEST = 0.15;
-/** "Auto" leaves beats out when they come faster than this: the ball would only shake. */
-const COMFORT = 0.33;
+/** Landings closer than this (seconds) can't be told apart: about 12 a second. */
+const CLOSEST = 0.08;
+/** A sound this close to a beat is the beat itself. */
+const SAME = 0.05;
+/** Words need a step that stays in the picture for a moment. */
+const WORD_GAP = 0.28;
 
 /** The song's biggest moment inside a part of it: where it gets loud all at once. */
 export function songDrop(project: Pick<Project, "analysis" | "beats">, from: number, to: number): number | null {
@@ -167,27 +169,95 @@ export function stepsWindow(project: Project): { start: number; end: number } {
   return { start: r3(from), end: r3(Math.min(D, from + len)) };
 }
 
+type Heard = { time: number; strength: number };
+
+/** The sound closest to a moment, within `far` seconds. The list is in order. */
+function nearest(list: readonly Heard[], t: number, far: number): Heard | null {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].time < t - far) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: Heard | null = null;
+  for (let i = lo; i < list.length && list[i].time <= t + far; i++) if (!best || Math.abs(list[i].time - t) < Math.abs(best.time - t)) best = list[i];
+  return best;
+}
+
+/** Every sound of the song. Songs listened to by an older version only have the drum-like ones. */
+const soundsOf = (a: BeatAnalysis): Heard[] => a.notes ?? a.onsets ?? [];
+
+/** A beat and the sound that is meant with it: players are a little early or late. */
+const PLAYED = 0.07;
+
+/** The sound a beat of the grid stands for: close to it, and rather the loud one than a soft one next to it. */
+function soundOf(sounds: readonly Heard[], t: number): Heard | null {
+  const close = nearest(sounds, t, PLAYED);
+  if (!close) return null;
+  let best = close;
+  const worth = (n: Heard) => (0.15 + n.strength) * (1 - Math.abs(n.time - t) / (PLAYED * 1.5));
+  for (let i = sounds.indexOf(close) - 2; i < sounds.length && (i < 0 || sounds[i].time <= t + PLAYED); i++) {
+    const n = sounds[i];
+    if (n && Math.abs(n.time - t) <= PLAYED && worth(n) > worth(best)) best = n;
+  }
+  return best;
+}
+
 /** Something is really heard at this moment (the beat grid also runs through silent parts). */
-function heard(project: SongProject, b: BeatMarker, onsets: { time: number; strength: number }[]): boolean {
+function heard(project: SongProject, b: BeatMarker, sounds: readonly Heard[]): boolean {
   if (b.manual || b.locked) return true;
   const a = project.analysis!;
   if (meanEnergy(a, b.time - 0.1, b.time + 0.25) < 0.05) return false;
-  if (!onsets.length) return true;
-  let lo = 0;
-  let hi = onsets.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (onsets[mid].time < b.time - 0.09) lo = mid + 1;
-    else hi = mid;
+  if (!sounds.length) return true;
+  return !!nearest(sounds, b.time, a.notes ? PLAYED : 0.09);
+}
+
+/** On a half, third, quarter… of the way from one beat to the next, as played notes are (an echo hardly ever is). */
+function inTime(beats: BeatMarker[], t: number): boolean {
+  let hi = 0;
+  let to = beats.length;
+  while (hi < to) {
+    const mid = (hi + to) >> 1;
+    if (beats[mid].time <= t) hi = mid + 1;
+    else to = mid;
   }
-  for (let i = lo; i < onsets.length && onsets[i].time <= b.time + 0.09; i++) if (onsets[i].strength >= 0.06) return true;
-  return false;
+  const [a, b] = [beats[hi - 1], beats[hi]];
+  if (!a || !b || b.time - a.time > 1.2) return false;
+  return [2, 3, 4, 8].some((n) => {
+    const step = (b.time - a.time) / n;
+    return step >= CLOSEST && Math.abs((t - a.time) / step - Math.round((t - a.time) / step)) * step < 0.016;
+  });
+}
+
+/**
+ * The sounds between the beats that get a landing of their own. "Auto" leaves out what isn't clearly
+ * heard: the echo right after a loud hit, and single very soft sounds (soft ones in a fast run count).
+ */
+function between(project: SongProject, beats: BeatMarker[], landed: readonly Heard[], every: boolean): Heard[] {
+  const a = project.analysis!;
+  const all = soundsOf(a);
+  // Beats the user deleted or moved: their sound has no landing either.
+  const gone = (a.beats ?? []).filter((b) => !nearest(project.beats, b.time, 0.03));
+  return all.filter((n, i) => {
+    if (nearest(landed, n.time, SAME) || nearest(gone as unknown as Heard[], n.time, SAME)) return false;
+    if (every) return true;
+    const [was, next] = [all[i - 1], all[i + 1]];
+    const [g0, g1] = [was ? n.time - was.time : 9, next ? next.time - n.time : 9];
+    if (inTime(beats, n.time)) return true;
+    if (g0 < 0.12 && n.strength < was.strength * 0.5 && g1 > 0.16) return false;
+    const run = g0 < 0.3 && g1 < 0.3 && Math.max(g0, g1) < Math.min(g0, g1) * 1.35;
+    return n.strength >= (run ? 0.09 : 0.16);
+  });
 }
 
 /** Is there anything to land on in this part of the song? */
 export function hasBeats(project: SongProject, from: number, to: number): boolean {
-  const onsets = project.analysis?.onsets ?? [];
-  return project.beats.some((b) => b.time >= from && b.time < to && heard(project, b, onsets));
+  const a = project.analysis;
+  const sounds = a ? soundsOf(a) : [];
+  if (project.beats.some((b) => b.time >= from && b.time < to && heard(project, b, sounds))) return true;
+  // Music without a beat, such as a piano alone: its notes are enough.
+  return !!a?.notes && a.notes.filter((n) => n.time >= from && n.time < to && n.strength >= 0.16).length > (to - from) / 4;
 }
 
 /** How strong each beat is among the beats around it, 0..1: a quiet verse has strong and soft beats too. */
@@ -208,18 +278,25 @@ function strengths(beats: BeatMarker[]): number[] {
 export function songOf(project: SongProject, from: number, to: number): BeatStepsSong {
   const a = project.analysis!;
   const setup = project.steps!;
-  const onsets = a.onsets ?? [];
+  const sounds = soundsOf(a);
   const inPart = (b: { time: number }) => b.time >= from && b.time < to;
   let all = project.beats;
   const silent = !hasBeats(project, from, to);
   // Nothing to land on in the whole part: an even beat, so there is a ball at all.
   if (silent && !all.some(inPart)) all = [...all, ...syntheticBeats(a.duration, a.bpm || 120).filter((b) => !all.length || inPart(b))].sort((x, y) => x.time - y.time);
-  const beats = all.filter((b) => !project.beats.length || (silent && inPart(b)) || heard(project, b, onsets));
+  const beats = all.filter((b) => !project.beats.length || (silent && inPart(b)) || heard(project, b, sounds));
   const p = strengths(beats);
-  let hits: (StepHit & { keep: boolean })[] = beats.map((b, i) => ({ t: r3(b.time), p: r2(p[i]), keep: b.manual || b.locked, ...(b.bass && { bass: true }) }));
+  // On the sound itself, not on the grid next to it. A beat set by hand stays where it was put.
+  const exact = (b: BeatMarker) => r3((b.manual || b.locked || !a.notes ? null : soundOf(a.notes, b.time))?.time ?? b.time);
+  const landed = beats.map((b) => ({ time: exact(b), strength: b.strength })).sort((x, y) => x.time - y.time);
+  const markers = new Map<StepHit, BeatMarker>();
+  let hits: (StepHit & { keep: boolean })[] = beats.map((b, i) => {
+    const h = { t: exact(b), p: r2(p[i]), keep: b.manual || b.locked, ...(b.bass && { bass: true }) };
+    markers.set(h, b);
+    return h;
+  });
 
   // Fewer landings: every second beat, or only the strong ones.
-  const count = new Map(beats.map((b, i) => [r3(b.time), { b, i }]));
   const gaps = all.slice(1).map((b, i) => b.time - all[i].time).sort((x, y) => x - y);
   const gap = gaps[gaps.length >> 1] || 0.5;
   // Counted by time from beat to beat: one that was deleted, moved or added by hand doesn't change the others.
@@ -230,19 +307,12 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
     sinceDown.set(b, b.downbeat || !before ? 0 : sinceDown.get(before)! + Math.max(1, Math.round((b.time - before.time) / gap)));
     before = b;
   }
-  const half = setup.on === "half" || (setup.on === "auto" && gap < COMFORT);
-  if (half) hits = hits.filter((h) => h.keep || (sinceDown.get(count.get(h.t)!.b) ?? 0) % 2 === 0);
-  if (setup.on === "strong") hits = hits.filter((h) => h.keep || h.p >= 0.62 || count.get(h.t)!.b.downbeat);
+  if (setup.on === "half") hits = hits.filter((h) => h.keep || (sinceDown.get(markers.get(h)!) ?? 0) % 2 === 0);
+  if (setup.on === "strong") hits = hits.filter((h) => h.keep || h.p >= 0.62 || markers.get(h)!.downbeat);
 
-  // Drum rolls: the ball runs down small steps, one per hit.
-  if (setup.on !== "strong" && setup.on !== "half")
-    for (const roll of findBuildUps(a)) {
-      if (roll.kind !== "roll") continue;
-      for (const o of onsets) {
-        if (o.time < Math.max(roll.start, roll.end - 2.2) || o.time > roll.end - 0.1) continue;
-        if (hits.every((h) => Math.abs(h.t - o.time) >= CLOSEST)) hits.push({ t: r3(o.time), p: 0.3, small: true, keep: false });
-      }
-    }
+  // Everything else that is heard: fast notes, fills and rolls between the beats.
+  if (setup.on === "auto" || setup.on === "all")
+    for (const n of between(project, all, landed, setup.on === "all")) hits.push({ t: r3(n.time), p: r2(clamp(0.14 + 0.42 * n.strength, 0.14, 0.56)), keep: false });
   hits.sort((x, y) => x.t - y.t);
 
   const words = setup.look.words ? sungWords(project) : [];
@@ -264,13 +334,17 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
     else if (!last.keep && (h.keep || h.p > last.p)) out[out.length - 1] = h;
   }
 
-  // The words sung from each landing to the next.
+  // The words sung from each landing to the next. In fast runs only some steps stay long enough to be read.
+  const bearer: number[] = [];
+  out.forEach((h, i) => {
+    if (!bearer.length || h.t - out[bearer[bearer.length - 1]].t >= WORD_GAP) bearer.push(i);
+  });
   let k = -1;
   const said = new Map<number, string[]>();
   for (const w of words) {
-    while (k + 1 < out.length && out[k + 1].t <= w.t + 0.14) k++;
+    while (k + 1 < bearer.length && out[bearer[k + 1]].t <= w.t + 0.14) k++;
     // Sung just before the first landing: it still belongs there.
-    const i = k < 0 && out[0] && out[0].t - w.t < 0.6 ? 0 : k;
+    const i = k < 0 ? (out[0] && out[0].t - w.t < 0.6 ? 0 : -1) : bearer[k];
     if (i < 0 || w.t - out[i].t > 2.5) continue;
     said.set(i, [...(said.get(i) ?? []), w.text]);
   }
@@ -447,7 +521,7 @@ export function generateSteps(project: Project, assets: Record<string, Asset>, o
   }
 
   const warnings: string[] = [];
-  if (!project.beats.length) warnings.push("No beats were found in this song: the ball follows an even beat.");
+  if (!project.beats.length && !hasBeats(project, 0, a.duration)) warnings.push("No beats were found in this song: the ball follows an even beat.");
   const win = stepsWindow(project);
   if (project.beats.length && !hasBeats(project, win.start, win.end)) warnings.push("No beats are heard in this part of the song: the ball follows an even beat. Try “Best part” in the Song step.");
   const total = r3(win.end - win.start);

@@ -60,12 +60,13 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
   const hits: (BeatStepsSong["hits"][number] & { at: number })[] = [];
   let drop: number | null = null;
   for (const p of places) {
+    const before = hits[hits.length - 1]?.at ?? -9;
     const put = (t: number) => p.at + (t - p.from) / p.speed + (steps.shift ?? 0);
     for (const h of song.hits) {
       if (h.t < p.from - 1e-3 || h.t >= p.to - 1e-3) continue;
       const at = put(h.t);
       // Where one part of the song meets the next, two beats would be one.
-      if (hits.length && at - hits[hits.length - 1].at < 0.09) continue;
+      if (at - before < 0.09) continue;
       hits.push({ ...h, at });
     }
     if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
