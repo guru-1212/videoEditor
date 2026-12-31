@@ -512,6 +512,34 @@ export interface BeatStepsLook {
   loop: boolean;
   /** All landings this many seconds later (or earlier), for a song whose beats were found a little off. */
   shift?: number;
+  /** A photo on the wall that the landings uncover piece by piece. */
+  hidden?: StepsHidden | null;
+  /** The reel is one floor of an endless tower. */
+  floor?: StepsFloor | null;
+  /** Just before the big moment the ball nearly falls off a step. */
+  almost?: boolean;
+}
+
+export interface StepsHidden {
+  on: boolean;
+  photo: string | null;
+  /** The photo's width / height. */
+  ratio: number;
+  /** What is shown last (a face), 0..1 of the photo. */
+  x: number;
+  y: number;
+  /** Written under the whole picture at the end; empty = nothing. */
+  text: string;
+}
+
+export interface StepsFloor {
+  on: boolean;
+  /** 1 = the first reel of the tower: it has no ceiling to fall through. */
+  n: number;
+  /** What stands before the number: "FLOOR", "LEVEL", "DAY"… */
+  word: string;
+  /** The next reel gets another ready look by itself. */
+  fresh: boolean;
 }
 
 /** One landing of the ball. */

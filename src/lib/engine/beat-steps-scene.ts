@@ -71,7 +71,7 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
     }
     if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
   }
-  const layout = layoutSteps({ hits, drop: steps.burst ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio });
+  const layout = layoutSteps({ hits, drop: steps.burst || steps.almost ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio });
   const scene: StepsScene = {
     layout,
     level(t) {

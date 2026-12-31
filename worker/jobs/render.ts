@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { clipPhotos } from "../../src/lib/engine/beat-steps-story";
 import { makeNoiseTile, resetSurface, SurfacePool, type Surface, type SurfaceFactory } from "../../src/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "../../src/lib/engine/compositor";
 import { levelTimes, quietParts, songLevel } from "../../src/lib/engine/duck";
@@ -282,7 +283,7 @@ export interface FrameRangeSpec {
 /** Load the assets a timeline references; fails clearly if any are missing. */
 export async function collectAssets(project: Project, preset: Record<string, Asset> = {}): Promise<Record<string, Asset>> {
   const assets: Record<string, Asset> = { ...preset };
-  for (const id of new Set(project.clips.map((c) => c.assetId).filter((x): x is string => !!x))) {
+  for (const id of new Set(project.clips.flatMap(clipPhotos))) {
     if (!assets[id]) {
       const a = await getAsset(id);
       if (a) assets[id] = a;
@@ -325,7 +326,7 @@ export async function renderFrames(
 
   // Images used in this range: decode once, downscaled to what the frame can show.
   const needed = new Set(
-    project.clips.filter((c) => (c.type === "media" || c.type === "fx") && c.assetId && c.start - 2 < t1s && c.start + c.duration + 2 > t0s).map((c) => c.assetId!),
+    project.clips.filter((c) => (c.type === "media" || c.type === "fx") && c.start - 2 < t1s && c.start + c.duration + 2 > t0s).flatMap(clipPhotos),
   );
   const images = new Map<string, FrameSource>();
   const maxSide = Math.max(W, H) * 2.2;

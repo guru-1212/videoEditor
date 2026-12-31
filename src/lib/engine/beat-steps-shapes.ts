@@ -158,6 +158,18 @@ function linePieces(line: [number, number][], n: number, len: number, h: number)
   return pts.map(([x, y]) => ({ x, y, len, h, k: (hi - y) / Math.max(1e-6, hi - lo) }));
 }
 
+/** A frame around a picture of this size, made of small steps. */
+export function framePieces(w: number, h: number): Piece[] {
+  const thick = 0.17;
+  const [W, H] = [w + thick, h + thick];
+  const [across, down] = [Math.max(6, Math.round(W / 0.42)), Math.max(6, Math.round(H / 0.42))];
+  const out: Piece[] = [];
+  for (const y of [1, -1]) for (let i = 0; i < across; i++) out.push({ x: ((i + 0.5) / across - 0.5) * W, y: (y * H) / 2, len: (W / across) * 0.94, h: thick, k: (1 - y) / 2 });
+  for (const x of [-1, 1]) for (let i = 1; i < down - 1; i++) out.push({ x: (x * W) / 2, y: (0.5 - (i + 0.5) / down) * H, len: thick, h: (H / down) * 0.92, k: (i + 0.5) / down });
+  // Around it, one after the other.
+  return out.sort((a, b) => Math.atan2(a.x, a.y) - Math.atan2(b.x, b.y));
+}
+
 /** The shape in small steps, fitted into `w` × `h` (world units); empty = no shape. */
 export function endingPieces(look: Pick<BeatStepsLook, "ending" | "name" | "nameGrid" | "logoGrid">, w: number, h: number): Piece[] {
   switch (look.ending) {

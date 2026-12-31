@@ -6,6 +6,7 @@
  * details) followed by `assets/<id>/<file>` for each stored file. Media is already compressed,
  * so the archive isn't; tar also needs no checksum pass over big videos.
  */
+import { clipPhotos, lookPhotos } from "@/lib/engine/beat-steps-story";
 import { migrateProject } from "@/lib/engine/project";
 import type { Asset, Project } from "@/lib/engine/types";
 import { list, readFile, readJson, writeFile, writeJson } from "./opfs";
@@ -104,9 +105,8 @@ export function projectAssetIds(p: Project): string[] {
   if (p.ask?.listImage) ids.add(p.ask.listImage);
   for (const v of p.talk?.voices ?? []) ids.add(v.assetId);
   for (const id of [p.talk?.picture, ...(p.talk?.sources ?? [])]) if (id) ids.add(id);
-  if (p.steps?.look.photo) ids.add(p.steps.look.photo);
-  for (const c of p.clips) if (c.assetId) ids.add(c.assetId);
-  for (const v of p.versions ?? []) for (const c of v.clips) if (c.assetId) ids.add(c.assetId);
+  for (const id of p.steps ? lookPhotos(p.steps.look) : []) ids.add(id);
+  for (const c of [...p.clips, ...(p.versions ?? []).flatMap((v) => v.clips)]) for (const id of clipPhotos(c)) ids.add(id);
   return [...ids].filter((id) => SAFE_ID.test(id));
 }
 

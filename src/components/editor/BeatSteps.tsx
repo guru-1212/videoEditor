@@ -15,6 +15,7 @@ import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surp
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { endingTime } from "@/lib/engine/beat-steps-path";
+import { hiddenOf } from "@/lib/engine/beat-steps-story";
 import { flatLook } from "@/lib/engine/beat-steps-3d";
 import { NAME_MAX } from "@/lib/engine/beat-steps-shapes";
 import { waterSong } from "@/lib/engine/water";
@@ -26,6 +27,7 @@ import { LENGTHS } from "./LeftPanel";
 import { LoopPreview } from "./LoopPreview";
 import { LyricsFind, LyricsMissPart, LyricsStatus, LyricsWords, songLyrics, WritingChoice } from "./Lyrics";
 import { SyncWords } from "./LyricsSources";
+import { StepsIdeas } from "./StepsIdeas";
 import { Hero, Uploads } from "./WizardParts";
 
 const S = () => useEditor.getState();
@@ -67,7 +69,7 @@ function useShot(shot: Shot | null): string | undefined {
   return key ? pictures.get(key) : undefined;
 }
 
-function Tile({ id, name, solid, logo, on, onClick, multi, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; children?: React.ReactNode }) {
+export function Tile({ id, name, solid, logo, on, onClick, multi, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; children?: React.ReactNode }) {
   // The user's own logo is always drawn here.
   const own = !solid || (id === "end-logo" && !!logo);
   const drawn = useShot(own ? shotOf("glow", id, logo) : null);
@@ -92,7 +94,7 @@ function Tile({ id, name, solid, logo, on, onClick, multi, children }: { id: str
   );
 }
 
-const Grid = ({ label, children }: { label: string; children: React.ReactNode }) => (
+export const Grid = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div role="group" aria-label={label} className="grid grid-cols-3 gap-2">
     {children}
   </div>
@@ -122,7 +124,7 @@ const WAYS: { value: StepsWay; label: string; title: string }[] = [
 /* The look                                                            */
 /* ------------------------------------------------------------------ */
 
-type Moment = "start" | "drop" | "end";
+export type Moment = "start" | "drop" | "end";
 type Tab = "ball" | "steps" | "hits" | "wall" | "scene" | "end";
 
 function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
@@ -133,7 +135,7 @@ function Color({ label, value, onChange }: { label: string; value: string; onCha
   );
 }
 
-async function pickImage(files: File[]): Promise<string | null> {
+export async function pickImage(files: File[]): Promise<string | null> {
   const added = await S().upload(files.slice(0, 1), { addToProject: false });
   const a = added.find((x) => x.kind === "image");
   if (!a) {
@@ -151,7 +153,7 @@ async function pickImage(files: File[]): Promise<string | null> {
 }
 
 /** A button that opens the phone's picker for one picture. */
-function PickPicture({ label, busy, onPick, id }: { label: string; busy?: boolean; onPick: (f: File[]) => void; id: string }) {
+export function PickPicture({ label, busy, onPick, id }: { label: string; busy?: boolean; onPick: (f: File[]) => void; id: string }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -212,6 +214,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
   };
   return (
     <div className="space-y-4" data-steps-look>
+      <StepsIdeas look={asked} onShow={onShow} />
       <Segmented<"3d" | "glow">
         className="w-full [&>button]:h-9"
         value={solid ? "3d" : "glow"}
@@ -416,7 +419,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "end" && (
         <div className="space-y-4" data-steps-tab="end">
-          <p className="text-xs text-muted">At the end all steps fly together into a shape.</p>
+          <p className="text-xs text-muted">{hiddenOf(look) ? "The hidden picture is the end of this reel: the steps become its frame. Take it off to use one of these." : "At the end all steps fly together into a shape."}</p>
           <Grid label="Ending">
             {ENDS.map((e) => (
               <Tile
@@ -614,7 +617,7 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
     if (!clips.length) return null;
     const ball = clips.find((c) => c.fx?.kind === "beatSteps")!;
     const { song } = ball.fx!.steps!;
-    return { project: { ...p, clips }, mute: { ...p, clips: clips.filter((c) => c.type !== "audio") }, length: Math.max(1, ball.duration), drop: song.drop == null ? null : song.drop - song.from };
+    return { project: { ...p, clips }, mute: { ...p, clips: clips.filter((c) => c.type !== "audio") }, length: Math.max(1, ball.duration), drop: song.drop == null ? null : song.drop - song.from, long: !!steps?.look.almost };
   }, [steps, tracks, settings, beats, analysis, lyrics, audioAssetId, style, own, assets]);
   // The first 3D reel loads the 3D part of the app; until it is there, a wheel turns instead of a flat picture.
   const solid = steps?.look.style === "3d";
@@ -630,7 +633,7 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
   useEffect(() => {
     const s = now.current;
     if (!s || !show.n) return;
-    clock.current.t = show.what === "start" ? 0 : show.what === "drop" ? Math.max(0, (s.drop ?? s.length * 0.4) - 1.6) : Math.max(0, s.length - endingTime(s.length) - 1.8);
+    clock.current.t = show.what === "start" ? 0 : show.what === "drop" ? Math.max(0, (s.drop ?? s.length * 0.4) - (s.long ? 2.6 : 1.6)) : Math.max(0, s.length - endingTime(s.length) - 1.8);
   }, [show]);
   const jump = (what: Moment, label: string) => (
     <button type="button" key={what} data-steps-show={what} onClick={() => onShow(what)} className="h-9 rounded-md bg-panel-2 px-2.5 text-xs font-medium text-muted hover:text-fg">

@@ -8,10 +8,11 @@
  * With the look's style "3d" the wall, the steps, the rails and the ball come from a real 3D scene
  * (beat-steps-3d.ts) and only what the hits throw around is drawn here, seen through the same camera.
  */
-import { dot3, flatLook, steps3D, view3, WALL3, type Block3, type Frame3, type Light3, type Rail3, type V3, type View3 } from "./beat-steps-3d";
+import { dot3, flatLook, steps3D, view3, WALL3, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
-import { ballAt, cameraAt, lastStepAt, lines, rnd, smooth, type Ending, type Step, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { ballAt, cameraAt, lastStepAt, lines, missAt, rnd, slowTime, smooth, type Ending, type Step, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { cropTo, floorOf, hiddenOf, piecesAt } from "./beat-steps-story";
 import { resetCtx, sideSurface, type Ctx, type Surface, type SurfaceFactory } from "./canvas";
 import type { RenderEnv } from "./compositor";
 import { fontStack } from "./fonts";
@@ -424,8 +425,7 @@ function box(ctx: Ctx, eye: Eye, b: { x: number; y: number; z?: number; len: num
 }
 
 /** Words on the front of a step, following its slant. `back`: the colour behind them. */
-function stepWords(ctx: Ctx, F: [number, number][], word: string, bright: number, a: number, c: Rgb, back: Rgb) {
-  const rows = lines(word);
+function stepWords(ctx: Ctx, F: [number, number][], word: string, bright: number, a: number, c: Rgb, back: Rgb, rows = lines(word)) {
   const w = Math.hypot(F[1][0] - F[0][0], F[1][1] - F[0][1]);
   const h = F[3][1] - F[0][1];
   if (w < 6 || h < 4) return;
@@ -736,9 +736,22 @@ export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderE
 /** A step that breaks is gone this long after its hit. */
 const BREAKS = 0.03;
 
+/** The last landing on this step: the ball can land on one several times before the big moment. */
+function felt(l: StepsLayout, i: number, t: number): Step {
+  let s = l.steps[i];
+  for (let k = i + 1; l.steps[k]?.on === i && l.steps[k].at <= t; k++) s = l.steps[k];
+  return s;
+}
+/** What is written on a step now. */
+function wordOn(l: StepsLayout, i: number, t: number): string | undefined {
+  let { word } = l.steps[i];
+  for (let k = i + 1; l.steps[k]?.on === i && l.steps[k].at <= t + 0.05; k++) word = l.steps[k].word ?? word;
+  return word;
+}
+
 /** How bright a step is, 0..1: it wakes up when the ball comes, flashes, and glows on. */
 function glowOf(l: StepsLayout, i: number, t: number, strength: number): number {
-  const s = l.steps[i];
+  const s = felt(l, i, t);
   const since = t - s.at;
   const lit = since >= 0 ? (0.62 + 0.38 * s.p) * Math.exp(-since / FADE) + STAYS : 0.16 * smooth(1 + since / 0.3);
   return Math.min(1, lit * (0.55 + 0.45 * strength));
@@ -770,13 +783,14 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   if (!e || t < e.from + 0.5)
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
-      if (Math.abs(s.y - cam.y) > cam.view * 1.1) continue;
+      if (s.on != null || Math.abs(s.y - cam.y) > cam.view * 1.1) continue;
       const since = t - s.at;
       const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
       if (out <= 0 || (since > BREAKS && s.strong && look.hits.includes("break"))) continue;
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1;
-      const dip = dipOf(s, since);
-      blocks.push({ kind: look.step, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: 1, tilt: s.tilt, c: colorOf(s), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: true, words: !!s.word && BOARDS.has(look.step), small: false, n: i });
+      const last = felt(l, i, t);
+      const dip = dipOf(last, t - last.at);
+      blocks.push({ kind: look.step, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: 1, tilt: s.tilt, c: colorOf(s), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !!wordOn(l, i, t) && BOARDS.has(look.step), small: false, n: i });
     }
   if (e) endingBlocks(e, colors, t, 1, seed).forEach((b, n) => blocks.push({ kind: look.step === "band" || look.step === "guitar" ? "drum" : look.step, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
 
@@ -825,7 +839,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
       flat: at.since < 0.15 ? SOFT[look.ball] * (0.5 + 0.5 * at.p) * Math.sin((1 - at.since / 0.15) * Math.PI * 0.5) : 0,
       hot: at.since < 1 ? Math.exp(-at.since * 6) * (0.4 + 0.6 * at.p) : 0,
       roll: at.x / l.r,
-      tumble: 0.6 + (t - l.start) * 1.5,
+      tumble: 0.6 + (slowTime(l, t) - l.start) * 1.5,
       swing: Math.sin(t * 1.9) * 0.5,
       kind: look.ball,
       photo: pic ? (pic.image as CanvasImageSource) : null,
@@ -845,8 +859,50 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   }
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, look, colors, wall, view, cam, t: t - l.start, level, blocks, rails, lights, ball, trail, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, look, colors, wall, view, cam, t: t - l.start, level, blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), lights, ball, trail, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
 }
+const LIT = new Float32Array(2 * 200);
+/** The hidden picture as it is now: behind the ball it goes along with the camera, at the end it comes forward into its frame. */
+function panelAt(l: StepsLayout, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv, cam: { x: number; y: number }): Panel3 | null {
+  const m = l.mosaic;
+  const hidden = hiddenOf(look);
+  if (!m || !hidden) return null;
+  const asset = env.assets[hidden.photo];
+  const pic = asset ? env.getFrame(clip, asset, 0) : null;
+  const e = l.ending;
+  const k = e ? smooth((t - e.from) / (e.done - e.from)) : 0;
+  const all = smooth((t - m.shown) / 0.25);
+  const { cols, rows } = m;
+  // As the file really is, so it is never stretched.
+  const crop = pic ? cropTo(m.crop.ratio, pic.width / pic.height, hidden.x, hidden.y) : m.crop;
+  return {
+    pic: pic ? (pic.image as CanvasImageSource) : null,
+    picW: pic?.width ?? 1,
+    picH: pic?.height ?? 1,
+    key: `${hidden.photo}|${crop.x}|${crop.y}|${crop.w}|${crop.h}`,
+    crop,
+    cols,
+    rows,
+    lit: piecesAt(m, l.steps, t, clamp(look.power, 0, 1.5), LIT),
+    // Quieter while the ball plays in front of it.
+    bright: lerp(0.42, 0.94, all) + (e ? 0.12 * e.beats.reduce((v, b) => (t >= b.at ? Math.max(v, Math.exp(-(t - b.at) * 4)) : v), 0) : 0),
+    x: lerp(cam.x, 0, k),
+    y: lerp(cam.y, e?.y ?? 0, k),
+    z: lerp(WALL3 + 0.05, -0.32, k),
+    w: lerp(m.big.w, m.small.w, k),
+    h: lerp(m.big.h, m.small.h, k),
+  };
+}
+
+/** The ground and the ceiling of this floor: they light up with the music, and when the ball goes through. */
+function slabsAt(l: StepsLayout, t: number, level: number, colors: Rgb[]): Slab3[] {
+  return l.slabs.map((s) => {
+    const b = ballAt(l, t);
+    const near = b ? Math.exp(-(((b.y - s.y) / 1.1) ** 2)) : 0;
+    return { ...s, c: colors[s.up ? 0 : 1 % colors.length], lit: clamp(0.35 * level + 0.75 * near, 0, 1) };
+  });
+}
+
 /** Steps with a flat front, where words can be written. */
 const BOARDS = new Set<StepsKind>(["glass", "chrome", "rainbow", "wood"]);
 /** Walls that take another colour at the big moment. */
@@ -1035,9 +1091,13 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   const e = l.ending && t >= l.ending.from ? l.ending : null;
   const sinceDrop = look.burst && l.drop != null && t >= l.drop ? t - l.drop : -1;
   const flood = sinceDrop >= 0 ? Math.exp(-sinceDrop * 1.15) : 0;
-  const closing = look.loop ? clamp((l.end - t) / 0.45, 0, 1) : 1;
+  // On a floor of the tower the next reel starts where the ball leaves: nothing goes dark there.
+  const floor = floorOf(look);
+  const fades = look.loop && !floor;
+  const closing = fades ? clamp((l.end - t) / 0.45, 0, 1) : 1;
   // It starts as it ended, with the dark wall alone, and the steps come in at once.
-  const opening = look.loop ? smooth((t - l.start) / 0.3) : 1;
+  const opening = fades ? smooth((t - l.start) / 0.3) : 1;
+  const hold = missAt(l, t);
 
   /* The wall and all the light on it */
   const lights: Light[] = [];
@@ -1077,6 +1137,9 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
     ctx.fillRect(0, 0, W, H);
   }
 
+  const panel = picture ? null : panelAt(l, look, clip, t, env, cam);
+  if (panel && !e) flatPanel(ctx, eye, panel, colors, opening);
+
   /* On the wall */
   ctx.globalCompositeOperation = "lighter";
   ctx.lineCap = "round";
@@ -1097,7 +1160,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   if (!e || t < e.from + 0.5) {
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
-      if (Math.abs(s.y - cam.y) > cam.view) continue;
+      if (s.on != null || Math.abs(s.y - cam.y) > cam.view) continue;
       const since = t - s.at;
       const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
       if (out <= 0) continue;
@@ -1106,16 +1169,21 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
         continue;
       }
       if (picture) {
-        if (s.word) solidWords(ctx, eye, look.step, s, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1));
+        const word = wordOn(l, i, t);
+        if (word) solidWords(ctx, eye, look.step, { ...s, word }, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1));
         continue;
       }
       // Pieces of the last shape take over from here.
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) * (i === l.steps.length - 1 ? 1 : 0.8) : 1;
-      const dip = dipOf(s, since);
-      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, len: s.len * out, h: s.h, d: 1 * out, c: colorOf(s), lit: glowOf(l, i, t, glowBy), a: out * going * opening * closing, word: s.word, tilt: s.tilt, pins: true, since, seed: seed + i }, glowBy);
+      const last = felt(l, i, t);
+      const dip = dipOf(last, t - last.at);
+      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, len: s.len * out, h: s.h, d: 1 * out, c: colorOf(s), lit: glowOf(l, i, t, glowBy), a: out * going * opening * closing, word: wordOn(l, i, t), tilt: s.tilt, pins: !l.mosaic, since, seed: seed + i }, glowBy);
     }
   }
+  if (panel && e) flatPanel(ctx, eye, panel, colors, closing);
   if (e && !picture) for (const b of endingBlocks(e, colors, t, closing, seed)) drawBlock(ctx, eye, look.step, b, glowBy);
+
+  if (!picture) for (const s of slabsAt(l, t, level, colors)) flatSlab(ctx, eye, s);
 
   /* Colour powder, behind the ball */
   if (has("powder")) for (const s of recent) if (s.p > 0.3) powder(ctx, eye, env.factory, s, t - s.at, colors, seed, power, much);
@@ -1133,6 +1201,9 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
     drawBall(target, scene, look, clip, t, env, eye, ball, size, level, colors, cur, seed);
   }
 
+  if (hold > 0.01) holdBreath(ctx, eye, l, t, hold, ball, colors, seed);
+  signs(ctx, eye, l, look, t, colors, level);
+
   /* Light in front */
   ctx.globalCompositeOperation = "lighter";
   ctx.lineCap = "round";
@@ -1140,7 +1211,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
     for (const s of recent) sparks(ctx, eye, ...touch(s), t - s.at, Math.round((14 + 64 * s.p * s.p + (s.p > 0.75 ? 34 : 0)) * power * much), 1.1 + 1.6 * s.p, 1.5, [WHITE, colorOf(s), mix(colorOf(s), WHITE, 0.5), ballB], seed + Math.round(s.at * 997), 1.05, s.tilt);
   if (e && has("sparks")) for (const b of e.beats) {
     // From where the ball lands on the shape.
-    const at = t >= b.at && t - b.at < 1.1 && b.at < l.end - 0.5 ? ballAt(l, b.at) : null;
+    const at = !b.air && t >= b.at && t - b.at < 1.1 && b.at < l.end - 0.5 ? ballAt(l, b.at) : null;
     if (at) sparks(ctx, eye, at.x, at.y - l.r, t - b.at, Math.round(40 * power * much * b.p), 2.2, 1.7, [WHITE, ...colors], seed + Math.round(b.at * 991));
   }
   if (has("notes")) for (const s of recent) flyingNotes(ctx, eye, s, t - s.at, colorOf(s), seed, power);
@@ -1177,7 +1248,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
     waves(ctx, eye, bx, y, sinceDrop - 0.12, colorOf(at), 5, p, 1);
     sparks(ctx, eye, bx, y, sinceDrop, Math.round(330 * Math.min(1.2, p) * much), 4.6, Math.PI, [WHITE, ballB, ballC, ...colors], seed + 5, 1.8);
   }
-  if (look.mood && look.mood !== "none") drawMood(ctx, eye, look.mood, cam, t - l.start, colors, seed, much);
+  if (look.mood && look.mood !== "none") drawMood(ctx, eye, look.mood, cam, slowTime(l, t) - l.start, colors, seed, much);
   const dark = 1 - Math.min(opening, closing);
   if (picture && dark > 0.003) {
     ctx.globalCompositeOperation = "source-over";
@@ -1185,6 +1256,156 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
     ctx.fillRect(0, 0, W, H);
   }
   resetCtx(ctx);
+}
+
+/** The hidden picture without 3D. */
+function flatPanel(ctx: Ctx, eye: Eye, p: Panel3, colors: Rgb[], a: number) {
+  if (a < 0.01) return;
+  const at = (i: number, j: number) => eye.px(p.x + (i / p.cols - 0.5) * p.w, p.y + (0.5 - j / p.rows) * p.h, p.z);
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = a;
+  quad(ctx, [at(0, 0), at(p.cols, 0), at(p.cols, p.rows), at(0, p.rows)]);
+  ctx.fillStyle = "rgb(16,17,27)";
+  ctx.fill();
+  const [cw, ch] = [(p.crop.w * p.picW) / p.cols, (p.crop.h * p.picH) / p.rows];
+  for (let r = 0; r < p.rows; r++)
+    for (let c = 0; c < p.cols; c++) {
+      const i = r * p.cols + c;
+      const seen = p.lit[i * 2];
+      const g = 0.02;
+      const [A, B, D] = [at(c + g, r + g), at(c + 1 - g, r + g), at(c + g, r + 1 - g)];
+      const E = at(c + 1 - g, r + 1 - g);
+      if (Math.min(A[0], D[0]) > eye.W || Math.max(B[0], E[0]) < 0 || A[1] > eye.H || E[1] < 0) continue;
+      if (seen < 0.02) {
+        quad(ctx, [A, B, E, D]);
+        ctx.fillStyle = "rgb(27,29,44)";
+        ctx.fill();
+        continue;
+      }
+      const v = p.bright + p.lit[i * 2 + 1];
+      ctx.save();
+      quad(ctx, [A, B, E, D]);
+      ctx.clip();
+      ctx.globalAlpha = a * seen;
+      // Its corners as they are on the wall.
+      ctx.transform(B[0] - A[0], B[1] - A[1], D[0] - A[0], D[1] - A[1], A[0], A[1]);
+      if (p.pic) ctx.drawImage(p.pic, p.crop.x * p.picW + c * cw, p.crop.y * p.picH + r * ch, cw, ch, -0.02, -0.02, 1.04, 1.04);
+      else {
+        ctx.fillStyle = css(colors[(i * 7) % colors.length]);
+        ctx.fillRect(-0.02, -0.02, 1.04, 1.04);
+      }
+      if (v < 0.98) ctx.fillStyle = css(BLACK, 1 - Math.sqrt(v));
+      else ctx.fillStyle = css(WHITE, Math.min(0.5, (v - 0.98) * 0.6));
+      ctx.fillRect(-0.02, -0.02, 1.04, 1.04);
+      ctx.restore();
+    }
+  ctx.restore();
+}
+
+/** The ground or the ceiling of a floor without 3D: two dark blocks with the hole between them. */
+function flatSlab(ctx: Ctx, eye: Eye, s: Slab3) {
+  const dir = s.up ? 1 : -1;
+  const front = 0.6;
+  ctx.globalCompositeOperation = "source-over";
+  for (const [a, b] of [[-9, s.x - s.gap], [s.x + s.gap, 9]]) {
+    const at = (x: number, y: number, z: number) => eye.px(x, s.y + y * dir, z);
+    // The top of the ground; under a ceiling the camera doesn't see.
+    if (!s.up) {
+      quad(ctx, [at(a, 0, WALL), at(b, 0, WALL), at(b, 0, front), at(a, 0, front)]);
+      ctx.fillStyle = "rgb(44,46,66)";
+      ctx.fill();
+    }
+    quad(ctx, [at(a, 0, front), at(b, 0, front), at(b, 6, front), at(a, 6, front)]);
+    ctx.fillStyle = "rgb(24,25,38)";
+    ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    trace(ctx, [...at(a, 0, front), ...at(b, 0, front)]);
+    lightLine(ctx, eye.unit * 0.06, s.c, 0.55 + 0.45 * s.lit, 0.4 + 0.6 * s.lit);
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+/** While the ball hangs on the edge: all but the ball goes dark, and crumbs fall off the step. */
+function holdBreath(ctx: Ctx, eye: Eye, l: StepsLayout, t: number, hold: number, ball: ReturnType<typeof ballAt>, colors: Rgb[], seed: number) {
+  const m = l.miss!;
+  const u = eye.unit;
+  const c = colors[(l.steps.find((s) => s.at === m.from)?.color ?? 0) % colors.length];
+  ctx.globalCompositeOperation = "source-over";
+  for (let i = 0; i < 26; i++) {
+    const born = m.from + 0.2 + ((m.to - m.from) * i) / 26;
+    const since = (t - born) * 0.75;
+    if (since <= 0 || since > 1.5) continue;
+    const r = (k: number) => rnd(seed, 300 + k, i);
+    const [x, y] = eye.px(m.x - m.side * 0.12 * r(1) + m.side * 0.25 * since * r(2), m.y - 0.12 - 1.9 * since * since, 0.3 * (r(3) - 0.3));
+    const s = u * (0.012 + 0.026 * r(4) ** 2);
+    const turn = r(5) * TAU + since * 6;
+    ctx.fillStyle = css(mix(mix(c, [150, 145, 150], 0.7), WHITE, 0.3 * r(6)), Math.min(1, 1.6 - since) * hold);
+    quad(ctx, [0, 1.9, 3.6].map((a) => [x + Math.cos(turn + a) * s * 1.5, y + Math.sin(turn + a) * s * 1.5] as [number, number]));
+    ctx.fill();
+  }
+  const [x, y] = ball ? eye.px(ball.x, ball.y) : [eye.W / 2, eye.H / 2];
+  const g = ctx.createRadialGradient(x, y, u * 0.9, x, y, u * 4.4);
+  g.addColorStop(0, css(BLACK, 0));
+  g.addColorStop(0.45, css([4, 3, 14], 0.5 * hold));
+  g.addColorStop(1, css([4, 3, 14], 0.9 * hold));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, eye.W, eye.H);
+}
+
+/** Words that light up in the scene, in a box this wide and high around (x, y). */
+function sign(ctx: Ctx, eye: Eye, text: string, x: number, y: number, w: number, h: number, z: number, c: Rgb, a: number) {
+  if (a < 0.02 || !text) return;
+  // With a camera that looks from the side it still stays inside the picture.
+  const [left, right] = [-0.5, 0.5].map((d) => eye.px(x + d * w, y, z)[0]);
+  const rim = eye.W * 0.03;
+  x += (Math.max(0, rim - left) - Math.max(0, right - (eye.W - rim))) / eye.scale(x, y, z);
+  const at = (dx: number, dy: number) => eye.px(x + dx * w, y + dy * h, z);
+  const F = [at(-0.5, 0.5), at(0.5, 0.5), at(0.5, -0.5), at(-0.5, -0.5)];
+  const [px, py] = at(0, 0);
+  if (py < -h * eye.unit || py > eye.H + h * eye.unit) return;
+  ctx.globalCompositeOperation = "lighter";
+  glow(ctx, px, py, w * 0.62 * eye.unit, h * 0.9 * eye.unit, c, 0.34 * a);
+  ctx.globalCompositeOperation = "source-over";
+  stepWords(ctx, F, text, 1, a, mix(c, WHITE, 0.82), c, [text]);
+}
+
+/** The number of this floor and of the next one, and what stands under the whole picture. */
+function signs(ctx: Ctx, eye: Eye, l: StepsLayout, look: BeatStepsLook, t: number, colors: Rgb[], level: number) {
+  const floor = floorOf(look);
+  const half = eye.W / eye.unit / 2;
+  if (floor) {
+    const word = floor.word.trim();
+    const name = (n: number) => `${word}${word ? " " : ""}${n}`;
+    const pulse = 0.82 + 0.18 * level;
+    // Beside the ball's way in, under the ceiling.
+    const first = l.steps[0];
+    const top = l.slabs.find((s) => s.up);
+    const b0 = ballAt(l, l.start);
+    if (first && b0) {
+      const side = (top ? top.x : b0.x) > 0 ? -1 : 1;
+      const w = Math.min(2.2, half * 0.86);
+      const mid = (cameraAt(l, l.start).x + cameraAt(l, l.start + 1.2).x) / 2;
+      const y = top ? top.y - 0.62 : Math.min(b0.y, first.y + 3.2);
+      sign(ctx, eye, name(floor.n), mid + side * (half - w / 2 - 0.05), y, w, 0.72, -0.9, colors[0], pulse * smooth((t - l.start + 0.2) / 0.3) * (1 - smooth((t - l.start - 5) / 0.5)));
+    }
+    const low = l.slabs.find((s) => !s.up);
+    if (low) {
+      const side = low.x > 0 ? -1 : 1;
+      const w = Math.min(2.4, half + Math.abs(low.x) - low.gap - 0.2);
+      sign(ctx, eye, `▼ ${name(floor.n + 1)}`, side * (half - w / 2 - 0.1), low.y - 0.5, w, 0.62, 0.74, colors[1 % colors.length], pulse * smooth((t - (l.end - 3.2)) / 0.5));
+    }
+  }
+  const text = hiddenOf(look)?.text.trim();
+  if (l.mosaic && text) {
+    const a = smooth((t - l.mosaic.shown - 0.12) / 0.25);
+    const grow = 1 + 0.18 * (1 - a);
+    // A very short reel has no frame of steps: there it stands in the photo that fills the wall.
+    const c = cameraAt(l, t);
+    const [x, y] = l.ending ? [0, l.ending.y - l.mosaic.small.h / 2 - (floor ? 0.58 : 0.74)] : [c.x, c.y - l.view * (floor ? 0.22 : 0.32)];
+    sign(ctx, eye, text, x, y, Math.min(half * 1.9, 5.4) * grow, (floor ? 0.8 : 1) * grow, 0, colors[0], a);
+  }
 }
 
 /** Rings of light running out from a hit. `flat`: 1 = round (in the air), less = lying on the wall. */
@@ -1393,7 +1614,7 @@ function trails(ctx: Ctx, eye: Eye, l: StepsLayout, t: number, look: BeatStepsLo
   let hit = i >= 0 ? l.steps[i].at : -99;
   // In a fast run only the last two jumps: more would be a tangle.
   let older = i > 0 ? l.steps[i - 1].at : -99;
-  for (const x of beats) if (x.at <= t) [hit, older] = [x.at, hit];
+  for (const x of beats) if (x.at <= t && !x.air) [hit, older] = [x.at, hit];
   const ribbon = (from: number, to: number, alpha: number) => {
     if (to - from < 0.012 || alpha < 0.02) return;
     const n = Math.max(4, Math.round((to - from) / 0.016));

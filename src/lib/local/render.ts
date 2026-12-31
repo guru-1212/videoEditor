@@ -5,6 +5,7 @@
  */
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { load3D, uses3D } from "@/lib/client/steps-3d";
+import { clipPhotos } from "@/lib/engine/beat-steps-story";
 import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { makeNoiseTile, resetSurface, SurfacePool } from "@/lib/engine/canvas";
 import { projectDuration, renderFrame, visibleMediaAt, type FrameSource, type RenderEnv } from "@/lib/engine/compositor";
@@ -193,7 +194,7 @@ export async function renderLocal(project: Project, settings: ExportSettings, as
 
   // Images: decode once.
   const images = new Map<string, FrameSource>();
-  for (const id of new Set(project.clips.filter((c) => (c.type === "media" || c.type === "fx") && c.assetId).map((c) => c.assetId!))) {
+  for (const id of new Set(project.clips.filter((c) => c.type === "media" || c.type === "fx").flatMap(clipPhotos))) {
     const a = assets[id];
     if (a?.kind !== "image") continue;
     const img = new Image();

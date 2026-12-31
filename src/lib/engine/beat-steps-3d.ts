@@ -4,7 +4,8 @@
  * (tests, a phone without WebGL) the same reel is drawn flat by beat-steps-draw.ts. Pure.
  */
 import type { Rgb } from "./beat-steps-ball";
-import type { Rail } from "./beat-steps-path";
+import type { Rail, Slab } from "./beat-steps-path";
+import type { Crop } from "./beat-steps-story";
 import type { BeatStepsLook, StepsBall, StepsKind } from "./types";
 
 export type V3 = [number, number, number];
@@ -64,6 +65,33 @@ export interface Light3 {
   reach: number;
 }
 
+/** The photo on the wall, piece by piece. */
+export interface Panel3 {
+  /** Null while it loads (or when it is gone): coloured pieces. */
+  pic: CanvasImageSource | null;
+  picW: number;
+  picH: number;
+  key: string;
+  crop: Crop;
+  cols: number;
+  rows: number;
+  /** For each piece: how much of it is seen, and how much brighter than the others it is. */
+  lit: Float32Array;
+  bright: number;
+  /** Its middle and size. */
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+}
+
+export interface Slab3 extends Slab {
+  c: Rgb;
+  /** 0..1 */
+  lit: number;
+}
+
 export interface Frame3 {
   W: number;
   H: number;
@@ -78,6 +106,8 @@ export interface Frame3 {
   level: number;
   blocks: Block3[];
   rails: Rail3[];
+  panel?: Panel3 | null;
+  slabs?: Slab3[];
   lights: Light3[];
   ball: { x: number; y: number; r: number; /** 0..0.2: pressed flat by a landing. */ flat: number; hot: number; roll: number; tumble: number; swing: number; kind: StepsBall; photo: CanvasImageSource | null; photoKey: string } | null;
   /** The ball's last moments, oldest first. */

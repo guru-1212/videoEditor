@@ -5,6 +5,7 @@
  */
 import * as T from "three";
 import { bandDecor } from "./decor";
+import { Story } from "./story";
 import { bandKind, makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { ballSkin, bricks, fromCanvas, canvas2d, hearts, neonGrid, planks, plaster, softDot, type WallPaper } from "./textures";
 import { WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
@@ -42,6 +43,7 @@ export class Scene3D implements Steps3D {
   private frame = 0;
   private lost = false;
   private decor = bandDecor();
+  private story = new Story();
   /** What the materials were made ready for. */
   private warm = new Set<string>();
   /** How large the live picture is drawn, and how fast the last ones came. */
@@ -77,7 +79,7 @@ export class Scene3D implements Steps3D {
       this.hits.push(l);
       this.scene.add(l);
     }
-    this.scene.add(this.ballLight, this.ballRoot, this.decor.root);
+    this.scene.add(this.ballLight, this.ballRoot, this.decor.root, this.story.root);
 
     const dot = softDot();
     this.halo = new T.Sprite(new T.SpriteMaterial({ map: dot, ...ADDS, premultipliedAlpha: true, toneMapped: false }));
@@ -444,6 +446,7 @@ export class Scene3D implements Steps3D {
 
     this.wall(f);
     this.decor.set(f);
+    this.story.set(f);
 
     // The lights of the hits.
     this.hits.forEach((l, i) => {

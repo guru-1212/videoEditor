@@ -3,6 +3,7 @@
  * keeps everything in the device's private storage (see opfs.ts) and runs the jobs (probe,
  * analyze, render) right here in the page, one at a time per lane like worker/index.ts.
  */
+import { clipPhotos } from "@/lib/engine/beat-steps-story";
 import { extOf, kindOf, MIME_BY_EXT } from "@/lib/engine/formats";
 import { createProject, migrateProject, hasPicture } from "@/lib/engine/project";
 import { projectDuration } from "@/lib/engine/compositor";
@@ -279,7 +280,7 @@ const HANDLERS: Record<JobType, Handler> = {
     const { project, settings } = job.payload as { project: Project; settings: ExportSettings };
     const safeName = (settings.fileName || project.name || "reel").replace(/[^a-zA-Z0-9-_ ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "reel";
     const assets: Record<string, Asset> = {};
-    for (const id of new Set(project.clips.map((c) => c.assetId).filter((x): x is string => !!x))) {
+    for (const id of new Set(project.clips.flatMap(clipPhotos))) {
       const a = await getAsset(id);
       if (a) assets[id] = a;
     }

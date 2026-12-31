@@ -341,6 +341,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
     canNext = !why;
     hint = why;
     if (cur === "Ball look" && !why && project.steps?.look.ball === "photo" && !(project.steps.look.photo && assets[project.steps.look.photo])) hint = "No photo yet: a plain coin is used";
+    if (cur === "Ball look" && !why && project.steps?.look.hidden?.on && !project.steps.look.hidden.photo) hint = "Choose the photo to hide, or take it off";
     if (cur === "Ball look" && !why && project.steps?.look.wall === "video" && (processing || uploading)) {
       canNext = false;
       hint = "Getting your video ready…";

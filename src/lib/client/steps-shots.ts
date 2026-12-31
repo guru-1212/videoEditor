@@ -5,6 +5,7 @@
  */
 import { GLOW_LOOKS, newSteps, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
+import { newFloor, newHidden } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
 import type { BeatStepsLook, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsWall } from "@/lib/engine/types";
 
@@ -21,6 +22,8 @@ export interface Shot {
 }
 
 export const SAMPLE = 12;
+/** Stands for the user's photo in the little pictures (drawn by steps-tiles.ts). */
+export const SAMPLE_PHOTO = "sample-photo";
 export const HIT = 0.6 * 9;
 
 export interface Choice<T extends string> {
@@ -107,6 +110,13 @@ export const ENDS: Choice<StepsEnding>[] = [
   { id: "none", name: "No shape" },
 ];
 
+/** What makes people watch to the end (StepsIdeas.tsx). */
+export const IDEAS: Choice<"hidden" | "floor" | "almost">[] = [
+  { id: "hidden", name: "Hidden picture" },
+  { id: "floor", name: "Endless tower" },
+  { id: "almost", name: "Almost falls" },
+];
+
 /** The picture of a choice. `logo`: the user's own, when there is one (flat only). */
 export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null): Shot {
   const [group, what] = [id.slice(0, id.indexOf("-")), id.slice(id.indexOf("-") + 1)];
@@ -127,6 +137,12 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
     case "wall": {
       const w = WALLS.find((x) => x.id === what)!;
       return make({ wall: what === "video" ? "plain" : w.id, hits: ["light"], ...(solid ? { wallColor: w.color3 ?? "#50546c", bright: w.bright3 } : { ...(w.color && { wallColor: w.color }), ...(w.id === "color" && { bright: 0.6 }) }) }, HIT + 0.08, 1, 0.38);
+    }
+    case "idea": {
+      const more = { ...(solid && { camera: "front" as const, bright: 0.42 }), hits: ["light", "sparks"] as StepsHitFx[] };
+      if (what === "hidden") return make({ ...more, hidden: { ...newHidden(SAMPLE_PHOTO, 0.75), y: 0.42 } }, 8.5, 1, 0.42);
+      if (what === "floor") return make({ ...more, floor: { ...newFloor(), n: 2 } }, 0.22, 1, 0.3);
+      return make({ ...more, hits: [], almost: true }, 5.74, 0.8, 0.42);
     }
     case "rail":
       return make({ rail: what as StepsRail, hits: [], bright: 0.5 }, 5.2, 1, 0.42, undefined, true);
@@ -155,4 +171,5 @@ export const TILES: string[] = [
   ...CAMERAS.map((b) => `camera-${b.id}`),
   ...MOODS.map((b) => `mood-${b.id}`),
   ...ENDS.map((b) => `end-${b.id}`),
+  ...IDEAS.map((b) => `idea-${b.id}`),
 ];

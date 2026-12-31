@@ -5,6 +5,7 @@
  */
 import { SurfacePool, makeNoiseTile, type Surface, type SurfaceFactory } from "@/lib/engine/canvas";
 import type { FrameSource, RenderEnv } from "@/lib/engine/compositor";
+import { clipPhotos } from "@/lib/engine/beat-steps-story";
 import { quietParts, songLevel } from "@/lib/engine/duck";
 import { sourceTimeAt, valueAt } from "@/lib/engine/keyframes";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
@@ -229,12 +230,13 @@ export class PreviewMedia {
   preload(project: Project, t: number) {
     for (const c of project.clips) {
       // An effect can have a picture too (a photo on the falling ball).
-      if ((c.type !== "media" && c.type !== "fx") || !c.assetId) continue;
-      if (c.start > t + LOOKAHEAD || c.start + c.duration < t - 0.5) continue;
-      const a = this.assets[c.assetId];
-      if (!a) continue;
-      if (a.kind === "image") this.image(a);
-      else if (a.kind === "video" && c.type === "media") this.video(c, a);
+      if ((c.type !== "media" && c.type !== "fx") || c.start > t + LOOKAHEAD || c.start + c.duration < t - 0.5) continue;
+      for (const id of clipPhotos(c)) {
+        const a = this.assets[id];
+        if (!a) continue;
+        if (a.kind === "image") this.image(a);
+        else if (a.kind === "video" && c.type === "media") this.video(c, a);
+      }
     }
   }
 

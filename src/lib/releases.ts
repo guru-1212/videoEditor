@@ -18,6 +18,33 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.69",
+    title: "Beat Steps: keep people watching",
+    items: [
+      {
+        id: "69-hidden",
+        title: "A hidden picture",
+        what: "Every landing of the ball shows one small piece of your photo on the wall, so people stay to see what it is. The part you choose, such as the face, stays dark until the end. Then the steps become a frame round the whole picture, with your words under it.",
+        test: ["Home › Beat Steps: add a song, and in Look tap “Hidden picture”.", "Choose a photo, then tap the face in the small photo.", "Write something under it, like “It’s Bruno!”, and tap “End”.", "Make and export: the photo is in the video too."],
+        help: "steps-ideas",
+      },
+      {
+        id: "69-tower",
+        title: "An endless tower",
+        what: "Every reel is one floor. At the end the ball falls through a hole in the ground, and your next Beat Steps reel starts where it comes through the ceiling. The number goes up by itself, and every floor can have another look. You can call it FLOOR, LEVEL, DAY…",
+        test: ["In Look tap “Endless tower”, then Make.", "Start another Beat Steps reel: it is Floor 2, with another look.", "Watch the end of the first and the start of the second: the hole is at the same place."],
+        help: "steps-ideas",
+      },
+      {
+        id: "69-almost",
+        title: "The ball almost falls",
+        what: "Just before the song’s big moment the ball rolls to the edge of a step, everything goes dark, and it is saved exactly on the beat. No beat is left out: every sound before it is still a hop or a shake.",
+        test: ["In Look tap “Almost falls”, then “Big moment”.", "Tap “Hear it”: it lands on the loud beat."],
+        help: "steps-ideas",
+      },
+    ],
+  },
+  {
     version: "1.0.68",
     title: "One button for the newest version",
     items: [

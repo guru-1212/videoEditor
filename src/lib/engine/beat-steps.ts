@@ -110,7 +110,7 @@ export const GLOW_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
 export const looksOf = (style: BeatStepsLook["style"]) => (style === "3d" ? STEP_LOOKS : GLOW_LOOKS);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow" });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost });
 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);

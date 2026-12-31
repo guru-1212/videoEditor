@@ -2,8 +2,9 @@
 /** What a "Beat Steps" reel takes over from the last one: the whole look and the length. The song and the title are new every time. */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { newSteps } from "@/lib/engine/beat-steps";
-import type { BeatStepsSetup, Project, StyleSettings } from "@/lib/engine/types";
+import { looksOf, newSteps, withPreset } from "@/lib/engine/beat-steps";
+import { FLOOR_MAX } from "@/lib/engine/beat-steps-story";
+import type { BeatStepsLook, BeatStepsSetup, Project, StyleSettings } from "@/lib/engine/types";
 
 interface StepsPrefs {
   setup: Partial<BeatStepsSetup> | null;
@@ -22,11 +23,33 @@ export function nextSteps(): BeatStepsSetup {
   delete look.shift;
   // Before 1.0.64 there was only the flat look: the next reel is in 3D, with a 3D look.
   if (!setup.look?.style) return { ...fresh, ...setup, look: { ...fresh.look, ...(({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }) => ({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }))(look) }, preset: fresh.preset, title: "" };
+  // Another photo every time; the tower goes on, with another look when that is wanted.
+  if (look.hidden) look.hidden = { ...look.hidden, photo: null, text: "" };
+  if (look.floor?.on) {
+    look.floor = { ...look.floor, n: Math.min(FLOOR_MAX, look.floor.n + 1) };
+    if (look.floor.fresh) return { ...fresh, ...setup, ...nextLook(look, setup.preset ?? null), title: "" };
+  }
   return { ...fresh, ...setup, look, title: "" };
+}
+
+/** The ready look after this one. A ball with the user's own photo stays that. */
+function nextLook(look: BeatStepsLook, preset: string | null): Pick<BeatStepsSetup, "look" | "preset"> {
+  const list = looksOf(look.style);
+  const { id } = list[(list.findIndex((l) => l.id === preset) + 1) % list.length];
+  const next = withPreset(look, id);
+  return { look: look.ball === "photo" ? { ...next, ball: look.ball, ballColors: look.ballColors } : next, preset: id };
 }
 
 /** The song part the last reel used; the best part of the song the first time. */
 export const nextStepsStyle = (): StepsPrefs["style"] => ({ songPart: "best", ...useStepsPrefs.getState().style });
+
+/** The tower was changed on a reel that is already on the timeline: the next one goes on from there. */
+export function rememberFloor(p: Project): void {
+  const { setup } = useStepsPrefs.getState();
+  const floor = p.steps?.look.floor;
+  if (!setup?.look?.style) rememberSteps(p);
+  else useStepsPrefs.setState({ setup: { ...setup, look: { ...setup.look, floor } } });
+}
 
 /** Called when a reel is made. */
 export function rememberSteps(p: Project): void {

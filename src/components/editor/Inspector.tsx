@@ -1182,7 +1182,7 @@ export function FxPanel({ clips }: ForClips) {
                 const end = clip.start + clip.duration;
                 const { song } = fx.steps!;
                 const drop = song.drop == null ? null : songToReel(S().project!, song.drop);
-                S().setTime(Math.max(0, m === "end" ? end - endingTime(clip.duration) - 1.8 : m === "drop" && drop != null ? drop - 1.6 : clip.start));
+                S().setTime(Math.max(0, m === "end" ? end - endingTime(clip.duration) - 1.8 : m === "drop" && drop != null ? drop - (fx.steps!.almost ? 2.6 : 1.6) : clip.start));
                 S().setPlaying(true);
               }}
             />
