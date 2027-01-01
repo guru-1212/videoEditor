@@ -4,7 +4,9 @@ import { AlertTriangle, CheckCircle2, Download, Film, Loader2, Send, X } from "l
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "@/lib/client/api";
+import { saveReel, savesItself, useSaving } from "@/lib/client/gallery";
 import { useEditor } from "@/lib/editor/store";
+import { autoName, exportName } from "@/lib/engine/file-name";
 import { androidBridge, LOCAL_MODE } from "@/lib/local/mode";
 import { formatBytes, formatTime } from "@/lib/engine/formats";
 import { timelineEnd } from "@/lib/engine/timeline-ops";
@@ -43,21 +45,18 @@ export function ExportDialog() {
   const [history, setHistory] = useState<Job[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
   const es = project.exportSettings;
+  /** The export whose saving is shown: the one tapped last, else the newest. */
+  const [tapped, setTapped] = useState<string | null>(null);
+  const said = useSaving((s) => s.said);
+  const busy = useSaving((s) => s.busy);
 
   /** Phone build: the file lives in device storage, so it's saved through the app (or a blob download). */
   const saveLocal = (e: React.MouseEvent, key: string) => {
     if (!LOCAL_MODE) return;
     e.preventDefault();
-    setSaved("Saving…");
-    const t0 = performance.now();
-    import("@/lib/local/save")
-      .then(({ saveToDevice }) => saveToDevice(key, (f) => setSaved(`Saving… ${Math.round(f * 100)}%`)))
-      .then(
-        (msg) => setSaved(`${msg} · took ${secs((performance.now() - t0) / 1000)}`),
-        (err: Error) => setSaved(`Could not save: ${err.message}`),
-      );
+    setTapped(key);
+    void saveReel(key);
   };
   /** Saves the reel, then opens the Post screen with this export chosen. */
   const postReel = async (key: string) => {
@@ -80,6 +79,9 @@ export function ExportDialog() {
   }, [history, jobs, project.id]);
   const active = renders.find((j) => j.status === "queued" || j.status === "running");
   const latest = renders[0];
+  const file = latest?.status === "done" && latest.result?.file ? String(latest.result.file) : null;
+  const saved = (tapped && said[tapped]) || (file && said[file]) || null;
+  const inGallery = !!file && !!said[file]?.startsWith("Saved");
 
   const duration = timelineEnd(project.clips);
   const { width, height } = frameSize(es.aspectRatio, es.resolution);
@@ -88,10 +90,11 @@ export function ExportDialog() {
 
   const start = async () => {
     setError(null);
+    setTapped(null);
     setStarting(true);
     try {
       await useEditor.getState().saveNow();
-      const job = await api.render(useEditor.getState().project!, { ...es, fileName: es.fileName || project.name });
+      const job = await api.render(useEditor.getState().project!, { ...es, fileName: exportName(useEditor.getState().project!, new Date()) });
       useEditor.getState().trackJob(job);
     } catch (e) {
       setError((e as Error).message);
@@ -139,8 +142,8 @@ export function ExportDialog() {
             <Field label="Bitrate" hint="optional, overrides quality">
               <TextInput type="number" placeholder="Auto" value={es.bitrate ?? ""} min={500} max={80000} onChange={(e) => set({ bitrate: e.target.value ? Number(e.target.value) : null })} />
             </Field>
-            <Field label="File name">
-              <TextInput value={es.fileName} placeholder={project.name} onChange={(e) => set({ fileName: e.target.value })} />
+            <Field label="File name" hint="empty = theme, date and time">
+              <TextInput aria-label="File name" value={es.fileName} placeholder={autoName(project, new Date())} onChange={(e) => set({ fileName: e.target.value })} />
             </Field>
           </div>
           <div className="space-y-1.5">
@@ -197,8 +200,8 @@ export function ExportDialog() {
               </p>
               {latest.result.timing ? <TimeReport t={latest.result.timing as ExportTiming} /> : null}
               <a href={fileUrl(String(latest.result.file), true)} download onClick={(e) => saveLocal(e, String(latest.result!.file))}>
-                <Button variant="primary" size="sm" className="w-full" icon={<Download size={14} />}>
-                  {LOCAL_MODE && androidBridge() ? "Save to gallery" : "Download"}
+                <Button variant={inGallery && savesItself() ? "secondary" : "primary"} size="sm" className="w-full" disabled={!!file && busy[file]} icon={<Download size={14} />}>
+                  {savesItself() ? (inGallery ? "Save to gallery again" : "Save to gallery") : "Download"}
                 </Button>
               </a>
               {saved && (

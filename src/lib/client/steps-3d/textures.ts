@@ -231,6 +231,14 @@ export function ballSkin(look: Pick<BeatStepsLook, "ball" | "ballColors">): { ma
   const map: Rgb[] = new Array(w * h);
   const light: Rgb[] = new Array(w * h);
   const K: Rgb = [0, 0, 0];
+  // Cut stone: every point belongs to the closest of these.
+  const cuts = look.ball === "gem" ? Array.from({ length: 150 }, (_, i) => {
+    // Evenly over the ball, a little out of line.
+    const q = clamp(1 - (2 * (i + 0.5)) / 150 + 0.02 * (rnd(9, 1, i) - 0.5), -1, 1);
+    const a = i * 2.39996 + 0.35 * rnd(9, 2, i);
+    const s = Math.sqrt(1 - q * q);
+    return [s * Math.cos(a), q, s * Math.sin(a), rnd(9, 3, i)];
+  }) : [];
   for (let y = 0, i = 0; y < h; y++) {
     const lat = (y / h) * Math.PI;
     for (let x = 0; x < w; x++, i++) {
@@ -243,6 +251,18 @@ export function ballSkin(look: Pick<BeatStepsLook, "ball" | "ballColors">): { ma
         const k = Math.floor(q);
         map[i] = mix(list[k % 6], list[(k + 1) % 6], clamp((q - k - 0.82) / 0.18, 0, 1));
         light[i] = mix(K, map[i], 0.2);
+        continue;
+      }
+      if (look.ball === "gem") {
+        // With a light stripe around its middle.
+        let [best, tone] = [-2, 0];
+        for (const s of cuts) {
+          const d = s[0] * px + s[1] * py + s[2] * pz;
+          if (d > best) [best, tone] = [d, s[3]];
+        }
+        const line = clamp((0.17 - Math.abs(py)) / 0.02, 0, 1);
+        map[i] = mix(mix(mix(A, K, 0.35), B, tone ** 1.5), C, line);
+        light[i] = mix(K, map[i], 0.34 + 0.2 * line);
         continue;
       }
       const wx = noise3(px * 1.7 + 4, py * 1.7, pz * 1.7) - 0.5;

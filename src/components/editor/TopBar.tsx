@@ -105,7 +105,7 @@ export function useRegenerateItems() {
   ];
 }
 
-const useExporting = () => useEditor((s) => Object.values(s.jobs).some((j) => j.type === "render" && (j.status === "queued" || j.status === "running")));
+const useExporting = () => useEditor((s) => Object.values(s.jobs).some((j) => j.type === "render" && j.projectId === s.project?.id && (j.status === "queued" || j.status === "running")));
 
 /** Phone: back, undo, redo, everything else (⋯) and Export, each big enough for a finger. */
 export function PhoneTopBar() {

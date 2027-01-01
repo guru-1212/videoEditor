@@ -15,6 +15,7 @@ import { create } from "zustand";
 import { api, ApiError, uploadFile } from "@/lib/client/api";
 import { footageToDescribe, generateReel, type GenerateOptions } from "@/lib/engine/generator";
 import { measureSubjects } from "@/lib/client/subject-scan";
+import { saveReel, savesItself } from "@/lib/client/gallery";
 import { markersFromAnalysis, migrateProject, TRACK_IDS, uid } from "@/lib/engine/project";
 import { newSeed } from "@/lib/engine/random";
 import { styleCandidates } from "@/lib/engine/styles";
@@ -281,6 +282,10 @@ let backupTimer: ReturnType<typeof setTimeout> | null = null;
 let editPreviewTimer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> | null = null;
 const pollers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Exports that are still running: they are followed to the end, also when another reel is opened. */
+const exporting = new Set<string>();
+/** Finished exports that were told about and saved already. */
+const exported = new Set<string>();
 
 export const useEditor = create<Editor>()((set, get) => {
   function scheduleSave() {
@@ -435,8 +440,11 @@ export const useEditor = create<Editor>()((set, get) => {
     },
 
     reset() {
-      for (const t of pollers.values()) clearTimeout(t);
-      pollers.clear();
+      for (const [id, t] of pollers)
+        if (!exporting.has(id)) {
+          clearTimeout(t);
+          pollers.delete(id);
+        }
       if (saveTimer) clearTimeout(saveTimer);
       set({ ...initial });
     },
@@ -686,11 +694,24 @@ export const useEditor = create<Editor>()((set, get) => {
       set((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
       if (pollers.has(job.id)) clearTimeout(pollers.get(job.id)!);
       const finished = job.status === "done" || job.status === "error" || job.status === "canceled";
+      if (job.type === "render") {
+        if (!finished) exporting.add(job.id);
+        else {
+          exporting.delete(job.id);
+          pollers.delete(job.id);
+          if (exported.has(job.id)) return;
+          exported.add(job.id);
+        }
+      }
       if (finished) {
         pollers.delete(job.id);
         if (job.type === "analyze") applyAnalysis(job);
         if (job.type === "render") {
-          if (job.status === "done") get().notify("Export ready — open Export to download", "ok");
+          const key = job.status === "done" && job.result?.file ? String(job.result.file) : null;
+          if (key && savesItself()) {
+            get().notify("Export ready: saving it to your gallery", "ok");
+            void saveReel(key).then((said) => get().notify(said ?? "The reel is ready, but saving it didn't work. Open Export to try again.", said ? "ok" : "error"));
+          } else if (job.status === "done") get().notify("Export ready — open Export to download", "ok");
           else if (job.status === "error") get().notify(`Export failed: ${job.error ?? "unknown error"}`, "error");
         }
         return;
@@ -701,7 +722,10 @@ export const useEditor = create<Editor>()((set, get) => {
           try {
             get().trackJob(await api.job(job.id));
           } catch (e) {
-            if (e instanceof ApiError && e.status === 404) pollers.delete(job.id);
+            if (e instanceof ApiError && e.status === 404) {
+              pollers.delete(job.id);
+              exporting.delete(job.id);
+            }
             else get().trackJob(job); // transient: keep polling
           }
         }, 700),

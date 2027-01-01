@@ -43,7 +43,8 @@ export const DEFAULT_EXPORT: ExportSettings = {
   bitrate: null,
   aspectRatio: "9:16",
   audioVolume: 1,
-  fileName: "my-reel",
+  // Empty: named after the theme, the date and the time (file-name.ts).
+  fileName: "",
 };
 
 export function createProject(id: string, name: string): Project {
@@ -125,7 +126,8 @@ export function migrateProject(raw: Partial<Project> & { id: string; name: strin
     ...raw,
     settings: { ...base.settings, ...(raw.settings ?? {}) },
     style: { ...base.style, ...(raw.style ?? {}) },
-    exportSettings: { ...base.exportSettings, ...(raw.exportSettings ?? {}) },
+    // ("my-reel" was every reel's name before 1.0.71, not one the user wrote.)
+    exportSettings: { ...base.exportSettings, ...(raw.exportSettings ?? {}), ...(raw.exportSettings?.fileName === "my-reel" && { fileName: "" }) },
     beatSettings: { ...base.beatSettings, ...(raw.beatSettings ?? {}) },
     tracks: raw.tracks?.length ? raw.tracks : base.tracks,
     clips: (raw.clips ?? []).map((c) => makeClip({ ...c })),

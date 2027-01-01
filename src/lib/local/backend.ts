@@ -4,6 +4,7 @@
  * analyze, render) right here in the page, one at a time per lane like worker/index.ts.
  */
 import { clipPhotos } from "@/lib/engine/beat-steps-story";
+import { exportName } from "@/lib/engine/file-name";
 import { extOf, kindOf, MIME_BY_EXT } from "@/lib/engine/formats";
 import { createProject, migrateProject, hasPicture } from "@/lib/engine/project";
 import { projectDuration } from "@/lib/engine/compositor";
@@ -278,7 +279,7 @@ const HANDLERS: Record<JobType, Handler> = {
   async render(job, update, signal) {
     const { renderLocal } = await import("./render");
     const { project, settings } = job.payload as { project: Project; settings: ExportSettings };
-    const safeName = (settings.fileName || project.name || "reel").replace(/[^a-zA-Z0-9-_ ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "reel";
+    const safeName = exportName({ ...project, exportSettings: settings }, new Date());
     const assets: Record<string, Asset> = {};
     for (const id of new Set(project.clips.flatMap(clipPhotos))) {
       const a = await getAsset(id);

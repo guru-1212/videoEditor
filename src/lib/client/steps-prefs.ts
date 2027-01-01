@@ -2,7 +2,7 @@
 /** What a "Beat Steps" reel takes over from the last one: the whole look and the length. The song and the title are new every time. */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { looksOf, newSteps, withPreset } from "@/lib/engine/beat-steps";
+import { firstSteps, looksOf, newSteps, withPreset } from "@/lib/engine/beat-steps";
 import { FLOOR_MAX } from "@/lib/engine/beat-steps-story";
 import type { BeatStepsLook, BeatStepsSetup, Project, StyleSettings } from "@/lib/engine/types";
 
@@ -11,18 +11,33 @@ interface StepsPrefs {
   style: Partial<Pick<StyleSettings, "reelLength" | "songPart">>;
 }
 
-const useStepsPrefs = create<StepsPrefs>()(persist((): StepsPrefs => ({ setup: null, style: {} }), { name: "reel-steps", version: 1 }));
+/**
+ * Before 1.0.71 everything started much brighter. What was remembered of it would come back with every
+ * new reel: the next one starts soft, with the user's own name, logo, photos and length.
+ */
+export function softer(old: StepsPrefs, version: number): StepsPrefs {
+  const look = old?.setup?.look;
+  // (Without a style it is from before 1.0.64; nextSteps() starts that one anew.)
+  if (version >= 2 || !look?.style) return old;
+  const fresh = newSteps().look;
+  const id = look.style === "3d" ? "tubes" : (old.setup!.preset ?? "night");
+  const next = withPreset({ ...look, ballSize: fresh.ballSize }, looksOf(look.style).some((l) => l.id === id) ? id : "night");
+  return { ...old, setup: { ...old.setup, look: look.ball === "photo" ? { ...next, ball: look.ball, ballColors: look.ballColors } : next, preset: id } };
+}
+
+const useStepsPrefs = create<StepsPrefs>()(persist((): StepsPrefs => ({ setup: null, style: {} }), { name: "reel-steps", version: 2, migrate: (old, version) => softer(old as StepsPrefs, version) }));
 
 export function nextSteps(): BeatStepsSetup {
   const { setup } = useStepsPrefs.getState();
   const fresh = newSteps();
-  if (!setup) return fresh;
+  if (!setup) return firstSteps();
   const look = { ...fresh.look, ...setup.look };
   // The next reel has no video of its own yet; the correction of the beats belongs to one song.
   if (look.wall === "video") look.wall = "plain";
   delete look.shift;
   // Before 1.0.64 there was only the flat look: the next reel is in 3D, with a 3D look.
-  if (!setup.look?.style) return { ...fresh, ...setup, look: { ...fresh.look, ...(({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }) => ({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }))(look) }, preset: fresh.preset, title: "" };
+  const first = firstSteps();
+  if (!setup.look?.style) return { ...first, ...setup, look: { ...first.look, ...(({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }) => ({ words, name, nameGrid, logoGrid, photo, loop, burst, way, ending }))(look) }, preset: first.preset, title: "" };
   // Another photo every time; the tower goes on, with another look when that is wanted.
   if (look.hidden) look.hidden = { ...look.hidden, photo: null, text: "" };
   if (look.floor?.on) {

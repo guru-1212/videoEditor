@@ -68,7 +68,7 @@ export class Ball {
     for (const [k, x] of this.balls) x.m.visible = k === b.kind;
     const { m, mat } = made;
     const hot = clamp(b.hot, 0, 1);
-    if (["swirl", "lightning", "fire", "rainbow"].includes(b.kind)) {
+    if (["swirl", "lightning", "fire", "rainbow", "gem"].includes(b.kind)) {
       const key = `${b.kind}${look.ballColors}`;
       let skin = this.skins.get(key);
       if (!skin) {
@@ -129,7 +129,8 @@ export class Ball {
     setColor((this.halo.material as T.SpriteMaterial).color, B).multiplyScalar(look.ballGlow * (0.3 + 0.4 * hot + 0.12 * f.level) * (1.1 - 0.75 * clamp(look.bright, 0, 1)));
     const { fwd } = f.view;
     this.halo.position.set(b.x + fwd[0] * 0.6, b.y + fwd[1] * 0.6, fwd[2] * 0.6);
-    this.halo.scale.setScalar(b.r * (6.4 + 3 * hot));
+    // (A softer glow is also a smaller one.)
+    this.halo.scale.setScalar(b.r * (6.4 + 3 * hot) * (look.soft ? 0.7 + 0.3 * Math.min(1, look.ballGlow) : 1));
     this.light.position.set(b.x, b.y, 0.1);
     setColor(this.light.color, B);
     this.light.intensity = look.ballGlow * (1.6 + 1.2 * f.level + 2.2 * hot);

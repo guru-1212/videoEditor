@@ -18,6 +18,40 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.71",
+    title: "Light tubes, softer looks, and saving by itself",
+    items: [
+      {
+        id: "71-tubes",
+        title: "New theme: Light tubes",
+        what: "The ball goes to and fro between two rows of long tubes that stand out of a dark wall. Each tube is dark until its beat; then it lights up and stays on. In quiet parts the ball rolls down a rail, and the pins behind it light up one by one. “Calm tubes” is the same in softer colours.",
+        test: ["Home › Beat Steps: add a song and go to Look. Light tubes is chosen already.", "Tap “Hear it” and watch the tubes light up on the beats.", "Tap “Calm tubes” next to it."],
+        help: "beat-steps",
+      },
+      {
+        id: "71-wall",
+        title: "Pictures on the wall",
+        what: "Stickers hang behind the ball: cute pets, love, music or space. Your own photos can hang between them, or only yours. They hang where the steps hide them least.",
+        test: ["In Look open Scene, and under “Pictures on the wall” tap a set.", "Tap “Add your own photos” and choose some.", "Tap “My photos” to see only yours, and the × to take one off."],
+        help: "steps-wall",
+      },
+      {
+        id: "71-soft",
+        title: "Everything starts softer and cooler",
+        what: "All older looks now start with less glow, a smaller ball and calmer colours. Reels you made before stay as they are, and the sliders still go as bright as before.",
+        test: ["In Look tap a few ready looks, such as Chrome, Sweet hearts and Bubble pop.", "For more light: Ball › Ball glow, Steps › How strongly they light up, Hits › How strong."],
+        help: "beat-steps",
+      },
+      {
+        id: "71-save",
+        title: "Saved by itself, with a name that says what it is",
+        what: "When an export is finished, the video goes to your gallery without a tap. Its name is the theme, the date and the time, such as Light-tubes_2027-01-01_18-30. This works for every template. Your own name is used when you write one.",
+        test: ["Export any reel and wait: “Saved to your gallery” appears, with the video’s name.", "Open Gallery › Reel Studio and look at the video’s name.", "Write a name under Export › File name and export again."],
+        help: "export",
+      },
+    ],
+  },
+  {
     version: "1.0.70",
     title: "Beat Steps: two balls, and your own place",
     items: [

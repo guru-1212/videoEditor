@@ -50,7 +50,8 @@ class Bridge(private val activity: MainActivity) {
             audio -> Environment.DIRECTORY_MUSIC
             else -> Environment.DIRECTORY_DOWNLOADS
         }
-        // Android gives up after about 32 files of one name, so each video's name carries the time.
+        // The name as it is: theme, date and time, or what the user wrote. Android gives up after about
+        // 32 files of one name; then the time is added.
         val timed = stamped(safe)
         lastError = ""
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -62,9 +63,8 @@ class Bridge(private val activity: MainActivity) {
             val places = mutableListOf(collection to folder)
             // A phone that won't take the video in the gallery folder may still take it in Downloads.
             if (video) places += MediaStore.Downloads.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_DOWNLOADS
-            val names = if (video) listOf(timed) else listOf(safe, timed)
             for ((where, dir) in places) {
-                for (n in names) {
+                for (n in listOf(safe, timed)) {
                     try {
                         return create(where, dir, n, type)
                     } catch (e: Exception) {
@@ -85,7 +85,7 @@ class Bridge(private val activity: MainActivity) {
             }
             @Suppress("DEPRECATION")
             val dir = File(Environment.getExternalStoragePublicDirectory(folder), FOLDER).apply { mkdirs() }
-            val file = File(dir, if (video) timed else safe)
+            val file = File(dir, if (video && File(dir, safe).exists()) timed else safe)
             val id = UUID.randomUUID().toString()
             saves[id] = Save(FileOutputStream(file), null, file, placeOf(folder, file.name), file.name, type)
             id
@@ -112,7 +112,11 @@ class Bridge(private val activity: MainActivity) {
             throw e
         }
         val id = UUID.randomUUID().toString()
-        saves[id] = Save(out, uri, null, placeOf(folder, name), name, type)
+        // A second file of the same name becomes "name (1)".
+        val given = runCatching {
+            activity.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: name
+        saves[id] = Save(out, uri, null, placeOf(folder, given), given, type)
         return id
     }
 

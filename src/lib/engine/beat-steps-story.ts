@@ -16,8 +16,8 @@ const alone = (look: BeatStepsLook) => !!placeOf(look) || !!pairOf(look);
 export const hiddenOf = (look: BeatStepsLook): (StepsHidden & { photo: string }) | null => (!alone(look) && look.hidden?.on && look.hidden.photo ? (look.hidden as StepsHidden & { photo: string }) : null);
 export const floorOf = (look: BeatStepsLook): StepsFloor | null => (!alone(look) && look.floor?.on ? look.floor : null);
 
-/** Every picture a look shows: the ball's own, the second ball's, the hidden one and the place. */
-export const lookPhotos = (look: BeatStepsLook): string[] => [look.photo, look.pair?.photo, look.hidden?.photo, look.place?.photo].filter((x): x is string => !!x);
+/** Every picture a look shows: the ball's own, the second ball's, the hidden one, the place and those on the wall. */
+export const lookPhotos = (look: BeatStepsLook): string[] => [look.photo, look.pair?.photo, look.hidden?.photo, look.place?.photo, ...(look.art?.photos ?? [])].filter((x): x is string => !!x);
 
 /** The same for a clip on the timeline (its own picture, `assetId`, included). */
 export const clipPhotos = (c: Pick<Clip, "assetId" | "fx">): string[] => [...new Set([...(c.assetId ? [c.assetId] : []), ...(c.fx?.steps ? lookPhotos(c.fx.steps) : [])])];

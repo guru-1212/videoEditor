@@ -100,6 +100,8 @@ const saved = async () => {
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   });
 };
+/** What the app called the last video. */
+let named = "";
 const exportReel = async (name) => {
   await page.getByRole("button", { name: "Export" }).first().click();
   if (!process.env.STEPS_HD) await d.getByRole("button", { name: /Quick draft/ }).click();
@@ -108,6 +110,7 @@ const exportReel = async (name) => {
   await d.getByText("Export ready · verified").waitFor({ timeout: 180000 });
   const took = (Date.now() - t0) / 1000;
   const [dl] = await Promise.all([page.waitForEvent("download"), d.getByText("Download", { exact: true }).click()]);
+  named = dl.suggestedFilename();
   const mp4 = path.join(outDir, name);
   await dl.saveAs(mp4);
   await page.keyboard.press("Escape");
@@ -195,13 +198,39 @@ try {
   await d.locator("canvas[data-steps-preview=on]").waitFor();
   await page.waitForTimeout(600);
   await shot("4-look");
-  const drawn3D = () => page.evaluate(() => {
+  const seen = () => page.evaluate(() => {
     const c = document.querySelector("canvas[data-steps-preview]");
     const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
     let n = 0;
     for (let i = 0; i < d.length; i += 40) n += d[i] + d[i + 1] + d[i + 2] > 60;
     return n / (d.length / 40);
   });
+  // The best of two seconds: just before the big moment the whole picture goes dark for a moment.
+  const drawn3D = async () => {
+    let best = 0;
+    for (let i = 0; i < 10 && best <= 0.4; i++) {
+      best = Math.max(best, await seen());
+      if (best <= 0.4) await page.waitForTimeout(200);
+    }
+    return best;
+  };
+  ok((await d.locator('[data-steps-choice="look-tubes"][aria-checked=true]').count()) === 1, "a first reel starts with the light tubes");
+  ok((await drawn3D()) > 0.4, "tubes: the preview shows its wall");
+  await tab("Scene");
+  for (const id of ["love", "music", "space", "none", "pets"]) {
+    await choose(`art-${id}`);
+    await page.waitForTimeout(250);
+  }
+  await pictures();
+  await d.locator("[data-steps-file=art]").setInputFiles([photo, logo]);
+  await d.getByLabel("Take photo 2 off the wall").waitFor({ timeout: 60000 });
+  await d.locator("[data-steps-art]").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  await shot("4-wall-pictures");
+  await choose("art-mine");
+  await d.getByLabel("Take photo 2 off the wall").tap();
+  let art = (await saved()).steps.look.art;
+  ok(art.on && art.set === "mine" && art.photos.length === 1, "own photos hang on the wall, and one is taken off again");
   for (const l of ["neon", "stage", "hearts", "home", "winter", "love", "guitar"]) {
     await choose(`look-${l}`);
     await page.waitForTimeout(700);
@@ -210,8 +239,8 @@ try {
   }
   await choose("look-chrome");
   const all = {
-    Ball: ["gold", "rainbow", "bubble", "pearl", "lightning", "fire", "ice", "disco", "swirl", "chrome"],
-    Steps: ["rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal", "chrome"],
+    Ball: ["gem", "gold", "rainbow", "bubble", "pearl", "lightning", "fire", "ice", "disco", "swirl", "chrome"],
+    Steps: ["tube", "rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal", "chrome"],
     Hits: ["notes", "waves", "break", "lightning", "powder", "powder"],
     Wall: ["brick", "curtain", "grid", "hearts", "wood", "color", "sky", "plain"],
     Scene: ["snow", "petals", "dust", "confetti", "rain", "bubbles", "none"],
@@ -232,8 +261,8 @@ try {
       await d.locator("[data-steps-tab=steps]").getByText(w, { exact: true }).first().tap();
       await page.waitForTimeout(150);
     }
-    if (name === "Steps") for (const id of ["rail-pipe", "rail-ladder"]) await choose(id);
-    if (name === "Scene") for (const id of ["camera-front", "camera-swing", "camera-close", "camera-tilt"]) {
+    if (name === "Steps") for (const id of ["rail-pipe", "rail-pins", "rail-ladder"]) await choose(id);
+    if (name === "Scene") for (const id of ["camera-front", "camera-swing", "camera-close", "camera-wide", "camera-tilt"]) {
       await choose(id);
       await page.waitForTimeout(300);
     }
@@ -292,6 +321,7 @@ try {
   step("Export");
   const out = await exportReel("steps-reel.mp4");
   ok(Math.abs(out.seconds - len) < 0.1, `the MP4 is ${out.seconds.toFixed(2)} s, made in ${out.took.toFixed(1)} s`);
+  ok(/^Chrome_\d{4}-\d\d-\d\d_\d\d-\d\d\.mp4$/.test(named), `its name: ${named}`);
   const from = q.clips.find((c) => c.type === "audio").sourceIn;
   const hits = ball(q).fx.steps.song.hits.map((h) => ({ ...h, at: h.t - from })).filter((h) => h.at > 0.4 && h.at < len - 3.6);
   // The brightness of every picture (from 36 x 64 fields: finer than whole steps of 1/255). It falls between landings, and each one lifts it.
@@ -343,6 +373,57 @@ try {
   ok(green > 60, `the photo is on the ball in the MP4 (${green} green dots)`);
   [1.5, at, wide.seconds - 1].forEach((t, i) => ff("-ss", String(t), "-i", wide.mp4, "-frames:v", "1", "-vf", "scale=640:-1", path.join(tmp, `w${i}.png`)));
   ff(...[0, 1, 2].flatMap((i) => ["-i", path.join(tmp, `w${i}.png`)]), "-filter_complex", "vstack=inputs=3", path.join(outDir, "steps-13-wide.png"));
+
+  step("Inside the phone app: light tubes, saved to the gallery without a tap");
+  // Stands for the Android app around the page.
+  await page.addInitScript(() => {
+    window.__gallery = [];
+    const open = {};
+    window.ReelStudioAndroid = {
+      saveStart: (name, mime) => ((open[name] = { name, mime, size: 0 }), name),
+      saveChunk: (id, b64) => void (open[id].size += atob(b64).length),
+      saveFinish: (id) => (window.__gallery.push(open[id]), "Saved to your gallery"),
+      saveAbort: () => {},
+    };
+  });
+  await start();
+  await d.locator("input[type=file]").first().setInputFiles(song);
+  await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
+  await ready();
+  await next.click();
+  await next.click();
+  await d.locator("canvas[data-steps-preview=on]").waitFor();
+  await d.getByRole("button", { name: "Reel", exact: true }).or(d.getByRole("radio", { name: "Reel", exact: true })).first().tap();
+  await choose("look-tubes");
+  await tab("End");
+  await choose("end-heart");
+  await makeIt();
+  await watch();
+  await page.getByRole("button", { name: "Export" }).first().click();
+  ok(/^Light-tubes_\d{4}-/.test(await d.getByLabel("File name").getAttribute("placeholder")), "the name is shown before the export");
+  if (!process.env.STEPS_HD) await d.getByRole("button", { name: /Quick draft/ }).click();
+  await d.getByRole("button", { name: "Export MP4" }).click();
+  await d.getByText(/^Saved to your gallery/).first().waitFor({ timeout: 180000 });
+  await shot("14-gallery");
+  const kept = await page.evaluate(() => window.__gallery);
+  ok(kept.length === 1 && kept[0].size > 100000 && /^Light-tubes_\d{4}-\d\d-\d\d_\d\d-\d\d\.mp4$/.test(kept[0].name), `saved once, by itself: ${kept[0]?.name}, ${Math.round(kept[0]?.size / 1024)} KB`);
+  ok(await d.getByText("Save to gallery again").count(), "it can be saved again");
+  // Another reel is opened while this one is being made, and it has a name of its own.
+  await d.getByLabel("File name").fill("my trip");
+  await d.getByRole("button", { name: "Export MP4" }).click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Back to the start screen").click();
+  const other = page.locator('a[href*="editor"]').filter({ hasNotText: /^\s*$/ }).nth(1);
+  await other.waitFor();
+  const was = await page.evaluate(() => window.__gallery.length);
+  await other.click();
+  await page.waitForURL(/editor/);
+  ok(was === 1, "the other reel is opened while the first is still being made");
+  await page.waitForFunction(() => window.__gallery.length > 1, null, { timeout: 180000 });
+  await page.waitForTimeout(2500);
+  const inGallery = await page.evaluate(() => window.__gallery.map((g) => g.name));
+  ok(inGallery.length === 2 && inGallery[1] === "my-trip.mp4", `it is saved once as well: ${inGallery[1]}`);
 
   if (errors.length) throw new Error(`Page errors:\n${errors.join("\n")}`);
   console.log(`\nPassed. Pictures: ${outDir}`);

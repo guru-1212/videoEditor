@@ -441,16 +441,26 @@ export interface BeatGlowSong {
 
 /* "Beat Steps" reels ------------------------------------------------- */
 
-export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl";
-/** "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
-export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band";
+export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl" | "gem";
+/** "tube": long glowing tubes that stand out of the wall, the ball goes to and fro between them; "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
+export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band" | "tube";
 /** What a hit does. "light": it lights up the wall. */
 export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder" | "notes";
 /** What is behind the ball. "video": the reel's own video or photo, kept faint. */
 export type StepsWall = "plain" | "brick" | "color" | "sky" | "video" | "curtain" | "grid" | "hearts" | "wood";
 /** What the ball rolls on where nothing is played. */
-export type StepsRail = "ladder" | "pipe";
-export type StepsCamera = "front" | "tilt" | "swing" | "close";
+export type StepsRail = "ladder" | "pipe" | "pins";
+/** "wide": close in front of the wall, so everything that stands out of it is seen deep. */
+export type StepsCamera = "front" | "tilt" | "swing" | "close" | "wide";
+/** "mine": only the user's own photos. */
+export type StepsArtSet = "pets" | "love" | "music" | "space" | "mine";
+/** Little pictures on the wall, like stickers. */
+export interface StepsArt {
+  on: boolean;
+  set: StepsArtSet;
+  /** The user's own photos (assets); they hang between the ready ones. */
+  photos: string[];
+}
 /** What falls through the picture all the time. */
 export type StepsMood = "none" | "snow" | "petals" | "dust" | "confetti" | "rain" | "bubbles";
 /** What the steps turn into at the end. */
@@ -472,6 +482,10 @@ export interface BeatStepsLook {
   mood?: StepsMood;
   /** 3D only: windows, lamps and the like on the wall. */
   decor?: boolean;
+  /** 3D only: pictures on the wall. */
+  art?: StepsArt | null;
+  /** Less glow also makes the ball's halo and the flash of the big moment smaller. Missing in reels made before 1.0.71: they stay as they were. */
+  soft?: true;
   ball: StepsBall;
   /** Base, pattern, second pattern (photo ball: the ring is the second). */
   ballColors: [string, string, string];

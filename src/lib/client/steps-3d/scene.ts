@@ -5,6 +5,7 @@
  */
 import * as T from "three";
 import { ADDS, Ball } from "./ball";
+import { WallArt } from "./art";
 import { bandDecor } from "./decor";
 import { Story } from "./story";
 import { bandKind, makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
@@ -39,6 +40,7 @@ export class Scene3D implements Steps3D {
   private lost = false;
   private decor = bandDecor();
   private story = new Story();
+  private art = new WallArt();
   /** What the materials were made ready for. */
   private warm = new Set<string>();
   /** How large the live picture is drawn, and how fast the last ones came. */
@@ -74,7 +76,7 @@ export class Scene3D implements Steps3D {
       this.hits.push(l);
       this.scene.add(l);
     }
-    this.scene.add(this.ball.root, this.decor.root, this.story.root);
+    this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root);
 
     // Only the shadows, for a reel whose own video is the wall.
     this.shade = new T.Mesh(new T.PlaneGeometry(40, 40), new T.ShadowMaterial({ opacity: 0.55 }));
@@ -201,7 +203,7 @@ export class Scene3D implements Steps3D {
    */
   private prepare(f: Frame3) {
     const rail = f.look.rail ?? "ladder";
-    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : [f.look.step];
+    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" ? ["tube", "glass"] : [f.look.step];
     const key = `${f.look.step}|${rail}|${f.look.wall}|${f.look.ball}|${!!f.look.decor}`;
     if (this.warm.has(key)) return;
     this.warm.add(key);
@@ -285,6 +287,8 @@ export class Scene3D implements Steps3D {
       s.map?.dispose();
       s.map = null;
     }
+    // Long tubes throw long shadows: lighter ones, or the wall would be full of them.
+    s.intensity = look.step === "tube" ? 0.26 : 1;
     const wide = cam.view * 0.72;
     Object.assign(s.camera, { left: -wide, right: wide, top: wide, bottom: -wide, near: 1, far: 32 });
     s.camera.updateProjectionMatrix();
@@ -292,6 +296,7 @@ export class Scene3D implements Steps3D {
     this.wall(f);
     this.decor.set(f);
     this.story.set(f);
+    this.art.set(f);
 
     // The lights of the hits.
     this.hits.forEach((l, i) => {

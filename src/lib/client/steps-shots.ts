@@ -3,11 +3,12 @@
  * the 3D ones are ready pictures in public/steps, so opening the choices doesn't build 70 scenes.
  * After changing how something looks: `node scripts/steps-tiles.mjs`.
  */
+import { ART_SETS, DRAWN_SETS, newArt } from "@/lib/engine/beat-steps-art";
 import { GLOW_LOOKS, newSteps, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
-import type { BeatStepsLook, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsWall } from "@/lib/engine/types";
+import type { BeatStepsLook, StepsArtSet, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsWall } from "@/lib/engine/types";
 
 export interface Shot {
   look: Partial<BeatStepsLook>;
@@ -36,6 +37,7 @@ export interface Choice<T extends string> {
 }
 
 export const BALLS: Choice<StepsBall>[] = [
+  { id: "gem", name: "Striped gem", solid: true },
   { id: "chrome", name: "Chrome", solid: true },
   { id: "gold", name: "Gold", solid: true },
   { id: "rainbow", name: "Rainbow", solid: true },
@@ -49,6 +51,7 @@ export const BALLS: Choice<StepsBall>[] = [
   { id: "photo", name: "Photo or logo" },
 ];
 export const KINDS: Choice<StepsKind>[] = [
+  { id: "tube", name: "Light tubes", solid: true },
   { id: "chrome", name: "Chrome", solid: true },
   { id: "rainbow", name: "Rainbow metal", solid: true },
   { id: "band", name: "Whole band", solid: true },
@@ -74,26 +77,30 @@ export const HITS: Choice<StepsHitFx>[] = [
 ];
 /** `color`, `bright`: set with the wall, flat and in 3D. */
 export const WALLS: (Choice<StepsWall> & { color?: string; color3?: string; bright?: number; bright3: number })[] = [
-  { id: "plain", name: "Plain wall", color: "#8088cc", color3: "#8c8fa6", bright3: 0.58 },
-  { id: "brick", name: "Brick", color: "#8f93b0", color3: "#c8744c", bright3: 0.6 },
-  { id: "curtain", name: "Stage curtain", solid: true, color3: "#c01420", bright3: 0.52 },
-  { id: "grid", name: "Neon grid", solid: true, color3: "#a03cff", bright3: 0.5 },
-  { id: "hearts", name: "Hearts", solid: true, color3: "#3fce7a", bright3: 0.72 },
-  { id: "wood", name: "Wood", solid: true, color3: "#b98a5a", bright3: 0.55 },
-  { id: "color", name: "Coloured wall", color: "#3a2a8a", color3: "#ff5b6e", bright: 0.5, bright3: 0.68 },
-  { id: "sky", name: "Night sky", color: "#3a3f9a", color3: "#3a3f9a", bright3: 0.42 },
+  { id: "plain", name: "Plain wall", color: "#8088cc", color3: "#66749a", bright3: 0.42 },
+  { id: "brick", name: "Brick", color: "#8f93b0", color3: "#9a6e5c", bright3: 0.46 },
+  { id: "curtain", name: "Stage curtain", solid: true, color3: "#7a2440", bright3: 0.42 },
+  { id: "grid", name: "Neon grid", solid: true, color3: "#4a5fb0", bright3: 0.36 },
+  { id: "hearts", name: "Hearts", solid: true, color3: "#4f9fb0", bright3: 0.5 },
+  { id: "wood", name: "Wood", solid: true, color3: "#8a6a50", bright3: 0.44 },
+  { id: "color", name: "Coloured wall", color: "#3a2a8a", color3: "#a05a78", bright: 0.5, bright3: 0.46 },
+  { id: "sky", name: "Night sky", color: "#3a3f9a", color3: "#3a3f8a", bright3: 0.4 },
   { id: "video", name: "My video, faint", bright3: 0.35 },
 ];
 export const RAILS: Choice<StepsRail>[] = [
   { id: "ladder", name: "Ladder rail", solid: true },
   { id: "pipe", name: "Glowing pipe", solid: true },
+  { id: "pins", name: "Rail with pins", solid: true },
 ];
 export const CAMERAS: Choice<StepsCamera>[] = [
   { id: "tilt", name: "Tilted", solid: true },
   { id: "front", name: "Straight", solid: true },
   { id: "swing", name: "Swinging", solid: true },
   { id: "close", name: "Close", solid: true },
+  { id: "wide", name: "Deep", solid: true },
 ];
+/** Little pictures on the wall. */
+export const ARTS: Choice<StepsArtSet>[] = DRAWN_SETS.map((id) => ({ id, name: ART_SETS[id].name, solid: true }));
 export const MOODS: Choice<StepsMood>[] = [
   { id: "none", name: "Nothing" },
   { id: "snow", name: "Snow" },
@@ -135,7 +142,7 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
       return solid ? make({ ...look, trail: 0, ballSize: 1.5, ballGlow: 0.6, camera: "front" }, HIT + 0.3, 0.46, 0.22, 0.68) : make(look, HIT + 0.17, 0.42, 0.265, 0.56);
     }
     case "step":
-      return make({ step: what as StepsKind, hits: ["light"], words: what === "glass" && !solid, ...(solid && (what === "neon" || what === "laser" || what === "disc") && { bright: 0.35 }), ...(solid && { trail: 0.4, ballGlow: 0.5, ...(what !== "band" && { camera: "close" }) }) }, HIT + (solid ? 0.42 : 0.12), solid ? 0.94 : 0.94, solid ? 0.47 : 0.4, solid ? 1 : undefined);
+      return make({ step: what as StepsKind, hits: ["light"], words: what === "glass" && !solid, ...(solid && (what === "neon" || what === "laser" || what === "disc") && { bright: 0.35 }), ...(solid && { trail: 0.4, ballGlow: 0.5, ...(what === "tube" ? { camera: "wide", rail: "pins", bright: 0.36 } : what !== "band" && { camera: "close" }) }) }, HIT + (solid ? 0.42 : 0.12), solid ? 0.94 : 0.94, solid ? 0.47 : 0.4, solid ? 1 : undefined);
     case "hit":
       return make({ hits: [what as StepsHitFx], ...(solid && { bright: 0.4 }) }, HIT + ({ light: 0.05, lightning: 0.06, powder: 0.3, notes: 0.32 }[what] ?? 0.16), 0.94, 0.36);
     case "wall": {
@@ -151,9 +158,11 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
       return make({ ...more, hits: [], almost: true }, 5.74, 0.8, 0.42);
     }
     case "rail":
-      return make({ rail: what as StepsRail, hits: [], bright: 0.5 }, 5.2, 1, 0.42, undefined, true);
+      return make({ rail: what as StepsRail, hits: [], bright: 0.45 }, 5.2, 1, 0.42, undefined, true);
     case "camera":
-      return make({ camera: what as StepsCamera }, what === "swing" ? 3.05 : HIT + 0.14, 1, 0.42);
+      return make({ camera: what as StepsCamera, ...(what === "wide" && { step: "tube", bright: 0.36 }) }, what === "swing" ? 3.05 : HIT + 0.14, 1, 0.42);
+    case "art":
+      return make({ step: "tube", camera: "wide", hits: [], bright: 0.4, art: what === "none" ? null : what === "mine" ? { ...newArt("mine"), photos: [SAMPLE_PHOTO, SAMPLE_FACES[1]] } : newArt(what as StepsArtSet) }, HIT, 1, 0.5);
     case "mood":
       return make({ mood: what as StepsMood, hits: [], ...(solid && { bright: 0.34, trail: 0.3 }) }, HIT + 0.3, 0.8, 0.42);
     default:
@@ -175,6 +184,9 @@ export const TILES: string[] = [
   ...WALLS.map((b) => `wall-${b.id}`),
   ...RAILS.map((b) => `rail-${b.id}`),
   ...CAMERAS.map((b) => `camera-${b.id}`),
+  ...ARTS.map((b) => `art-${b.id}`),
+  "art-mine",
+  "art-none",
   ...MOODS.map((b) => `mood-${b.id}`),
   ...ENDS.map((b) => `end-${b.id}`),
   ...IDEAS.map((b) => `idea-${b.id}`),

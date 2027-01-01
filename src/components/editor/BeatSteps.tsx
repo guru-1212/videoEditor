@@ -1,16 +1,18 @@
 "use client";
 /** What only a "Beat Steps" reel has: the part of the song, its words, and the look (ball, steps, hits, wall, ending) with a live preview. */
-import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2 } from "lucide-react";
+import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2, X } from "lucide-react";
 import { current } from "immer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { fileUrl } from "@/lib/client/api";
 import { load3D } from "@/lib/client/steps-3d";
 import { logoToGrid, nameToGrid } from "@/lib/client/steps-grid";
-import { BALLS, CAMERAS, type Choice, ENDS, HITS, KINDS, MOODS, RAILS, type Shot, shotOf, WALLS } from "@/lib/client/steps-shots";
+import { ARTS, BALLS, CAMERAS, type Choice, ENDS, HITS, KINDS, MOODS, RAILS, type Shot, shotOf, WALLS } from "@/lib/client/steps-shots";
 import { takePicture } from "@/lib/client/steps-tiles";
 import { whenReady } from "@/lib/client/talk-media";
 import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
 import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
+import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
 import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
@@ -154,7 +156,7 @@ export async function pickImage(files: File[]): Promise<string | null> {
 }
 
 /** A button that opens the phone's picker for one picture. */
-export function PickPicture({ label, busy, onPick, id }: { label: string; busy?: boolean; onPick: (f: File[]) => void; id: string }) {
+export function PickPicture({ label, busy, onPick, id, multiple }: { label: string; busy?: boolean; multiple?: boolean; onPick: (f: File[]) => void; id: string }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -165,6 +167,7 @@ export function PickPicture({ label, busy, onPick, id }: { label: string; busy?:
         ref={input}
         type="file"
         hidden
+        multiple={multiple}
         accept={FORMATS.image.exts.map((e) => `.${e}`).join(",")}
         data-steps-file={id}
         onChange={(e) => {
@@ -260,9 +263,9 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
               <Color key={label} label={label} value={look.ballColors[i]} onChange={(v) => set((l) => void (l.ballColors[i] = v))} />
             ))}
           </div>
-          {slider("Ball size", "ballSize", 0.6, 1.5, 1)}
-          {slider("Ball glow", "ballGlow", 0, 1.5, 1)}
-          {slider("Light trail", "trail", 0, 1.5, 1)}
+          {slider("Ball size", "ballSize", 0.6, 1.5, 0.85)}
+          {slider("Ball glow", "ballGlow", 0, 1.5, 0.5)}
+          {slider("Light trail", "trail", 0, 1.5, 0.55)}
         </div>
       )}
       {tab === "steps" && (
@@ -272,7 +275,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
           </Field>
           <Grid label="Steps">
             {some(KINDS).map((k) => (
-              <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} solid={solid} onClick={() => put({ step: k.id })} />
+              <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} solid={solid} onClick={() => look.step !== k.id && put(stepWith(look, k.id))} />
             ))}
           </Grid>
           {solid && (
@@ -324,7 +327,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
               )}
             </div>
           </div>
-          {slider("How strongly they light up", "glow", 0, 1.5, 1)}
+          {slider("How strongly they light up", "glow", 0, 1.5, 0.68)}
           <Toggle label="Song words on the steps" checked={look.words} onChange={(v) => put({ words: v })} />
           {look.words && !songLyrics(project)?.lines.length && <p className="-mt-2 text-[11px] text-faint">No words yet: get them in the guided setup (Words) or in Text › Song lyrics.</p>}
         </div>
@@ -345,7 +348,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
               />
             ))}
           </Grid>
-          {slider("How strong", "power", 0, 1.5, 1)}
+          {slider("How strong", "power", 0, 1.5, 0.6)}
           <Toggle label="The ball bursts at the song's biggest moment" checked={look.burst} onChange={(v) => {
               put({ burst: v });
               if (v) onShow?.("drop");
@@ -386,7 +389,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
           </Grid>
           <Toggle label="Every landing throws light on it" checked={look.hits.includes("light")} onChange={(v) => set((l) => void (l.hits = v ? ["light", ...l.hits.filter((x) => x !== "light")] : l.hits.filter((x) => x !== "light")))} />
           {look.wall === "video" && <OwnVideo />}
-          <Slider label={look.wall === "video" ? "How much of the video shows" : "Brightness of the wall"} value={look.bright} min={0} max={1} step={0.01} defaultValue={0.35} format={percent} onStart={start} onEnd={end} onChange={(v) => set((l) => void (l.bright = Math.round(v * 100) / 100))} />
+          <Slider label={look.wall === "video" ? "How much of the video shows" : "Brightness of the wall"} value={look.bright} min={0} max={1} step={0.01} defaultValue={solid ? 0.42 : 0.35} format={percent} onStart={start} onEnd={end} onChange={(v) => set((l) => void (l.bright = Math.round(v * 100) / 100))} />
           {look.wall !== "video" && (
             <div className="flex gap-3">
               <Color label={look.wall === "sky" ? "Sky" : "Wall"} value={look.wallColor} onChange={(v) => put({ wallColor: v })} />
@@ -397,6 +400,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "scene" && (
         <div className="space-y-4" data-steps-tab="scene">
+          {solid && <WallPictures look={look} />}
           {solid && (
             <div className="space-y-2">
               <p className="text-xs font-medium text-muted">Camera</p>
@@ -536,6 +540,80 @@ function OwnFile({ id }: { id: string }) {
         <Trash2 size={14} />
       </IconButton>
     </li>
+  );
+}
+
+/** Tubes need their own camera and rail to look right; other steps go back to the usual ones. */
+function stepWith(look: BeatStepsLook, step: BeatStepsLook["step"]): Partial<BeatStepsLook> {
+  if (look.style !== "3d") return { step };
+  if (step === "tube") return { step, camera: "wide", rail: "pins" };
+  return look.step === "tube" ? { step, ...(look.camera === "wide" && { camera: "tilt" }), ...(look.rail === "pins" && { rail: "ladder" }) } : { step };
+}
+
+/** Stickers on the wall: a ready set, the user's own photos between them, or nothing. */
+function WallPictures({ look }: { look: BeatStepsLook }) {
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const assets = useEditor((s) => s.assets);
+  const art = look.art?.on ? look.art : null;
+  const photos = look.art?.photos ?? [];
+  const setArt = (fn: (a: NonNullable<BeatStepsLook["art"]>) => void) => setStepsLook((l) => fn((l.art ??= newArt())));
+  const why =
+    look.wall === "sky" || look.wall === "video" ? "Pictures need a real wall: choose another one under Wall." : placeOf(look) ? "In your own place nothing hangs on the wall." : hiddenOf(look) ? "The hidden picture fills the whole wall, so nothing else hangs there." : null;
+  const add = async (files: File[]) => {
+    setBusy(true);
+    const reel = S().project?.id;
+    for (const f of files.slice(0, ART_PHOTOS_MAX - photos.length)) {
+      const got = await pickImage([f]);
+      // Another reel was opened meanwhile: the photos aren't for that one.
+      if (S().project?.id !== reel) break;
+      if (got) setArt((a) => void ((a.on = true), a.photos.includes(got) || a.photos.push(got)));
+    }
+    setBusy(false);
+  };
+  return (
+    <div ref={root} className="space-y-2" data-steps-art>
+      <p className="text-xs font-medium text-muted">Pictures on the wall</p>
+      {why ? (
+        <p className="text-[11px] text-faint">{why}</p>
+      ) : (
+        <>
+          <Grid label="Pictures on the wall">
+            {ARTS.map((x) => (
+              <Tile key={x.id} id={`art-${x.id}`} name={x.name} on={art?.set === x.id} solid onClick={() => setArt((a) => void ((a.on = true), (a.set = x.id)))} />
+            ))}
+            <Tile
+              id="art-mine"
+              name="My photos"
+              on={art?.set === "mine"}
+              solid
+              onClick={() => {
+                setArt((a) => void ((a.on = true), (a.set = "mine")));
+                if (!photos.length) root.current?.querySelector<HTMLInputElement>("[data-steps-file=art]")?.click();
+              }}
+            >
+              {!photos.length && <ImagePlus size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
+            </Tile>
+            <Tile id="art-none" name="None" on={!art} solid onClick={() => setArt((a) => void (a.on = false))} />
+          </Grid>
+          {photos.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {photos.map((id, i) => (
+                <span key={id} className="relative h-16 w-16 overflow-hidden rounded-lg border border-line bg-panel-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {assets[id]?.files?.thumb && <img src={fileUrl(assets[id].files.thumb)} alt={`Your photo ${i + 1}`} className="h-full w-full object-cover" />}
+                  <button type="button" aria-label={`Take photo ${i + 1} off the wall`} onClick={() => setArt((a) => void (a.photos = a.photos.filter((p) => p !== id)))} className="absolute right-0 top-0 grid h-8 w-8 place-items-center rounded-bl-lg bg-black/65 text-white">
+                    <X size={15} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {photos.length < ART_PHOTOS_MAX && <PickPicture id="art" multiple busy={busy} label={photos.length ? "Add more of your photos" : "Add your own photos"} onPick={(f) => void add(f)} />}
+          <p className="text-[11px] text-faint">{art?.set === "mine" ? (photos.length ? "Only your photos hang there." : "Choose at least one photo, or nothing hangs there.") : photos.length && !art ? "Nothing hangs on the wall now. Tap a set or “My photos” to hang yours again." : photos.length ? "Your photos hang between the drawings. For only your photos, tap “My photos”." : `Up to ${ART_PHOTOS_MAX} photos. A picture with a see-through background becomes a sticker.`}</p>
+        </>
+      )}
+    </div>
   );
 }
 

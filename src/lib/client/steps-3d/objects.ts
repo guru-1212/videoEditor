@@ -2,6 +2,7 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { WALL3, type Block3, type Rail3 } from "@/lib/engine/beat-steps-3d";
+import { TUBE_R } from "@/lib/engine/beat-steps-path";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import type { StepsKind, StepsRail } from "@/lib/engine/types";
 import { lightRow, planks, rainbowMetal, softDot, windowView, type WallPaper } from "./textures";
@@ -76,6 +77,9 @@ const steel = () => (steelMat ??= std({ color: 0x4a4e5c, metalness: 0.9, roughne
 let steelMat: Std | null = null;
 const brass = () => (brassMat ??= std({ color: 0xffb62e, metalness: 1, roughness: 0.17 }));
 let brassMat: Std | null = null;
+/** Shiny black plastic. */
+const black = () => (blackMat ??= new T.MeshPhysicalMaterial({ color: 0x060608, roughness: 0.14, clearcoat: 1, envMapIntensity: 0.7 }));
+let blackMat: T.MeshPhysicalMaterial | null = null;
 const silver = () => (silverMat ??= std({ color: 0xdfe5f0, metalness: 1, roughness: 0.14 }));
 let silverMat: Std | null = null;
 
@@ -133,7 +137,62 @@ function guitarShape(): T.Shape {
   return s;
 }
 
+/** How far a tube stands out of the wall: the ball meets it a little behind its open end. */
+const TUBE_L = 3.05;
+/** Light that is added to the wall, without making a see-through picture less see-through. */
+const addsLight = () => new T.MeshBasicMaterial({ map: (glowDot ??= softDot()), blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, transparent: true, depthWrite: false, toneMapped: false });
+
+/** A tube that stands out of the wall with its open end to the front. Dark metal until its beat; then it is coloured light, also inside. */
+function makeTube(): StepObject {
+  const root = new T.Group();
+  const tube = new T.Group();
+  const R = TUBE_R;
+  const shell = new T.MeshPhysicalMaterial({ roughness: 0.28, metalness: 0.5, clearcoat: 0.7, clearcoatRoughness: 0.2, envMapIntensity: 0.5 });
+  const inside = new T.MeshBasicMaterial({ side: T.BackSide, toneMapped: false });
+  const ground = new T.MeshBasicMaterial({ toneMapped: false });
+  const out = shadow(new T.Mesh(geo("tube-out", () => new T.CylinderGeometry(R, R, TUBE_L, 44, 1, true).rotateX(Math.PI / 2)), shell));
+  const inn = new T.Mesh(geo("tube-in", () => new T.CylinderGeometry(R * 0.9, R * 0.9, TUBE_L, 44, 1, true).rotateX(Math.PI / 2)), inside);
+  out.position.z = inn.position.z = TUBE_L / 2;
+  const back = new T.Mesh(geo("tube-back", () => new T.CircleGeometry(R * 0.9, 36)), ground);
+  back.position.z = 0.02;
+  const hole = new T.Mesh(geo("tube-hole", () => new T.CircleGeometry(R * 0.3, 28)), black());
+  hole.position.z = 0.05;
+  const rings = [0.04, TUBE_L].map((z) => {
+    const m = shadow(new T.Mesh(geo("tube-ring", () => new T.TorusGeometry(R * 0.97, 0.034, 12, 52)), black()));
+    m.position.z = z;
+    return m;
+  });
+  const light = addsLight();
+  const halo = new T.Mesh(geo("tube-halo", () => new T.PlaneGeometry(1, 1)), light);
+  tube.add(out, inn, back, hole, ...rings);
+  root.add(halo, tube);
+  const [c, dark] = [new T.Color(), new T.Color()];
+  return {
+    root,
+    set(b) {
+      const size = Math.max(0.001, b.size);
+      root.position.set(b.x, b.y, WALL3);
+      tube.scale.set(size, size, Math.max(0.001, size * (b.out ?? 1)));
+      // Switched on at once, brighter in the first moment.
+      const on = Math.min(1, b.lit * 4);
+      setColor(c, b.c);
+      shell.color.copy(dark.set(0x34363c)).lerp(INK.copy(c).multiplyScalar(0.3), on);
+      shell.metalness = 0.55 * (1 - on);
+      shell.emissive.copy(c).lerp(INK.set(0xffffff), 0.07);
+      shell.emissiveIntensity = 0.72 * b.lit;
+      inside.color.copy(dark.set(0x08090b)).lerp(INK.copy(c).multiplyScalar(0.3 + 0.78 * b.lit), on);
+      ground.color.copy(dark.set(0x050507)).lerp(INK.copy(c).multiplyScalar(0.62 * b.lit), on);
+      halo.visible = b.lit > 0.01;
+      light.color.copy(c).multiplyScalar(0.34 * b.lit * size);
+      // It falls on the wall below and around the tube.
+      halo.scale.setScalar(4.1);
+      halo.position.set(0, -0.22, 0.03);
+    },
+  };
+}
+
 export function makeStep(kind: StepsKind): StepObject {
+  if (kind === "tube") return makeTube();
   const root = new T.Group();
   const body = new T.Group();
   root.add(body);
@@ -421,6 +480,7 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
   const bright = std({ metalness: 0.4, roughness: 0.3, emissiveMap: row });
   const metal = kind === "pipe" ? std({ color: 0x3a3f55, metalness: 0.85, roughness: 0.2, side: T.DoubleSide, transparent: true, opacity: 0.94 }) : std({ color: 0xc4cad8, metalness: 1, roughness: 0.18, emissiveMap: row });
   const made: T.BufferGeometry[] = [];
+  const extra: T.Material[] = [];
   const add = (g: T.BufferGeometry, m: T.Material) => {
     made.push(g);
     const mesh = shadow(new T.Mesh(g, m));
@@ -474,6 +534,40 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
     line(Math.cos(from) * R, Math.sin(from) * R, 0.045, bright);
     line(Math.cos(to) * R, Math.sin(to) * R, 0.045, bright);
     pin(R * 0.5, -R * 0.85);
+  } else if (kind === "pins") {
+    // Two thin rods, and behind the ball a row of needles whose heads light up as it passes.
+    metal.color.set(0x8a8e98);
+    const off = radius + 0.02;
+    line(off, 0.17, 0.021, metal);
+    line(off, -0.19, 0.021, metal);
+    pin(off, -0.19);
+    const count = Math.max(3, Math.round(long / 0.52));
+    const head = -(radius + 0.16);
+    const z = -(radius + 0.16);
+    const stick = new T.CylinderGeometry(0.01, 0.01, off - head, 7);
+    const bead = new T.SphereGeometry(0.066, 18, 14);
+    const dot = new T.PlaneGeometry(0.72, 0.72);
+    made.push(stick, bead, dot);
+    const sticks = shadow(new T.InstancedMesh(stick, metal, count));
+    const skin = new T.MeshBasicMaterial({ toneMapped: false });
+    const shine = addsLight();
+    extra.push(skin, shine);
+    const beads = new T.InstancedMesh(bead, skin, count);
+    beads.castShadow = true;
+    const halos = new T.InstancedMesh(dot, shine, count);
+    const [M, turn, up] = [new T.Matrix4(), new T.Quaternion(), new T.Vector3(0, 1, 0)];
+    const one = new T.Vector3(1, 1, 1);
+    for (let i = 0; i < count; i++) {
+      const q = at((i + 0.5) / count);
+      const mid = (off + head) / 2;
+      turn.setFromUnitVectors(up, new T.Vector3(-q.nx, -q.ny, 0));
+      sticks.setMatrixAt(i, M.compose(new T.Vector3(q.x + q.nx * mid, q.y + q.ny * mid, z), turn, one));
+      turn.identity();
+      beads.setMatrixAt(i, M.compose(new T.Vector3(q.x + q.nx * head, q.y + q.ny * head, z), turn, one));
+      halos.setMatrixAt(i, M.compose(new T.Vector3(q.x + q.nx * head, q.y + q.ny * head, z + 0.1), turn, one));
+    }
+    root.add(sticks, beads, halos);
+    root.userData.beads = { beads, halos, count };
   } else {
     const off = radius + 0.05;
     line(off, 0.27, 0.05, metal);
@@ -508,6 +602,19 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
       toward(bright.color, 0x222222, f.c, 0.7);
       bright.emissiveIntensity = 3.4;
       metal.emissiveIntensity = kind === "pipe" ? 0 : 1.6;
+      const n = root.userData.beads as { beads: T.InstancedMesh; halos: T.InstancedMesh; count: number } | undefined;
+      if (n) {
+        metal.emissiveIntensity = 0.12;
+        for (let i = 0; i < n.count; i++) {
+          // The ball has passed: its light stays on.
+          const v = f.lit(lerp(p.a, p.b, (i + 0.5) / n.count));
+          const on = Math.min(1, v * 2.6);
+          setColor(C, f.c);
+          n.beads.setColorAt(i, INK.set(0x0b0b0f).lerp(C, on * 0.9));
+          n.halos.setColorAt(i, C.multiplyScalar(0.34 * on * (0.5 + 0.5 * v)));
+        }
+        n.beads.instanceColor!.needsUpdate = n.halos.instanceColor!.needsUpdate = true;
+      }
       const u = root.userData.rungs as { m: T.InstancedMesh; rungs: number } | undefined;
       if (u) {
         for (let i = 0; i <= u.rungs; i++) {
@@ -520,6 +627,7 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
     },
     dispose() {
       made.forEach((g) => g.dispose());
+      extra.forEach((m) => m.dispose());
       row.dispose();
       bright.dispose();
       metal.dispose();

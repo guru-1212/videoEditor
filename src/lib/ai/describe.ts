@@ -6,6 +6,7 @@
  * always match what the AI was last shown.
  */
 import { windowStats, hasHighlights } from "@/lib/engine/highlights";
+import { artOf } from "@/lib/engine/beat-steps-art";
 import { TRACK_IDS } from "@/lib/engine/project";
 import { timelineBeats, timelineEnd } from "@/lib/engine/timeline-ops";
 import type { Asset, Clip, Project } from "@/lib/engine/types";
@@ -79,7 +80,8 @@ export function describeReel(project: Project, assets: Record<string, Asset>): R
 
   if (project.steps) {
     const { look } = project.steps;
-    lines.push("", `This is a "Beat Steps" reel in ${look.style === "3d" ? "real 3D" : "a flat glowing style"}: a ball (${look.ball}) falls on steps (${look.step}), one landing on every beat, in front of a wall (${look.wall}); at the end the steps form: ${look.ending}. The picture is the "beatSteps" effect layer over the whole reel. Never delete or cut that layer. It needs no photos or videos.${look.hidden?.on && look.hidden.photo ? " The landings uncover the user's photo piece by piece; the whole of it is shown at the end." : ""}${look.floor?.on ? ` It is ${look.floor.word} ${look.floor.n} of a series: the ball leaves through the ground into the next reel.` : ""}${look.pair?.on ? " There are two balls: they fall on their own sides, meet at the big moment, and the steps become a heart around both." : ""}${look.place?.on && look.place.photo ? " The ball bounces on things in the user's own photo instead of steps." : ""}${look.almost ? " Before the big moment the ball nearly falls off a step." : ""}`);
+    const art = artOf(look);
+    lines.push("", `This is a "Beat Steps" reel in ${look.style === "3d" ? "real 3D" : "a flat glowing style"}: a ball (${look.ball}) falls on steps (${look.step}), one landing on every beat, in front of a wall (${look.wall}); at the end the steps form: ${look.ending}. The picture is the "beatSteps" effect layer over the whole reel. Never delete or cut that layer. It needs no photos or videos.${look.hidden?.on && look.hidden.photo ? " The landings uncover the user's photo piece by piece; the whole of it is shown at the end." : ""}${look.floor?.on ? ` It is ${look.floor.word} ${look.floor.n} of a series: the ball leaves through the ground into the next reel.` : ""}${look.pair?.on ? " There are two balls: they fall on their own sides, meet at the big moment, and the steps become a heart around both." : ""}${look.place?.on && look.place.photo ? " The ball bounces on things in the user's own photo instead of steps." : ""}${look.almost ? " Before the big moment the ball nearly falls off a step." : ""}${look.step === "tube" && look.style === "3d" ? " The steps are long tubes standing out of the wall: each lights up on its beat and stays on." : ""}${art && (art.set !== "mine" || art.photos.length) ? " Little pictures hang on the wall." : ""}`);
   }
   if (project.water) lines.push("", `This is a "Water drops" reel: the photos stay still (no cuts, zooms or slides; the user does not want them) and a drop of water falls on them on every beat, at ${Math.round(project.water.look.strength * 100)}% strength. The water is the "water" effect layer over the whole reel. Never delete or cut that layer.`);
   const main = project.clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media").sort(byStart);

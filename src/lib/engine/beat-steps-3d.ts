@@ -42,6 +42,8 @@ export interface Block3 {
   small: boolean;
   /** The how-many-th step it is. */
   n: number;
+  /** 0..1: how far it has come out of the wall. */
+  out?: number;
 }
 
 export interface Rail3 {
@@ -63,6 +65,17 @@ export interface Light3 {
   /** 1 = a strong hit. */
   power: number;
   reach: number;
+}
+
+/** A picture that hangs on the wall. */
+export interface Art3 {
+  key: string;
+  /** The user's own; null while it loads. Missing = a ready drawing. */
+  pic?: { image: CanvasImageSource; width: number; height: number } | null;
+  x: number;
+  y: number;
+  size: number;
+  turn: number;
 }
 
 /** The photo on the wall, piece by piece. */
@@ -110,6 +123,7 @@ export interface Frame3 {
   rails: Rail3[];
   panel?: Panel3 | null;
   slabs?: Slab3[];
+  art?: Art3[];
   lights: Light3[];
   ball: { x: number; y: number; r: number; /** 0..0.2: pressed flat by a landing. */ flat: number; hot: number; roll: number; tumble: number; swing: number; kind: StepsBall; photo: CanvasImageSource | null; photoKey: string } | null;
   /** The ball's last moments, oldest first. */
@@ -149,15 +163,18 @@ export const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export function view3(cam: { x: number; y: number; view: number }, camera: BeatStepsLook["camera"], t: number, straight = 0): View3 {
   // From the side, from above, and turned like a phone held at a slant (radians).
   let [side, above, roll, near] = [0, 0.32, 0, 1];
+  // How far away it stands, in heights of the picture.
+  const deep = camera === "wide" ? 1.08 : 1.95;
   if (camera === "tilt") [side, above, roll, near] = [-0.6, 0.36, -0.1, 1.1];
   else if (camera === "close") [side, above, roll, near] = [-0.5, 0.4, -0.07, 0.72];
   else if (camera === "swing") {
     const a = Math.sin((t * Math.PI * 2) / 12);
     [side, above, roll, near] = [0.72 * a, 0.34 + 0.06 * Math.cos((t * Math.PI * 2) / 9), 0.09 * a, 1.1];
   }
+  else if (camera === "wide") [side, above] = [0, 0.02];
   const mid = (a: number, b: number) => a + (b - a) * straight;
-  [side, above, roll, near] = [mid(side, -0.12), mid(above, 0.24), mid(roll, 0), mid(near, 1.02)];
-  const dist = cam.view * 1.95 * near;
+  if (camera !== "wide") [side, above, roll, near] = [mid(side, -0.12), mid(above, 0.24), mid(roll, 0), mid(near, 1.02)];
+  const dist = cam.view * deep * near;
   const pos: V3 = [cam.x + side * cam.view * near, cam.y + above * cam.view * near, Math.sqrt(Math.max(1, dist * dist - (side * cam.view * near) ** 2 - (above * cam.view * near) ** 2))];
   const fwd = unit([cam.x - pos[0], cam.y - pos[1], -pos[2]]);
   const r0 = unit(cross(fwd, [0, 1, 0]));
@@ -168,15 +185,15 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
     fwd,
     right: [r0[0] * c + u0[0] * s, r0[1] * c + u0[1] * s, r0[2] * c + u0[2] * s],
     up: [u0[0] * c - r0[0] * s, u0[1] * c - r0[1] * s, u0[2] * c - r0[2] * s],
-    fov: 2 * Math.atan(1 / (2 * 1.95)),
+    fov: 2 * Math.atan(1 / (2 * deep)),
   };
 }
 
 /** The camera that stands straight in front of a photo. */
 export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], fov: 2 * Math.atan(1 / (2 * 1.95)) });
 
-const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice" };
-const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano" };
+const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl" };
+const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc" };
 /** The flat picture of something that exists only in 3D. */
 export function flatLook(look: BeatStepsLook): BeatStepsLook {
   const wall = look.wall === "curtain" || look.wall === "wood" || look.wall === "hearts" ? "color" : look.wall === "grid" ? "plain" : look.wall;
