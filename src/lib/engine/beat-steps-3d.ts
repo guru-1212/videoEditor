@@ -5,8 +5,9 @@
  */
 import type { Rgb } from "./beat-steps-ball";
 import type { Rail, Slab } from "./beat-steps-path";
+import type { SignSpot } from "./beat-steps-sign-way";
 import type { Crop } from "./beat-steps-story";
-import type { BeatStepsLook, StepsBall, StepsKind } from "./types";
+import type { BeatStepsLook, StepsBall, StepsKind, StepsSignStyle } from "./types";
 
 export type V3 = [number, number, number];
 
@@ -93,6 +94,22 @@ export interface Art3 {
   turn: number;
 }
 
+/** The name on the wall. */
+export interface Sign3 {
+  text: string;
+  style: StepsSignStyle;
+  color?: string;
+  /** The middle of its room, and how large that is. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 0 = not there yet, or gone: it is only made ready. */
+  shown: number;
+  /** 0..1: how brightly it is lit now, by the song and by the beats. */
+  light: number;
+}
+
 /** The photo on the wall, piece by piece. */
 export interface Panel3 {
   /** Null while it loads (or when it is gone): coloured pieces. */
@@ -145,6 +162,9 @@ export interface Frame3 {
   panel?: Panel3 | null;
   slabs?: Slab3[];
   art?: Art3[];
+  sign?: Sign3 | null;
+  /** Where names hang at some time: nothing else is put there. */
+  signs?: SignSpot[];
   lights: Light3[];
   ball: { x: number; y: number; r: number; /** 0..0.2: pressed flat by a landing. */ flat: number; hot: number; roll: number; tumble: number; swing: number; kind: StepsBall; photo: CanvasImageSource | null; photoKey: string } | null;
   /** The ball's last moments, oldest first. */
@@ -164,6 +184,8 @@ export interface Frame3 {
 export interface Steps3D {
   /** One picture; see-through where there is no wall. Null when it can't be drawn. */
   draw(f: Frame3): CanvasImageSource | null;
+  /** Something in the last picture is still being made: it should be drawn again. */
+  readonly busy?: boolean;
 }
 
 let scene: Steps3D | null = null;

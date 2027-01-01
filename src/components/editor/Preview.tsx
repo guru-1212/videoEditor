@@ -3,6 +3,7 @@ import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBa
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { load3D, uses3D } from "@/lib/client/steps-3d";
+import { steps3D } from "@/lib/engine/beat-steps-3d";
 import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { usePrefs } from "@/lib/client/prefs";
 import { renderFrame, withoutLooks } from "@/lib/engine/compositor";
@@ -157,6 +158,8 @@ export function Preview() {
       } catch (e) {
         console.error("render failed", e);
       }
+      // A name on the wall is made over several pictures.
+      if (steps3D()?.busy) dirty.current = true;
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);

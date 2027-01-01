@@ -9,8 +9,10 @@
  * (beat-steps-3d.ts) and only what the hits throw around is drawn here, seen through the same camera.
  */
 import { artAt } from "./beat-steps-art";
-import { bandOf, dot3, flatLook, frontView, inBand, steps3D, view3, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
+import { bandOf, dot3, flatLook, inBand, steps3D, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Sign3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
+import { seenAt } from "./beat-steps-camera";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
+import { signAt, signOf } from "./beat-steps-signs";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
 import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, railLight, railSpan, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H, zoomOf } from "./beat-steps-path";
 import { TILE_H } from "./beat-steps-throw";
@@ -772,37 +774,6 @@ const soften = (look: BeatStepsLook, power: number) => (look.soft ? Math.min(1, 
 /** It gives way under the ball and swings back. */
 const dipOf = (s: Step, since: number) => (since >= 0 && !s.round ? -0.13 * (0.5 + s.p) * Math.sin(since * 20) * Math.exp(-since * 8) : 0);
 
-/** The camera that stays near the ball: it follows its way without jumping along. */
-function closeUp(l: StepsLayout, t: number, zoom: number): { x: number; y: number; view: number } {
-  const cam = cameraAt(l, t, zoom);
-  const usual = cameraAt(l, t).view;
-  let [x, y, n] = [0, 0, 0];
-  for (let i = -4; i <= 4; i++) {
-    // Between both, when there are two.
-    for (const who of l.legs2 ? ([0, 1] as const) : ([0] as const)) {
-      const p = ballAt(l, clamp(t + i * 0.14, l.start, l.end), who);
-      const w = 5 - Math.abs(i);
-      if (p) [x, y, n] = [x + p.x * w, y + p.y * w, n + w];
-    }
-  }
-  // At the end it moves back like the other cameras.
-  const k = n ? 0.75 * clamp(1 - (usual / l.view - 1) * 12, 0, 1) * (l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1) : 0;
-  return n ? { x: lerp(cam.x, x / n, k), y: lerp(cam.y, y / n - (1.1 * cam.view) / usual, k), view: cam.view } : cam;
-}
-
-/** Nearer than normal the sides of the way would be out of the picture: it goes along with the ball more. */
-function along(l: StepsLayout, t: number, cam: { x: number; y: number; view: number }, ratio: number): typeof cam {
-  const room = Math.max(0, (cam.view * ratio) / 2 - l.r - 0.35);
-  let [x, n] = [0, 0];
-  for (let i = -5; i <= 5; i++) {
-    const p = ballAt(l, clamp(t + i * 0.05, l.start, l.end));
-    if (p) [x, n] = [x + clamp(cam.x, p.x - room, p.x + room) * (6 - Math.abs(i)), n + 6 - Math.abs(i)];
-  }
-  // (At the end the whole shape is in the middle.)
-  const k = l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1;
-  return n ? { ...cam, x: lerp(cam.x, x / n, k) } : cam;
-}
-
 const PLATE_METAL: Rgb = [21, 21, 26];
 const TILE_METAL: Rgb = [142, 153, 179];
 const INK: Rgb = [16, 18, 26];
@@ -921,7 +892,20 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const other = pair ? secondLook(look, pair) : null;
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), ...(l.signs && { sign: signNow(l, look, t, level), signs: l.signs }), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+}
+/** The name on the wall, lit by the song and by every landing. */
+function signNow(l: StepsLayout, look: BeatStepsLook, t: number, level: number): Sign3 | null {
+  const [sign, at] = [signOf(look), signAt(l, t)];
+  if (!sign || !at) return null;
+  let beat = 0;
+  const hit = (s: { at: number; p: number }) => {
+    if (t >= s.at && t - s.at < 1.2) beat = Math.max(beat, Math.exp(-(t - s.at) * 4.5) * (0.5 + 0.5 * s.p));
+  };
+  for (let i = lastStepAt(l, t); i >= 0 && t - l.steps[i].at < 1.2; i--) hit(l.steps[i]);
+  l.ending?.beats.forEach(hit);
+  const { spot, shown } = at;
+  return { text: sign.text.trim(), style: sign.style, ...(sign.color && { color: sign.color }), x: spot.x, y: spot.y, w: spot.w, h: spot.h, shown, light: Math.min(1, 0.25 + 0.35 * level + 0.5 * beat) };
 }
 /** What hangs on the wall now, with the user's own photos. */
 function pictures(l: StepsLayout, clip: Clip, t: number, env: RenderEnv, cam: { y: number; view: number }, band: Band | undefined, zoom: number): Art3[] {
@@ -1160,9 +1144,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   const seed = hashString(`${clip.gen?.seed ?? clip.id}-look`);
   const zoom = l.place ? 1 : zoomOf(asked);
   const there = !!asked.there || zoom !== 1;
-  const far = world && !l.place && asked.camera === "close" ? closeUp(l, t, zoom) : cameraAt(l, t, zoom);
-  const cam = zoom > 1 ? along(l, t, far, W / H) : far;
-  const seen = l.place ? frontView(cam.view) : view3(cam, asked.camera ?? "tilt", t - l.start, l.ending ? smooth((t - l.ending.from) / Math.max(0.6, l.ending.done - l.ending.from)) : 0);
+  const { cam, seen } = seenAt(l, asked, t, W / H, !!world);
   const level = scene.level(t);
   const power = clamp(asked.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5);
   const much = env.quality === "export" ? 1 : 0.6;
@@ -1191,7 +1173,8 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   const fades = look.loop && !floor && !l.place;
   const closing = fades ? clamp((l.end - t) / 0.45, 0, 1) : 1;
   // It starts as it ended, with the dark wall alone, and the steps come in at once.
-  const opening = fades ? smooth((t - l.start) / 0.3) : 1;
+  // (Sooner when a name waits there to be read.)
+  const opening = fades ? smooth((t - l.start) / (l.signs?.[0]?.k === "start" ? 0.15 : 0.3)) : 1;
   const hold = missAt(l, t);
 
   /* The wall and all the light on it */

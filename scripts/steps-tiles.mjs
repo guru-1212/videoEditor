@@ -7,7 +7,7 @@
  *   node scripts/steps-tiles.mjs ball-      only those that start with "ball-"
  *   SHEET=sheet.jpg node scripts/steps-tiles.mjs      also all of them on one picture
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
@@ -18,10 +18,14 @@ const out = path.join(root, "public/steps");
 mkdirSync(out, { recursive: true });
 const tmp = mkdtempSync(path.join(os.tmpdir(), "steps-tiles-"));
 const code = `
-import { load3D } from "@/lib/client/steps-3d";
+import { load3D, loadSigns } from "@/lib/client/steps-3d";
+import { sampleClips } from "@/lib/engine/beat-steps";
 import { shotOf, TILES } from "@/lib/client/steps-shots";
 import { takePicture } from "@/lib/client/steps-tiles";
-window.tiles = { ids: TILES, load: load3D, take: (id) => takePicture(shotOf("3d", id), 240, 540, true) };`;
+window.tiles = { ids: TILES, load: load3D, take: async (id) => { const shot = shotOf("3d", id); await loadSigns(sampleClips(shot.look)); return takePicture(shot, 240, shot.thing ? 900 : 540, true); } };`;
+// The app's own fonts, for the names on the wall.
+const fonts = readFileSync(path.join(root, "src/app/globals.css"), "utf8").split("\n").filter((l) => l.startsWith("@font-face")).join("\n")
+  .replace(/url\("\/fonts\/([^"]+)"\)/g, (_, f) => `url("data:font/ttf;base64,${readFileSync(path.join(root, "public/fonts", f)).toString("base64")}")`);
 await build({
   stdin: { contents: code, resolveDir: root, loader: "ts" },
   bundle: true,
@@ -40,6 +44,7 @@ const browser = await chromium.launch({ executablePath: exe, headless: true, arg
 try {
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.error(e.message));
+  await page.addStyleTag({ content: fonts });
   await page.addScriptTag({ path: path.join(tmp, "page.js") });
   if (!(await page.evaluate(() => window.tiles.load()))) throw new Error("This computer can't draw 3D.");
   const ids = (await page.evaluate(() => window.tiles.ids)).filter((id) => id.startsWith(process.argv[2] ?? ""));

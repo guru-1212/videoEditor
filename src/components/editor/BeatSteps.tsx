@@ -32,6 +32,7 @@ import { LoopPreview } from "./LoopPreview";
 import { LyricsFind, LyricsMissPart, LyricsStatus, LyricsWords, songLyrics, WritingChoice } from "./Lyrics";
 import { SyncWords } from "./LyricsSources";
 import { StepsIdeas } from "./StepsIdeas";
+import { StepsName, WallObjects } from "./StepsName";
 import { Hero, Uploads } from "./WizardParts";
 
 const S = () => useEditor.getState();
@@ -222,6 +223,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
   };
   return (
     <div className="space-y-4" data-steps-look>
+      <StepsName look={asked} onShow={onShow} />
       <StepsIdeas look={asked} onShow={onShow} />
       <Segmented<"3d" | "glow">
         className="w-full [&>button]:h-9"
@@ -604,6 +606,7 @@ function WallPictures({ look }: { look: BeatStepsLook }) {
             </Tile>
             <Tile id="art-none" name="None" on={!art} solid onClick={() => setArt((a) => void (a.on = false))} />
           </Grid>
+          {art?.set === "objects" && <WallObjects look={look} />}
           {photos.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {photos.map((id, i) => (
@@ -618,7 +621,7 @@ function WallPictures({ look }: { look: BeatStepsLook }) {
             </div>
           )}
           {photos.length < ART_PHOTOS_MAX && <PickPicture id="art" multiple busy={busy} label={photos.length ? "Add more of your photos" : "Add your own photos"} onPick={(f) => void add(f)} />}
-          <p className="text-[11px] text-faint">{art?.set === "mine" ? (photos.length ? "Only your photos hang there." : "Choose at least one photo, or nothing hangs there.") : photos.length && !art ? "Nothing hangs on the wall now. Tap a set or “My photos” to hang yours again." : photos.length ? "Your photos hang between the drawings. For only your photos, tap “My photos”." : `Up to ${ART_PHOTOS_MAX} photos. A picture with a see-through background becomes a sticker.`}</p>
+          <p className="text-[11px] text-faint">{art?.set === "mine" ? (photos.length ? "Only your photos hang there." : "Choose at least one photo, or nothing hangs there.") : photos.length && !art ? "Nothing hangs on the wall now. Tap a set or “My photos” to hang yours again." : photos.length ? "Your photos hang in between. For only your photos, tap “My photos”." : `Up to ${ART_PHOTOS_MAX} photos. A picture with a see-through background becomes a sticker.`}</p>
         </>
       )}
     </div>

@@ -6,6 +6,7 @@
  */
 import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, type LayoutInput, leanStep, type Leg, onLeg, peakFor, QUIET, type Rail, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail, zoomOf } from "./beat-steps-path";
 import { heartAround } from "./beat-steps-shapes";
+import { aloneAtEnd, fromTheSide, outToTheSide } from "./beat-steps-sign-way";
 import { hashString } from "./random";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -64,11 +65,12 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   const all = input.hits.filter((h) => h.at >= start - 1e-6 && h.at < end - 0.02);
   const heart = look.ending === "none" ? [] : heartAround(Math.min(half * 2 * 1.12 * 0.86, 5.6));
   let last = all.length - 1;
-  if (heart.length && end - start > 5) {
+  const { sign } = input;
+  if ((heart.length || sign?.shape) && end - start > 5) {
     const from = end - endingTime(end - start);
     while (last > 0 && all[last].at > from) last--;
   }
-  const withEnd = heart.length > 0 && end - start > 5 && last >= 0;
+  const withEnd = (heart.length > 0 || !!sign?.shape) && end - start > 5 && last >= 0;
   const hits = all.slice(0, last + 1);
   const { meet, who } = shareBeats(hits, input.drop, start);
 
@@ -141,7 +143,8 @@ export function layoutPair(input: LayoutInput): StepsLayout {
       if (s) legs[b].push({ from: s.at, to: h.at, x0: s.x, y0: s.y, x1: x, y1: y, peak: s.soft ? 0.06 + 0.16 * h.p : Math.min(peakFor(h.at - s.at, h.p), Math.max(0.03, s.fell - 2 * r - 0.12 - deep)) });
       else {
         const from = Math.min(start, h.at - 0.45);
-        legs[b].push({ from, to: h.at, x0: x + sideOf(b) * 0.4, y0: y + (look.loop ? view * 0.62 + r : clamp((h.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
+        if (sign?.start) legs[b].push(fromTheSide(from, h.at, x, y, -sideOf(b) as 1 | -1, sign.out));
+        else legs[b].push({ from, to: h.at, x0: x + sideOf(b) * 0.4, y0: y + (look.loop ? view * 0.62 + r : clamp((h.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
       }
       spots.push({ i, who: b, x, y });
       was[b] = { at: h.at, x, y, fell: i === meet ? 9 : s ? s.y - y : 9, met: i === meet };
@@ -172,7 +175,20 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   let ending: StepsLayout["ending"] = null;
   const low = Math.min(...was.map((w) => w?.y ?? 0));
   const done = was.map((w, b) => w ?? { at: start, x: sideOf(b as Who) * near, y: 0, fell: 9, met: false });
-  if (withEnd) {
+  if (withEnd && !heart.length) {
+    const lastAt = hits[last].at;
+    const calm = end - endingTime(end - start) - lastAt;
+    const from = calm > 1.2 ? lastAt + calm : lastAt;
+    const ends = ([0, 1] as const).map((b) => {
+      const o = done[b];
+      const soft = from > lastAt + 0.01 || from - o.at > QUIET;
+      const out = aloneAtEnd({ from: soft ? from : o.at, end, off: soft ? glide(b, o.at, from, o.x, o.y, o.met && from - o.at > 0.7) : o, out: sign!.out, view, side: sideOf(b), beats: all.slice(last + 1) });
+      legs[b].push(...out.legs);
+      return out.ending;
+    });
+    // It begins with the last landing of the two.
+    ending = { ...ends[ends[1].from > ends[0].from ? 1 : 0], y: Math.min(ends[0].y, ends[1].y) };
+  } else if (withEnd) {
     const lastAt = hits[last].at;
     // The song ends softly: both glide first, so the heart comes only at the end.
     const calm = end - endingTime(end - start) - lastAt;
@@ -213,7 +229,8 @@ export function layoutPair(input: LayoutInput): StepsLayout {
         for (let i = 0; i < m; i++) add(t + (rest * i) / m, t + (rest * (i + 1)) / m, i % 2 === b ? 0.16 : 0.07);
         t += rest;
       }
-      legs[b].push({ from: t, to: Math.max(end, t + 0.5), x0: x, y0: seat, x1: x, y1: look.loop ? seat - view : seat, peak: look.loop ? 0.3 : 0.1 });
+      if (sign?.shape && look.loop) legs[b].push(outToTheSide(t, Math.max(end, t + 0.5), x, seat, sideOf(b), sign.out));
+      else legs[b].push({ from: t, to: Math.max(end, t + 0.5), x0: x, y0: seat, x1: x, y1: look.loop ? seat - view : seat, peak: look.loop ? 0.3 : 0.1 });
     });
     ending = { from, done: ready, to: end, pieces, y: cy, view: view * 1.12, beats: [{ at: arrive, p: 0.9 }, ...after] };
   } else if (hits.length) {

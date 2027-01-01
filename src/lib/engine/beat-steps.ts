@@ -167,9 +167,9 @@ export const withWay = (l: BeatStepsLook, way: StepsWay) => withView(l, { way, w
 const seenUp = (l: BeatStepsLook): BeatStepsLook => (ups(l) ? { ...l, ...viewOf(l.step, true) } : l);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place, ...(l.zoom != null && { zoom: l.zoom }) });
-/** The user's own photos on the wall stay there; ready drawings belong to the look. */
-const artFor = (l: BeatStepsLook, next: BeatStepsLook["art"]): Partial<BeatStepsLook> => ({ art: next ? { ...next, photos: l.art?.photos ?? [], ...(l.art?.set === "mine" && l.art.photos.length > 0 && { set: "mine" }) } : l.art ? { ...l.art, on: l.art.on && l.art.photos.length > 0 } : null });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place, ...(l.sign && { sign: l.sign }), ...(l.zoom != null && { zoom: l.zoom }) });
+/** The user's own photos and 3D things on the wall stay there; ready drawings belong to the look. */
+const artFor = (l: BeatStepsLook, next: BeatStepsLook["art"]): Partial<BeatStepsLook> => (l.art?.set === "objects" ? { art: l.art } : { art: next ? { ...next, photos: l.art?.photos ?? [], ...(l.art?.set === "mine" && l.art.photos.length > 0 && { set: "mine" }) } : l.art ? { ...l.art, on: l.art.on && l.art.photos.length > 0 } : null });
 /** Nothing hangs on the smooth wall; the user's photos are kept for the other ones. */
 export const bare = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ art: l.art ? { ...l.art, on: false } : null });
 /** Of two people on two balls the first one stays as well. */

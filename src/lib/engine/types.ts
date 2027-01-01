@@ -452,14 +452,31 @@ export type StepsWall = "plain" | "brick" | "color" | "sky" | "video" | "curtain
 export type StepsRail = "ladder" | "pipe" | "pins" | "curve";
 /** "wide": close in front of the wall, so everything that stands out of it is seen deep; "deep": closer still, for the long plates; "high": from above, a little turned. */
 export type StepsCamera = "front" | "tilt" | "swing" | "close" | "wide" | "deep" | "high";
-/** "mine": only the user's own photos. */
-export type StepsArtSet = "pets" | "love" | "music" | "space" | "mine";
+/** "mine": only the user's own photos; "objects": real 3D things. */
+export type StepsArtSet = "pets" | "love" | "music" | "space" | "objects" | "mine";
 /** Little pictures on the wall, like stickers. */
 export interface StepsArt {
   on: boolean;
   set: StepsArtSet;
   /** The user's own photos (assets); they hang between the ready ones. */
   photos: string[];
+  /** Set "objects": which of them. Missing = a mixed few. */
+  objects?: string[];
+}
+/** The letters of a name on the wall. */
+export type StepsSignStyle = "trident" | "tridentgold" | "lava" | "frost" | "quest" | "castle" | "bulbs" | "diamonds" | "liquid" | "halo" | "crystal" | "retro" | "graffiti" | "bricks" | "music" | "metal" | "neon" | "balloon" | "blocks";
+/** The user's own name in real 3D letters on the wall. */
+export interface StepsSign {
+  on: boolean;
+  text: string;
+  style: StepsSignStyle;
+  /** Of the styles that come in several colours. Missing = the first one. */
+  color?: string;
+  /** 0.7..1.2, 1 = normal. */
+  size: number;
+  where: "start" | "end" | "both";
+  /** Also in between, where the wall is free. */
+  way: boolean;
 }
 /** What falls through the picture all the time. */
 export type StepsMood = "none" | "snow" | "petals" | "dust" | "confetti" | "rain" | "bubbles";
@@ -495,6 +512,8 @@ export interface BeatStepsLook {
   decor?: boolean;
   /** 3D only: pictures on the wall. */
   art?: StepsArt | null;
+  /** 3D only: a name on the wall. */
+  sign?: StepsSign | null;
   /** Less glow also makes the ball's halo and the flash of the big moment smaller. Missing in reels made before 1.0.71: they stay as they were. */
   soft?: true;
   ball: StepsBall;

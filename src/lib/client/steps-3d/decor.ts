@@ -2,6 +2,7 @@
 import * as T from "three";
 import { WALL3, type Frame3 } from "@/lib/engine/beat-steps-3d";
 import { rnd } from "@/lib/engine/beat-steps-path";
+import { signNear } from "@/lib/engine/beat-steps-signs";
 import { makeDecor } from "./objects";
 
 /** One thing on every so many units of the wall. */
@@ -45,11 +46,13 @@ export function bandDecor(): { root: T.Group; set(f: Frame3): void } {
           made.set(key, g);
           root.add(g);
         }
-        g.visible = true;
         const side = (((i % 2) + 2) % 2) * 2 - 1;
         // It makes room for the shape at the end.
         g.scale.setScalar(Math.max(0.001, 1 - f.end));
-        g.position.set(kind === "lamps" ? 0 : side * (1.2 + 0.7 * rnd(f.seed, 72, i)), i * EVERY + 1.4 * (rnd(f.seed, 73, i) - 0.5), WALL3 + (f.look.wall === "curtain" ? 0.12 : 0.01));
+        const [x, y] = [kind === "lamps" ? 0 : side * (1.2 + 0.7 * rnd(f.seed, 72, i)), i * EVERY + 1.4 * (rnd(f.seed, 73, i) - 0.5)];
+        // (Nothing is behind a name. The ones at the end come when all this is gone.)
+        g.visible = !f.signs?.length || !signNear({ signs: f.signs.filter((s) => s.k !== "end") }, x, y, kind === "lamps" ? 3 + more * LAMPS_WIDE : 1.5, kind === "lamps" ? 1 : 1.9);
+        g.position.set(x, y, WALL3 + (f.look.wall === "curtain" ? 0.12 : 0.01));
       }
     },
   };

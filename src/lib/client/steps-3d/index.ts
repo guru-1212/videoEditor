@@ -1,5 +1,6 @@
 /** Loads the 3D scene of "Beat Steps" (three.js and all) the first time a reel uses it. */
 import { setSteps3D, steps3D } from "@/lib/engine/beat-steps-3d";
+import { signOf } from "@/lib/engine/beat-steps-signs";
 import type { Clip } from "@/lib/engine/types";
 
 let loading: Promise<boolean> | null = null;
@@ -20,4 +21,12 @@ export function load3D(): Promise<boolean> {
       return false;
     });
   return loading;
+}
+
+/** The letters of the names on the wall: for the export they must be there before the first picture. */
+export async function loadSigns(clips: readonly Clip[]): Promise<void> {
+  const signs = clips.flatMap((c) => (c.fx?.steps && signOf(c.fx.steps)) || []);
+  if (!signs.length) return;
+  const { loadSignFonts } = await import("./names/things");
+  await Promise.all(signs.map((s) => loadSignFonts(s.style)));
 }

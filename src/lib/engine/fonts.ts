@@ -6,6 +6,8 @@ export interface FontFile {
   family: string;
   weight: number;
   file: string;
+  /** Only for the 3D names of "Beat Steps": not offered for other text. */
+  sign?: true;
 }
 
 export const FONT_FILES: FontFile[] = [
@@ -24,9 +26,12 @@ export const FONT_FILES: FontFile[] = [
   { family: "Oswald", weight: 400, file: "Oswald_400Regular.ttf" },
   { family: "Oswald", weight: 700, file: "Oswald_700Bold.ttf" },
   { family: "Anton", weight: 400, file: "Anton_400Regular.ttf" },
+  { family: "Berkshire Swash", weight: 400, file: "BerkshireSwash_400Regular.ttf", sign: true },
+  { family: "Metamorphous", weight: 400, file: "Metamorphous_400Regular.ttf", sign: true },
+  { family: "Cinzel", weight: 900, file: "Cinzel_900Black.ttf", sign: true },
 ];
 
-export const FONT_FAMILIES = [...new Set(FONT_FILES.map((f) => f.family))];
+export const FONT_FAMILIES = [...new Set(FONT_FILES.filter((f) => !f.sign).map((f) => f.family))];
 
 /** CSS font stack for a family (always falls back to bundled Inter). */
 export function fontStack(family: string): string {

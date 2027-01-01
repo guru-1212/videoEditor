@@ -12,6 +12,7 @@ import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
 import { mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
+import { aloneAtEnd, fromTheSide, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
 
@@ -171,6 +172,10 @@ export interface StepsLayout {
   mosaic: Mosaic | null;
   /** The little pictures on the wall. */
   art?: ArtSpot[];
+  /** Where the user's name hangs on the wall, and when. */
+  signs?: SignSpot[];
+  /** While the name at the start is read, 30 times a second: how still the camera stands (0..1), and how much further away. */
+  hold?: { still: Float32Array; back: Float32Array };
   /** In the user's own photo: no steps are drawn, and the camera stands still in front of it. */
   place?: boolean;
   /** The camera's height, 30 times a second. */
@@ -227,6 +232,8 @@ export interface LayoutInput {
   seed: string;
   /** Width / height of the frame. */
   ratio: number;
+  /** What a name on the wall asks of the ball's way. */
+  sign?: SignRoom | null;
 }
 
 /** How far it is on the held step from the landing to the edge. */
@@ -341,14 +348,14 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const crop = hidden ? cropOf(hidden, ratio) : null;
   // The whole picture at the end, in a frame made of the steps.
   const whole = crop && fit(crop.ratio, Math.min(half * 2 * 1.12 * 0.84, 7), view * (floor ? (hidden!.text.trim() ? 0.48 : 0.56) : hidden!.text.trim() ? 0.6 : 0.66));
-  const shape = whole ? framePieces(whole.w, whole.h) : endingPieces(look, Math.min(half * 2 * 1.12 * 0.9, 6.4), view * (floor ? 0.58 : 0.66));
+  const shape = whole ? framePieces(whole.w, whole.h) : endingPieces(look, Math.min(half * 2 * 1.12 * 0.9, 6.4) * (input.sign?.shape ?? 1), view * (floor ? 0.58 : 0.66) * (input.sign?.shape ?? 1));
   // The ending starts on a beat: the last landing on a normal step.
   let last = all.length - 1;
-  if (shape.length && end - start > 5) {
+  if ((shape.length || input.sign?.shape) && end - start > 5) {
     const from = end - endingTime(end - start);
     while (last > 0 && all[last].at > from) last--;
   }
-  const withEnd = shape.length > 0 && end - start > 5 && last >= 0;
+  const withEnd = (shape.length > 0 || !!input.sign?.shape) && end - start > 5 && last >= 0;
   const hits = all.slice(0, last + 1);
 
   /* The steps: first where the ball hits them, then how they stand. */
@@ -466,7 +473,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     } else {
       // It falls in from the top. (`from` is before the start when the first beat comes at once.)
       const from = Math.min(start, first.at - 0.45);
-      legs.push({ from, to: first.at, x0: x - dir * 1.3, y0: y + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
+      if (input.sign?.start) legs.push(fromTheSide(from, first.at, x, y, dir, input.sign.out));
+      else legs.push({ from, to: first.at, x0: x - dir * 1.3, y0: y + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
     }
     spots.push({ x, y });
   }
@@ -648,7 +656,21 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const lastStep = steps[steps.length - 1];
   const lastSpot = spots[spots.length - 1];
   const rollOff = (): 1 | -1 => (round && lastStep.round ? (-Math.sign(lastStep.x - lastSpot.x) as 1 | -1) || dir : Math.abs(lastSpot.x) > 0.4 ? (lastSpot.x > 0 ? -1 : 1) : dir);
-  if (withEnd && lastStep) {
+  if (withEnd && lastStep && !shape.length) {
+    const calm = end - endingTime(end - start) - lastStep.at;
+    const from = lastStep.at + (calm > 1.2 ? calm : 0);
+    const off = calm > 1.2 ? glide(lastStep.at, from, lastSpot.x, lastSpot.y, rollOff()) : lastSpot;
+    // (A moment later the steps are gone.)
+    const room = (leg: Leg) => {
+      const tiles = thrown && calm <= 1.2 ? standing(leg) : [];
+      let least = 9;
+      for (let t = from + 0.02; t < from + 0.34; t += 0.02) for (const k of tiles) least = Math.min(least, tileGap(k, onLeg(leg, t).x, onLeg(leg, t).y) - r);
+      return least;
+    };
+    const out = aloneAtEnd({ from, end, off, out: input.sign!.out, view, side: off.x > 0 ? 1 : -1, beats: all.slice(last + 1), room });
+    legs.push(...out.legs);
+    ending = out.ending;
+  } else if (withEnd && lastStep) {
     // The song ends softly: a glide on the light first, so the shape comes only at the end.
     const calm = end - endingTime(end - start) - lastStep.at;
     let from = lastStep.at;
@@ -694,7 +716,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     if (ground) {
       slabs.push(ground);
       legs.push(through(t, Math.max(end, t + 0.5), 0, seat, ground, 0.35));
-    } else legs.push({ from: t, to: Math.max(end, t + 0.5), x0: 0, y0: seat, x1: 0, y1: look.loop ? seat - view : seat, peak: look.loop ? 0.3 : 0.12 });
+    } else if (input.sign?.shape && look.loop) legs.push(outToTheSide(t, Math.max(end, t + 0.5), 0, seat, dir, input.sign.out));
+    else legs.push({ from: t, to: Math.max(end, t + 0.5), x0: 0, y0: seat, x1: 0, y1: look.loop ? seat - view : seat, peak: look.loop ? 0.3 : 0.12 });
     // While it falls out of the floor the shape goes on with the beats.
     const late = floor ? input.hits.filter((h) => h.at >= end - FALL && h.at < end - 0.02 && h.at > arrive).map((h) => ({ at: h.at, p: h.p, air: true })) : [];
     ending = { from, done, to: end, pieces, y: cy, view: view * 1.12, beats: [{ at: arrive, p: 0.9 }, ...after, ...late] };

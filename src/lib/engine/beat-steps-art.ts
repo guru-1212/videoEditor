@@ -4,6 +4,7 @@
  * are drawn by client/steps-3d/art.ts. Pure.
  */
 import { rnd, type StepsLayout } from "./beat-steps-path";
+import { signNear } from "./beat-steps-signs";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepsArt, StepsArtSet } from "./types";
 
@@ -15,10 +16,35 @@ export const ART_SETS: Record<StepsArtSet, { name: string; large: string[]; smal
   love: { name: "Love", large: ["bear", "letter"], small: ["heart", "flower"] },
   music: { name: "Music", large: ["radio", "cat"], small: ["note", "disc", "star"] },
   space: { name: "Space", large: ["rocket", "planet"], small: ["star", "moon"] },
+  objects: { name: "3D objects", large: [], small: [] },
   mine: { name: "My photos", large: [], small: [] },
 };
 /** The sets that are drawn. */
-export const DRAWN_SETS = (Object.keys(ART_SETS) as StepsArtSet[]).filter((id) => id !== "mine");
+export const DRAWN_SETS = (Object.keys(ART_SETS) as StepsArtSet[]).filter((id) => id !== "mine" && id !== "objects");
+/** Real 3D things (client/steps-3d/names/objects.ts), in the order they are offered. */
+export const ART_OBJECTS = [
+  { id: "headphones", name: "Headphones" },
+  { id: "microphone", name: "Microphone" },
+  { id: "note", name: "Note" },
+  { id: "boombox", name: "Boombox" },
+  { id: "vinyl", name: "Record" },
+  { id: "camera", name: "Camera" },
+  { id: "heart", name: "Heart" },
+  { id: "star", name: "Star" },
+  { id: "bolt", name: "Lightning" },
+  { id: "crown", name: "Crown" },
+  { id: "cricket", name: "Cricket" },
+  { id: "rocket", name: "Rocket" },
+] as const;
+export const SOME_OBJECTS = ["headphones", "heart", "star", "microphone", "crown", "vinyl"];
+/** The ones that hang there: a mixed few until the user has chosen. */
+export const objectsOf = (art: StepsArt): string[] => {
+  const mine = ART_OBJECTS.map((o) => o.id as string).filter((id) => (art.objects ?? SOME_OBJECTS).includes(id));
+  return mine.length ? mine : SOME_OBJECTS;
+};
+/** How the key of a thing starts, so it is told from a drawing. */
+const THING = "object:";
+export const thingOf = (key: string): string | null => (key.startsWith(THING) ? key.slice(THING.length) : null);
 export const ART_PHOTOS_MAX = 6;
 
 export const newArt = (set: StepsArtSet = "pets"): StepsArt => ({ on: true, set, photos: [] });
@@ -46,7 +72,8 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
   const only = art.set === "mine";
   if (!l.steps.length || (only && !art.photos.length)) return [];
   const seed = hashString(`${name}-art`);
-  const set = ART_SETS[art.set] ?? ART_SETS.pets;
+  const things3 = art.set === "objects" ? objectsOf(art).map((id, i) => ({ key: THING + id, at: rnd(seed, 6, i) })).sort((a, b) => a.at - b.at).map((x) => x.key) : null;
+  const set = things3 ? { large: things3, small: things3 } : (ART_SETS[art.set] ?? ART_SETS.pets);
   const wide = half * 1.12;
   const top = l.steps[0].y + 2.6;
   const low = l.ending ? l.ending.y + l.view * 0.62 : Math.min(...l.steps.map((s) => s.y)) - 2;
@@ -103,6 +130,7 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
         SIZES.forEach((rad, n) => {
           // Against the edge, or further in where nothing is in the way.
           for (let x = wide - rad - 0.05; x >= rad * 0.6; x -= 0.4) {
+            if (signNear(l, mid + s * x, q, rad)) continue;
             const room = free(mid + s * x, q, rad);
             if (room < (n === SIZES.length - 1 ? -0.3 : -0.08)) continue;
             const worth = rad * 2 + Math.min(0.3, room) + (s === side ? 0.35 : 0) - (y - q) * 0.12;
@@ -125,8 +153,9 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
       last--;
       continue;
     }
-    const key = photo ? art.photos[count.photo++ % art.photos.length] : large ? set.large[count.large++ % set.large.length] : set.small[count.small++ % set.small.length];
-    out.push({ key, photo, x: b.x, y: b.y, size: b.rad * 2 * (large || photo ? 1 : 0.86), turn: (rnd(seed, 4, out.length) - 0.5) * 0.36 });
+    // (Each thing comes once before the first comes again.)
+    const key = photo ? art.photos[count.photo++ % art.photos.length] : things3 ? things3[count.large++ % things3.length] : large ? set.large[count.large++ % set.large.length] : set.small[count.small++ % set.small.length];
+    out.push({ key, photo, x: b.x, y: b.y, size: b.rad * 2 * (large || photo || things3 ? 1 : 0.86), turn: (rnd(seed, 4, out.length) - 0.5) * 0.36 });
   }
   return out;
 }
@@ -136,7 +165,7 @@ export const artAt = (l: StepsLayout, t: number, cam: { y: number; view: number 
   if (!l.art?.length || l.cam.length < 2) return [];
   const gone = l.ending ? clamp((t - l.ending.from) / 0.5, 0, 1) : 0;
   if (gone >= 1) return [];
-  const all = zoom < 1 ? [...l.art, ...moreArt(l, l.art)] : l.art;
+  const all = zoom < 1 ? [...l.art, ...moreArt(l, l.art).filter((a) => !signNear(l, a.x, a.y, a.size / 2))] : l.art;
   return all.filter((a) => (band ? a.y > band.low - a.size && a.y < band.high + a.size && (zoom === 1 || (a.x > band.left - a.size && a.x < band.right + a.size)) : Math.abs(a.y - cam.y) < cam.view * 0.75 + a.size)).map((a) => ({ ...a, size: a.size * (1 - gone) }));
 };
 

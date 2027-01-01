@@ -7,6 +7,7 @@ import { artOf, hangArt } from "./beat-steps-art";
 import { layoutPair } from "./beat-steps-pair";
 import { type LayoutInput, layoutSteps, type StepsLayout } from "./beat-steps-path";
 import { layoutPlace } from "./beat-steps-place";
+import { hangSigns, signOf, signRoom, type Words } from "./beat-steps-signs";
 import { pairOf, placeOf } from "./beat-steps-story";
 import type { BeatStepsSong, Clip } from "./types";
 
@@ -45,6 +46,17 @@ const sameLayer = (a: Clip, b: Clip) => b.fx?.kind === "beatSteps" && !!b.fx.ste
 
 const scenes = new WeakMap<object, { key: string; scene: StepsScene }>();
 
+/** The user's other words, which a name on the wall keeps clear of. */
+const wordsOf = (clips: Clip[], ratio: number): Words[] =>
+  clips.flatMap((c) => {
+    if (c.type !== "text" || !c.text?.content.trim()) return [];
+    const size = c.text.size * c.transform.scaleY;
+    // (Long lines are broken where the picture ends.)
+    const rows = c.text.content.split("\n").reduce((n, x) => n + Math.ceil((x.length * 0.62 * size) / (0.9 * ratio) || 1), 0);
+    const [mid, high] = [0.5 + c.transform.y, size * 1.3 * rows];
+    return [{ from: c.start, to: c.start + c.duration, top: mid - high / 2, low: mid + high / 2 }];
+  });
+
 /** The layout for a "beatSteps" clip as the timeline is now. `ratio`: width / height of the picture. */
 export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene {
   const steps = clip.fx!.steps!;
@@ -57,7 +69,8 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
       end = Math.max(end, c.start + c.duration);
     }
   const places = songPlaces(song, clips, start);
-  const key = [start, end, ratio.toFixed(4), clip.gen?.seed ?? clip.id, ...places.flatMap((p) => [p.at, p.from, p.to, p.speed])].join();
+  const words = signOf(steps) ? wordsOf(clips, ratio) : [];
+  const key = [start, end, ratio.toFixed(4), clip.gen?.seed ?? clip.id, ...places.flatMap((p) => [p.at, p.from, p.to, p.speed]), ...words.flatMap((w) => [w.from, w.to, w.top, w.low])].join();
   const hit = scenes.get(steps);
   if (hit?.key === key) return hit.scene;
 
@@ -76,8 +89,9 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
     if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
   }
   const pair = !!pairOf(steps);
-  const input: LayoutInput = { hits, drop: steps.burst || steps.almost || pair ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio };
+  const input: LayoutInput = { hits, drop: steps.burst || steps.almost || pair ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio, sign: signRoom(steps, ratio) };
   const layout = placeOf(steps) ? layoutPlace(input) : pair ? layoutPair(input) : layoutSteps(input);
+  hangSigns(layout, input, words);
   const art = artOf(steps);
   if (art) layout.art = hangArt(layout, art, Math.min(3.4, (layout.view * ratio) / 2), input.seed);
   const scene: StepsScene = {

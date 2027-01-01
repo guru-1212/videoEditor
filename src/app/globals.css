@@ -16,6 +16,10 @@
 @font-face { font-family: "Oswald"; src: url("/fonts/Oswald_400Regular.ttf") format("truetype"); font-weight: 100 600; font-display: swap; }
 @font-face { font-family: "Oswald"; src: url("/fonts/Oswald_700Bold.ttf") format("truetype"); font-weight: 700 900; font-display: swap; }
 @font-face { font-family: "Anton"; src: url("/fonts/Anton_400Regular.ttf") format("truetype"); font-display: swap; }
+/* The 3D names of "Beat Steps" */
+@font-face { font-family: "Berkshire Swash"; src: url("/fonts/BerkshireSwash_400Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Metamorphous"; src: url("/fonts/Metamorphous_400Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Cinzel"; src: url("/fonts/Cinzel_900Black.ttf") format("truetype"); font-weight: 900; font-display: swap; }
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;

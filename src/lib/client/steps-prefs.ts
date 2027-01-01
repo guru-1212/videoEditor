@@ -71,6 +71,14 @@ export function rememberFloor(p: Project): void {
   }
 }
 
+/** The name on the wall was changed: the next reel starts with it. */
+export function rememberSign(p: Project): void {
+  const { setup } = useStepsPrefs.getState();
+  const sign = p.steps?.look.sign;
+  // (Before the first reel is made there is nothing to add it to: it is kept with that one.)
+  if (sign && setup?.look?.style) useStepsPrefs.setState({ setup: { ...setup, look: { ...setup.look, sign } } });
+}
+
 /** Called when a reel is made. */
 export function rememberSteps(p: Project): void {
   if (!p.steps) return;

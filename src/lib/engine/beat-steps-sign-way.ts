@@ -1,0 +1,62 @@
+/**
+ * How the ball of a "Beat Steps" reel makes room for a name on the wall: it comes in from the side and not
+ * from above, where the name hangs, and at the end it leaves to the side, never across the name. Pure.
+ */
+import type { Ending, Leg } from "./beat-steps-path";
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/** What a name asks of the ball's way. */
+export interface SignRoom {
+  /** One hangs above the first steps. */
+  start: boolean;
+  /** One comes at the end: how large the shape next to it still is, 0..1. Missing = none comes. */
+  shape?: number;
+  /** So far from the middle the ball is out of the picture. */
+  out: number;
+}
+
+/** A name on the wall. */
+export interface SignSpot {
+  k: "start" | "way" | "end";
+  /** The middle of its room, and how large that is. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** When it is there. It grows out of the wall after `from` and is gone a moment after `to`. */
+  from: number;
+  to: number;
+}
+
+/** Into the picture from the side, and down onto the first step at (x, y). */
+export function fromTheSide(from: number, to: number, x: number, y: number, dir: 1 | -1, out: number): Leg {
+  const x0 = -dir * out;
+  // (Until then it is not seen.)
+  const T = clamp(Math.abs(x - x0) / 7, 0.45, Math.max(0.45, Math.min(0.9, to - from)));
+  return { from: to - T, to, x0, y0: y + 0.95, x1: x, y1: y, peak: 0.12 };
+}
+
+/** One last hop, out of the picture. */
+export function outToTheSide(from: number, to: number, x: number, y: number, side: 1 | -1, out: number, peak = 0.5): Leg {
+  return { from, to, x0: x, y0: y, x1: side * out, y1: y + 0.2, peak };
+}
+
+/** The end with nothing but the name: the ball hops away, and the name lights up on the last beats. */
+export function aloneAtEnd(o: { from: number; end: number; off: { x: number; y: number }; out: number; view: number; side: 1 | -1; beats: { at: number; p: number }[]; room?: (leg: Leg) => number }): { legs: Leg[]; ending: Ending } {
+  const { from, end, off, out } = o;
+  const time = end - from;
+  const gone = from + Math.min(0.75, time * 0.5);
+  let leg = outToTheSide(from, gone, off.x, off.y, o.side, out, 0.8);
+  // Other steps can stand around it: of some hops the one with the most room.
+  let most = o.room?.(leg) ?? 9;
+  for (const peak of [0.8, 0.4, 1.3, 1.9])
+    for (const side of [o.side, -o.side as 1 | -1]) {
+      if (most > 0.02) break;
+      const one = outToTheSide(from, gone, off.x, off.y, side, out, peak);
+      const room = o.room!(one);
+      if (room > most) [leg, most] = [one, room];
+    }
+  const stay: Leg = { from: gone, to: Math.max(end, gone + 0.5), x0: leg.x1, y0: leg.y1, x1: leg.x1, y1: leg.y1, peak: 0.01 };
+  return { legs: [leg, stay], ending: { from, done: from + Math.min(time * 0.5, 1.7), to: end, pieces: [], y: off.y - 3, view: o.view * 1.12, beats: o.beats.map((h) => ({ at: h.at, p: h.p, air: true })) } };
+}

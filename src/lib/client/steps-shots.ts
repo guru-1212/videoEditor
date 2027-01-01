@@ -3,12 +3,14 @@
  * the 3D ones are ready pictures in public/steps, so opening the choices doesn't build 70 scenes.
  * After changing how something looks: `node scripts/steps-tiles.mjs`.
  */
-import { ART_SETS, DRAWN_SETS, newArt } from "@/lib/engine/beat-steps-art";
+import { ART_OBJECTS, ART_SETS, DRAWN_SETS, newArt } from "@/lib/engine/beat-steps-art";
+import { SIGN_STYLES } from "@/lib/engine/beat-steps-sign-styles";
+import { newSign } from "@/lib/engine/beat-steps-signs";
 import { GLOW_LOOKS, newSteps, STEP_COLORS, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
-import type { BeatStepsLook, StepsArtSet, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsWall } from "@/lib/engine/types";
+import type { BeatStepsLook, StepsArtSet, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsSignStyle, StepsWall } from "@/lib/engine/types";
 
 export interface Shot {
   look: Partial<BeatStepsLook>;
@@ -20,6 +22,8 @@ export interface Shot {
   x?: number;
   /** The song goes silent, so a rail can be seen. */
   quiet?: boolean;
+  /** Cut out around the largest thing on the wall. */
+  thing?: boolean;
 }
 
 export const SAMPLE = 12;
@@ -109,7 +113,7 @@ export const CAMERAS: Choice<StepsCamera>[] = [
   { id: "high", name: "From above", solid: true },
 ];
 /** Little pictures on the wall. */
-export const ARTS: Choice<StepsArtSet>[] = DRAWN_SETS.map((id) => ({ id, name: ART_SETS[id].name, solid: true }));
+export const ARTS: Choice<StepsArtSet>[] = [...DRAWN_SETS, "objects" as const].map((id) => ({ id, name: ART_SETS[id].name, solid: true }));
 export const MOODS: Choice<StepsMood>[] = [
   { id: "none", name: "Nothing" },
   { id: "snow", name: "Snow" },
@@ -175,7 +179,11 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
     case "camera":
       return make({ camera: what as StepsCamera, ...(what === "deep" && { step: "plate", bright: 0.36 }), ...(what === "high" && { step: "tile", way: "updown" }), ...(what === "wide" && { step: "tube", bright: 0.36 }) }, what === "swing" ? 3.05 : HIT + 0.14, 1, 0.42);
     case "art":
-      return make({ step: "tube", camera: "wide", hits: [], bright: 0.4, art: what === "none" ? null : what === "mine" ? { ...newArt("mine"), photos: [SAMPLE_PHOTO, SAMPLE_FACES[1]] } : newArt(what as StepsArtSet) }, HIT, 1, 0.5);
+      return make({ step: "tube", camera: "wide", hits: [], bright: 0.4, art: what === "none" ? null : what === "mine" ? { ...newArt("mine"), photos: [SAMPLE_PHOTO, SAMPLE_FACES[1]] } : newArt(what as StepsArtSet), ...(what === "objects" && { step: "chrome", camera: "tilt", zoom: 0.7, bright: 0.46 }) }, what === "objects" ? 4.4 : HIT, 1, 0.5);
+    case "sign":
+      return make({ step: "glass", hits: [], camera: "front", bright: 0.4, ending: "none", sign: { ...newSign("Name"), style: what as StepsSignStyle, where: "end" } }, SAMPLE - 0.5, SIGN_STYLES.findIndex((s) => s.id === what) < 6 ? 0.88 : 1, 0.44);
+    case "object":
+      return { ...make({ step: "glass", hits: [], camera: "front", bright: 0.44, ending: "none", zoom: 0.6, art: { ...newArt("objects"), objects: [what] } }, HIT, 0.5, 0.5), thing: true };
     case "mood":
       return make({ mood: what as StepsMood, hits: [], ...(solid && { bright: 0.34, trail: 0.3 }) }, HIT + 0.3, 0.8, 0.42);
     default:
@@ -198,6 +206,8 @@ export const TILES: string[] = [
   ...RAILS.map((b) => `rail-${b.id}`),
   ...CAMERAS.map((b) => `camera-${b.id}`),
   ...ARTS.map((b) => `art-${b.id}`),
+  ...SIGN_STYLES.map((s) => `sign-${s.id}`),
+  ...ART_OBJECTS.map((o) => `object-${o.id}`),
   "art-mine",
   "art-none",
   ...MOODS.map((b) => `mood-${b.id}`),

@@ -6,12 +6,14 @@
 import * as T from "three";
 import { ADDS, Ball } from "./ball";
 import { WallArt } from "./art";
+import { warmUp, WallThings } from "./names/things";
 import { bandDecor } from "./decor";
 import { Story } from "./story";
 import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
 import { KEY3, shadeReach, WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
+import { thingOf } from "@/lib/engine/beat-steps-art";
 import { bandKind, goesUp } from "@/lib/engine/beat-steps-path";
 import type { StepsKind, StepsWall } from "@/lib/engine/types";
 
@@ -42,6 +44,7 @@ export class Scene3D implements Steps3D {
   private decor = bandDecor();
   private story = new Story();
   private art = new WallArt();
+  private things = new WallThings();
   /** What the materials were made ready for. */
   private warm = new Set<string>();
   /** How large the live picture is drawn, and how fast the last ones came. */
@@ -77,7 +80,8 @@ export class Scene3D implements Steps3D {
       this.hits.push(l);
       this.scene.add(l);
     }
-    this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root);
+    this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root, this.things.root);
+    this.things.warm = (o) => warmUp(this.gl, o, this.camera, this.scene);
 
     // Only the shadows, for a reel whose own video is the wall.
     this.shade = new T.Mesh(new T.PlaneGeometry(40, 40), new T.ShadowMaterial({ opacity: 0.55 }));
@@ -86,7 +90,13 @@ export class Scene3D implements Steps3D {
     this.scene.add(this.shade);
   }
 
+  /** A name is still being made. */
+  get busy(): boolean {
+    return this.things.busy;
+  }
+
   dispose() {
+    this.things.dispose();
     this.gl.dispose();
     this.gl.forceContextLoss();
   }
@@ -329,7 +339,9 @@ export class Scene3D implements Steps3D {
     this.wall(f);
     this.decor.set(f);
     this.story.set(f);
-    this.art.set(f);
+    const art = f.art?.filter((a) => !thingOf(a.key));
+    this.art.set(art?.length === f.art?.length ? f : { ...f, art });
+    this.things.set(f);
 
     // The lights of the hits.
     this.hits.forEach((l, i) => {

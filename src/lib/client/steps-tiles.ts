@@ -2,6 +2,10 @@
 import { browserFactory } from "./preview";
 import { type Shot, SAMPLE, SAMPLE_FACES, SAMPLE_PHOTO, SAMPLE_ROOM } from "./steps-shots";
 import { newSteps, sampleClips, sampleSong } from "@/lib/engine/beat-steps";
+import { inPicture, seenAt } from "@/lib/engine/beat-steps-camera";
+import { WALL3 } from "@/lib/engine/beat-steps-3d";
+import { ballAt } from "@/lib/engine/beat-steps-path";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { lookPhotos } from "@/lib/engine/beat-steps-story";
 import { SurfacePool } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
@@ -134,9 +138,24 @@ export function takePicture(shot: Shot, side = 160, W = 270, best = false): stri
   if (shot.look.almost) song.drop = 6;
   const look = { ...newSteps().look, ...shot.look };
   const project = { tracks: defaultTracks(), clips: sampleClips(look, song, SAMPLE), settings: { aspectRatio: "9:16" as AspectRatio, fps: 30, background: "#000000", safeZones: false } } as Project;
-  renderFrame(s, project, shot.at, { pool, factory: browserFactory, assets: Object.fromEntries(lookPhotos(look).map((id) => [id, { id, kind: "image" } as Asset])), quality: best ? "export" : "preview", getFrame: (_clip, asset) => sample(asset.id) });
-  const size = Math.round(W * shot.zoom);
+  let { at, zoom, x = 0.5, y } = shot;
+  if (shot.thing) {
+    // Of all things on the wall and all moments: where the ball and the edges are furthest from it.
+    const l = stepsScene(project.clips[0], project.clips, W / H).layout;
+    let most = -Infinity;
+    for (const a of l.art ?? [])
+      for (let t = 0; t < SAMPLE - 2; t += 0.2) {
+        const { seen } = seenAt(l, look, t, W / H);
+        const [p, b] = [inPicture(seen, W / H, a.x, a.y, WALL3 + 0.15 * a.size), ballAt(l, t)!];
+        const wide = (inPicture(seen, W / H, a.x + a.size / 2, a.y, WALL3)[0] - inPicture(seen, W / H, a.x - a.size / 2, a.y, WALL3)[0]) * 1.4;
+        const edge = Math.min(p[0], 1 - p[0], p[1] / (W / H), (1 - p[1]) / (W / H)) - wide / 2;
+        const room = Math.min(1, edge * 12) * 3 + Math.min(4, Math.hypot(b.x - a.x, b.y - a.y)) + a.size;
+        if (room > most) [most, at, zoom, x, y] = [room, t, wide, (p[0] - wide / 2) / (1 - wide), p[1]];
+      }
+  }
+  renderFrame(s, project, at, { pool, factory: browserFactory, assets: Object.fromEntries(lookPhotos(look).map((id) => [id, { id, kind: "image" } as Asset])), quality: best ? "export" : "preview", getFrame: (_clip, asset) => sample(asset.id) });
+  const size = Math.round(W * zoom);
   const out = browserFactory(side, side);
-  out.ctx.drawImage(s.canvas, (W - size) * (shot.x ?? 0.5), Math.max(0, Math.min(H - size, H * shot.y - size / 2)), size, size, 0, 0, side, side);
+  out.ctx.drawImage(s.canvas, (W - size) * x, Math.max(0, Math.min(H - size, H * y - size / 2)), size, size, 0, 0, side, side);
   return (out.canvas as HTMLCanvasElement).toDataURL("image/jpeg", 0.86);
 }
