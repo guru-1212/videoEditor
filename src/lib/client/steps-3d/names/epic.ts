@@ -12,7 +12,7 @@ import { finish, slowly, type Work } from "./work";
 
 export type EpicStyle = "trident" | "tridentgold" | "lava" | "frost" | "quest" | "castle";
 export const EPICS: { id: EpicStyle; name: string }[] = [
-  { id: "trident", name: "Trident" }, { id: "tridentgold", name: "Trident in gold" }, { id: "lava", name: "Lava" }, { id: "frost", name: "Ice" }, { id: "quest", name: "Legend" }, { id: "castle", name: "Castle" },
+  { id: "trident", name: "Trident" }, { id: "tridentgold", name: "Gold trident" }, { id: "lava", name: "Lava" }, { id: "frost", name: "Ice" }, { id: "quest", name: "Legend" }, { id: "castle", name: "Castle" },
 ];
 /** The font each one needs: wait for it before the first name. */
 export const EPIC_FONTS: Record<EpicStyle, { family: string; weight: number }> = {

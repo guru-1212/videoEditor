@@ -23,7 +23,7 @@ export const ART_SETS: Record<StepsArtSet, { name: string; large: string[]; smal
 export const DRAWN_SETS = (Object.keys(ART_SETS) as StepsArtSet[]).filter((id) => id !== "mine" && id !== "objects");
 /** Real 3D things (client/steps-3d/names/objects.ts), in the order they are offered. */
 export const ART_OBJECTS = [
-  { id: "headphones", name: "Headphones" },
+  { id: "headphones", name: "Headset" },
   { id: "microphone", name: "Microphone" },
   { id: "note", name: "Note" },
   { id: "boombox", name: "Boombox" },

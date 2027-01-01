@@ -14,7 +14,7 @@ const BOLD = '900 48px "Montserrat"';
 const HIGH = '400 48px "Anton"';
 export const SIGN_STYLES: SignStyle[] = [
   { id: "trident", name: "Trident", font: '400 48px "Berkshire Swash"' },
-  { id: "tridentgold", name: "Trident in gold", font: '400 48px "Berkshire Swash"' },
+  { id: "tridentgold", name: "Gold trident", font: '400 48px "Berkshire Swash"' },
   { id: "lava", name: "Lava", font: HIGH },
   { id: "frost", name: "Ice", font: HIGH },
   { id: "quest", name: "Legend", font: '400 48px "Metamorphous"' },
