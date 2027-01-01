@@ -30,11 +30,15 @@ export function signWhy(look: BeatStepsLook): string | null {
 }
 
 /** Width / height of the room each style is given. One line of letters is low and wide, an emblem is high. */
-const SHAPE: Partial<Record<StepsSignStyle, number>> = { trident: 0.89, tridentgold: 0.89, quest: 1.24, castle: 1.24, lava: 2, frost: 2 };
-/** …and that of names of middle length is written in two rows. */
+const SHAPE: Partial<Record<StepsSignStyle, number>> = { trident: 0.89, tridentgold: 0.89, quest: 1.24, castle: 1.24 };
+/** Narrow letters. They are written in two rows sooner. */
+const NARROW: StepsSignStyle[] = ["metal", "neon", "balloon", "blocks", "bricks", "crystal"];
+/** …and the longer the name, the wider. A little too much or too little only makes the letters smaller. */
 const signShape = ({ style, text }: StepsSign): number => {
   const n = [...text.trim()].length;
-  return SHAPE[style] ?? (n <= 6 ? 3 : n <= 16 ? 2.2 : 2.6);
+  const narrow = NARROW.includes(style);
+  const wide = narrow ? (n <= 4 ? 0.76 * n : 0.21 * n + 0.1) : n <= 7 ? 0.6 * n : 0.15 * n;
+  return SHAPE[style] ?? clamp(wide, 1.4, narrow ? 3.8 : 3.1);
 };
 const emblem = (style: StepsSignStyle) => (SHAPE[style] ?? 9) < 1.5;
 /** How far it stands out of the wall, for its width. */
@@ -200,7 +204,7 @@ function aboveSteps(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio:
       const v0 = seen(0, 0, back);
       const [left, right] = [wallAt(v0, ratio, 0, 0.25)[0], wallAt(v0, ratio, 1, 0.25)[0]];
       const high = wallAt(v0, ratio, 0.5, 0)[1] - wallAt(v0, ratio, 0.5, 1)[1];
-      const most = emblem(sign.style) ? [0.72, 0.4] : [0.8, 0.24];
+      const most = emblem(sign.style) ? [0.72, 0.4] : [0.82, 0.26];
       const w = Math.min((right - left) * Math.min(most[0] * sign.size, zone.right - zone.left - 0.06), high * most[1] * sign.size * shape) * k;
       const h = w / shape;
       const x = (left + right) / 2;
@@ -299,7 +303,7 @@ function atEnd(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: numb
   let more = 1;
   if (!e.pieces.length) {
     // Alone: large, in the middle. Low in the picture Instagram has its buttons on the right.
-    const { w, h } = size(1, high ? Math.min(0.76, 0.72 * sign.size) : 0.86 * Math.min(1.04, sign.size), high ? 0.46 : 0.24);
+    const { w, h } = size(1, high ? Math.min(0.76, 0.72 * sign.size) : 0.86 * Math.min(1.04, sign.size), high ? 0.46 : 0.3);
     const last = ballAt(l, e.from);
     const v = seenAt(l, look, e.from, ratio).seen;
     const under = Math.min(onWall(v, 0, (last?.y ?? e.y) - l.r - 0.7, -0.5)[1], onWall(v, 0, (last?.y ?? e.y) - l.r - 0.7, 0.5)[1]);
@@ -316,7 +320,7 @@ function atEnd(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: numb
     let found: { y: number; w: number; h: number } | null = null;
     search: for (const k of [1, 0.85, 0.7])
       for (more = 1; more < 1.66; more += 0.05) {
-        const { w, h, H } = size(more, Math.min(high ? 0.75 : 0.8, (high ? 0.74 : 0.8) * sign.size) * k, (high ? 0.37 : 0.21) * k);
+        const { w, h, H } = size(more, Math.min(high ? 0.75 : 0.8, (high ? 0.74 : 0.8) * sign.size) * k, (high ? 0.37 : 0.24) * k);
         cam = foot;
         let y = 0;
         for (let turn = 0; turn < 4; turn++) {
@@ -364,10 +368,9 @@ const MOST = 3;
 const APART = 3.5;
 
 function onTheWay(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: number, words: readonly Words[], solids: readonly Solid[], after: number): SignSpot[] {
-  // (Between the steps there is rather room for something low.)
-  const shape = emblem(sign.style) ? signShape(sign) : Math.max(2.8, signShape(sign));
+  const shape = signShape(sign);
   const STEP = 0.1;
-  const sizes = ratio >= 1.3 ? [0.4, 0.33, 0.26] : emblem(sign.style) ? [0.5, 0.42, 0.34] : [0.66, 0.56, 0.46];
+  const sizes = ratio >= 1.3 ? [0.4, 0.33, 0.26] : emblem(sign.style) ? [0.5, 0.42, 0.34] : [0.62, 0.52, 0.43];
   const end = (l.ending?.from ?? l.end) - 0.6;
   const views = new Map<number, View3>();
   const view = (i: number) => {

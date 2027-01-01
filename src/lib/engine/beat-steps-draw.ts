@@ -1173,8 +1173,8 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   const fades = look.loop && !floor && !l.place;
   const closing = fades ? clamp((l.end - t) / 0.45, 0, 1) : 1;
   // It starts as it ended, with the dark wall alone, and the steps come in at once.
-  // (Sooner when a name waits there to be read.)
-  const opening = fades ? smooth((t - l.start) / (l.signs?.[0]?.k === "start" ? 0.15 : 0.3)) : 1;
+  // (A name at the start is there in the very first picture.)
+  const opening = fades && l.signs?.[0]?.k !== "start" ? smooth((t - l.start) / 0.3) : 1;
   const hold = missAt(l, t);
 
   /* The wall and all the light on it */

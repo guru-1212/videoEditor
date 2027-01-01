@@ -437,7 +437,7 @@ export function* epicWork(text: string, style: EpicStyle, o: TextOptions = {}): 
     const small = (a: string, b: string) => `#${new T.Color(a).lerp(new T.Color(b), 1 - t.fine).getHexString()}`;
     const body = ice ? stone("#0f3a66", "#8accf0", "#1f9dff", "#e6faff", 51, { heat: 1, rough: 0.13, size: 1.9 / t.fine }) : stone(small("#141215", "#4a4246"), small("#5d5558", "#b3a8a6"), "#ff3c05", "#ffd060", 41, { size: 2.15 / t.fine, heat: 1 });
     if (name) {
-      layers.push({ w: W, h: H, box: wider(t.box, 0.03), z: 0.04, thick: 0.25 * Math.max(0.6, t.fine), plain: true, rough: 0.018 * t.fine, draw: (c) => t.draw(c, 0.012), rise: (d) => Math.min(d, 0.07) * 1.1, top: 0.077, paint: body, side: ice ? "#3f7fae" : "#1d1517", px: 155 / Math.sqrt(t.fine), seed: 9, glow: ice ? 1 : 1.9, pictures: t.pictures });
+      layers.push({ w: W, h: H, box: wider(t.box, 0.03), z: 0.04, thick: 0.25 * Math.max(0.6, t.fine), plain: true, rough: 0.018 * t.fine, draw: (c) => t.draw(c, 0.012 * clamp((t.fine - 0.6) * 2.5)), rise: (d) => Math.min(d, 0.07) * 1.1, top: 0.077, paint: body, side: ice ? "#3f7fae" : "#1d1517", px: 155 / Math.sqrt(t.fine), seed: 9, glow: ice ? 1 : 1.9, pictures: t.pictures });
       const c = ice ? "#2f9dff" : "#ff5a12";
       around = function* (b) {
         const s = yield* shine(b.ways.map((q) => ({ q: q.map(([x, y]): P2 => [x, y - 0.1]), c })), W - 0.5, H - 0.5, 1.1, 0.1, 0.45);
