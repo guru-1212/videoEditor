@@ -8,8 +8,8 @@ export function MakingName() {
   const { name } = useSyncExternalStore(watchMaking, making, nothingMade);
   if (!name) return null;
   return (
-    <p role="status" data-making-name className="pointer-events-none absolute inset-x-0 top-[14%] z-10 mx-auto flex w-fit max-w-[92%] items-center gap-1.5 rounded-full bg-black/65 px-3 py-1.5 text-xs font-medium text-white">
-      <Loader2 size={13} className="shrink-0 animate-spin" />
+    <p role="status" data-making-name className="pointer-events-none absolute inset-x-0 top-[14%] z-10 mx-auto flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full bg-black/65 px-2.5 py-1.5 text-[11px] font-medium leading-none text-white">
+      <Loader2 size={12} className="shrink-0 animate-spin" />
       Making your name…
     </p>
   );

@@ -28,6 +28,7 @@ import { ASPECT_RATIOS, type BeatStepsLook, type Project, type ReelLength, type 
 import { DropZone } from "@/components/library/DropZone";
 import { Button, cn, Field, IconButton, Segmented, Slider, TextInput, Toggle } from "@/components/ui";
 import { LENGTHS } from "./LeftPanel";
+import { making, watchMaking } from "@/lib/client/steps-3d/making";
 import { LoopPreview } from "./LoopPreview";
 import { LyricsFind, LyricsMissPart, LyricsStatus, LyricsWords, songLyrics, WritingChoice } from "./Lyrics";
 import { SyncWords } from "./LyricsSources";
@@ -726,7 +727,18 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
   useEffect(() => {
     const s = now.current;
     if (!s || !show.n) return;
-    clock.current.t = show.what === "start" ? 0 : show.what === "drop" ? Math.max(0, (s.drop ?? s.length * 0.4) - (s.long ? 2.6 : 1.6)) : Math.max(0, s.length - endingTime(s.length) - 1.8);
+    const go = () => void (clock.current.t = show.what === "start" ? 0 : show.what === "drop" ? Math.max(0, (s.drop ?? s.length * 0.4) - (s.long ? 2.6 : 1.6)) : Math.max(0, s.length - endingTime(s.length) - 1.8));
+    go();
+    // (A name that took a moment to make would have been missed: once more when it is there.)
+    let waits = making().name;
+    const off = watchMaking(() => {
+      if (waits && !making().name) {
+        off();
+        go();
+      }
+      waits = making().name;
+    });
+    return off;
   }, [show]);
   const jump = (what: Moment, label: string) => (
     <button type="button" key={what} data-steps-show={what} onClick={() => onShow(what)} className="h-9 rounded-md bg-panel-2 px-2.5 text-xs font-medium text-muted hover:text-fg">

@@ -63,6 +63,23 @@ const exe = [process.env.BROWSER_PATH, "C:/Program Files (x86)/Microsoft/Edge/Ap
 const browser = await chromium.launch({ executablePath: exe, headless: !process.env.E2E_HEADED, args: ["--autoplay-policy=no-user-gesture-required", "--enable-gpu", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: true });
 page.setDefaultTimeout(30000);
+/** Counts the pictures that are copied onto a canvas: none when nothing moves. */
+await page.addInitScript(() => {
+  window.drawn = 0;
+  const was = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (...a) {
+    window.drawn++;
+    return was.apply(this, a);
+  };
+});
+const slow = await page.context().newCDPSession(page);
+/** As slow as a weak phone: 1 = this computer. */
+const pace = (rate) => slow.send("Emulation.setCPUThrottlingRate", { rate });
+const quiet = async () => {
+  const from = await page.evaluate(() => window.drawn);
+  await page.waitForTimeout(1500);
+  return (await page.evaluate(() => window.drawn)) - from;
+};
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 const shot = async (name) => {
@@ -171,12 +188,20 @@ try {
   await pictures();
   await field.scrollIntoViewIfNeeded();
   await shot("1-empty");
+  await pace(4);
+  const began = Date.now();
   await field.tap();
   await field.pressSequentially("@your", { delay: 60 });
   await page.waitForTimeout(700);
   await field.pressSequentially("_name", { delay: 60 });
   await page.waitForTimeout(700);
   await field.blur();
+  const making = d.locator("[data-making-name]");
+  const waits = await making.isVisible();
+  if (waits) await shot("2-making");
+  await making.waitFor({ state: "detached", timeout: 30000 });
+  console.log(`  four times slower: there ${((Date.now() - began) / 1000).toFixed(1)} s after the first tap${waits ? ", with a sign until then" : ""}`);
+  await pace(1);
   ok((await field.inputValue()) === "@your_name" && sign(await saved()).text === "@your_name", "typed with a pause, and saved");
   await d.locator("[data-steps-sign]").scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
@@ -248,14 +273,25 @@ try {
   await page.waitForTimeout(900);
   await there.pressSequentially(" words", { delay: 60 });
   await page.waitForTimeout(900);
+  await page.locator("[data-making-name]").waitFor({ state: "detached" });
+  await page.waitForTimeout(2500);
+  ok((await quiet()) === 0, "the picture stands still when the name is ready");
   await shot("10-panel");
+  await page.getByRole("radio", { name: "Flat glow" }).or(page.getByRole("button", { name: "Flat glow" })).first().tap();
+  await page.waitForTimeout(1200);
+  ok((await quiet()) === 0, "and in the flat look too");
+  ok(await page.locator("[data-steps-sign-why]").isVisible(), "which says why there is no name");
+  await page.getByRole("button", { name: "Switch to real 3D" }).tap();
+  await page.waitForTimeout(600);
   await there.blur();
   const now = async () => ball(await saved()).fx.steps.sign.text;
   ok((await now()) === "Two words", "typed with a pause, and in the reel");
   const undo = (key) => page.evaluate((shiftKey) => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true })), key);
   await page.keyboard.press("Escape");
   await undo(false);
-  ok((await now()) === "@your_name", "one Undo takes all of it back");
+  await undo(false);
+  await undo(false);
+  ok((await now()) === "@your_name", "Undo takes the two looks back, and all that was typed in one step");
   await undo(true);
   ok((await now()) === "Two words", "and Redo brings it again");
 
