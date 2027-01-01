@@ -10,11 +10,11 @@ export function finish<R>(w: Work<R>): R {
 }
 
 /** Goes on for about `ms` milliseconds: the result, or null when there is more to do. */
-export function goOn<R>(w: Work<R>, ms: number): R | null {
+export function goOn<R>(w: Work<R>, ms: number): { value: R } | null {
   const end = performance.now() + ms;
   do {
     const step = w.next();
-    if (step.done) return step.value;
+    if (step.done) return step;
   } while (performance.now() < end);
   return null;
 }
@@ -24,7 +24,7 @@ export async function slowly<R>(w: Work<R>, ms = 6, stop?: AbortSignal): Promise
   for (;;) {
     stop?.throwIfAborted();
     const done = goOn(w, ms);
-    if (done !== null) return done;
+    if (done) return done.value;
     await new Promise((r) => setTimeout(r));
   }
 }

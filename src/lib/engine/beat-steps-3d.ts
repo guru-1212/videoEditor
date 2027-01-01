@@ -184,8 +184,10 @@ export interface Frame3 {
 export interface Steps3D {
   /** One picture; see-through where there is no wall. Null when it can't be drawn. */
   draw(f: Frame3): CanvasImageSource | null;
-  /** Something in the last picture is still being made: it should be drawn again. */
-  readonly busy?: boolean;
+  /** The user is about to write a name in this style. */
+  expect?(style: StepsSignStyle): void;
+  /** Another reel was opened: nothing of the last one is shown in it. */
+  forget?(): void;
 }
 
 let scene: Steps3D | null = null;

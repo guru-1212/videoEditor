@@ -3,6 +3,7 @@ import { Expand, Loader2, Magnet, Pause, Play, Repeat, RotateCcw, Shrink, SkipBa
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { load3D, uses3D } from "@/lib/client/steps-3d";
+import { allMade, making, onMade } from "@/lib/client/steps-3d/making";
 import { steps3D } from "@/lib/engine/beat-steps-3d";
 import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { usePrefs } from "@/lib/client/prefs";
@@ -20,6 +21,7 @@ import type { Ctx } from "@/lib/engine/canvas";
 import { clipAtPoint, clipBox } from "@/lib/engine/hit-test";
 import { TRACK_IDS, hasPicture } from "@/lib/engine/project";
 import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
+import { MakingName } from "./MakingName";
 import { ReelZoom } from "./ReelZoom";
 import { SnapButton } from "./Timeline";
 
@@ -94,6 +96,10 @@ export function Preview() {
   useEffect(() => {
     if (in3D) void load3D().then(() => (dirty.current = true));
   }, [in3D]);
+  // A 3D name or object is ready: a picture that stands still is drawn once more.
+  useEffect(() => onMade(() => (dirty.current = true)), []);
+  const reel = project?.id;
+  useEffect(() => steps3D()?.forget?.(), [reel]);
   const wet = useEditor((s) => !!s.project && usesWater(s.project.clips));
   useEffect(() => {
     if (!wet) return;
@@ -106,6 +112,7 @@ export function Preview() {
     let raf = 0;
     let last = performance.now();
     let lastTime = -1;
+    let [drawn, pause] = [0, 0];
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const st = useEditor.getState();
@@ -147,6 +154,9 @@ export function Preview() {
       }
       media.sync(p, t, useEditor.getState().playing);
       if (!st.playing && !dirty.current && t === lastTime) return;
+      // (Fewer pictures while the first name is made leave the phone time for it. The song goes on.)
+      if (st.playing && making().name && performance.now() - drawn < pause) return;
+      const begun = performance.now();
       dirty.current = false;
       lastTime = t;
       if (canvas.width !== RW || canvas.height !== RH) {
@@ -158,8 +168,8 @@ export function Preview() {
       } catch (e) {
         console.error("render failed", e);
       }
-      // A name on the wall is made over several pictures.
-      if (steps3D()?.busy) dirty.current = true;
+      drawn = performance.now();
+      pause = Math.min(150, 1.5 * (drawn - begun));
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -185,6 +195,9 @@ export function Preview() {
         calm = media.settled() ? calm + 1 : 0;
         if (i >= 3 && calm >= 2) break;
       }
+      // A 3D name that is just being made belongs to the picture.
+      await frame();
+      await allMade(15000);
       // Give the settled frame a moment to be drawn.
       await new Promise((r) => setTimeout(r, 120));
       dirty.current = true;
@@ -326,6 +339,7 @@ export function Preview() {
               onPointerCancel={onPointerUp}
               onDoubleClick={() => !mobile && useEditor.getState().setPlaying(!useEditor.getState().playing)}
             />
+            <MakingName />
             <SelectedBox w={stageW} h={stageH} />
             {safeZones && <SafeZones aspect={aspect} />}
             {loadingMedia && (

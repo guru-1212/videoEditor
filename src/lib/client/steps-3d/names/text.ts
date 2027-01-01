@@ -33,6 +33,8 @@ export interface TextOptions {
   color?: string;
   /** 0 = on its own. 1 or 2 lines. */
   lines?: 0 | 1 | 2;
+  /** A first version that is there much sooner, but less sharp (only the film titles know it). */
+  quick?: boolean;
 }
 export interface WallText {
   root: T.Group;
@@ -400,10 +402,11 @@ function soft(from: Uint8ClampedArray, n: number, w: number, h: number, r: numbe
 export interface Way { q: P2[]; c: string | Rgb; n?: number }
 /** The soft light of tubes: on the wall behind them, and a fine shine around them. Its see-through part: see `Way.n`. */
 export interface Soft { data: Uint8Array; cols: number; rows: number; w: number; h: number }
-export function* shine(ways: Way[], w: number, h: number, room: number, thin: number, blur: number): Work<Soft> {
+/** `most`: so many points it is wide or high. */
+export function* shine(ways: Way[], w: number, h: number, room: number, thin: number, blur: number, most = 320): Work<Soft> {
   const [W, H] = [w + room * 2, h + room * 2];
   // (The softer it is, the fewer points it needs.)
-  const k = Math.min(320 / W, 320 / H, 12 / blur);
+  const k = Math.min(most / W, most / H, 12 / blur);
   const [cw, ch] = [Math.ceil(W * k), Math.ceil(H * k)];
   const bars = ways.some((x) => x.n != null);
   const draw = (paint: (x: Way) => string, mode: GlobalCompositeOperation) => {

@@ -1,0 +1,16 @@
+"use client";
+/** A small sign over the picture while the first version of a 3D name is being made. */
+import { Loader2 } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { making, nothingMade, watchMaking } from "@/lib/client/steps-3d/making";
+
+export function MakingName() {
+  const { name } = useSyncExternalStore(watchMaking, making, nothingMade);
+  if (!name) return null;
+  return (
+    <p role="status" data-making-name className="pointer-events-none absolute inset-x-0 top-[14%] z-10 mx-auto flex w-fit max-w-[92%] items-center gap-1.5 rounded-full bg-black/65 px-3 py-1.5 text-xs font-medium text-white">
+      <Loader2 size={13} className="shrink-0 animate-spin" />
+      Making your name…
+    </p>
+  );
+}

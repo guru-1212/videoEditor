@@ -2,11 +2,13 @@
 /** The reel as it will be, playing in a loop inside the guided setup, with the song when the user wants to hear it. */
 import { Loader2, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { making } from "@/lib/client/steps-3d/making";
 import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { useEditor } from "@/lib/editor/store";
 import { renderFrame } from "@/lib/engine/compositor";
 import { ASPECT_RATIOS, type Project } from "@/lib/engine/types";
 import { Button, cn } from "@/components/ui";
+import { MakingName } from "./MakingName";
 
 /** `mute`: the same reel without its sound. */
 export type LoopScene = { project: Project; mute: Project; length: number };
@@ -42,12 +44,14 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
     const target = wrapCanvas(el);
     let raf = 0;
     let shown = performance.now();
+    let [drawn, pause] = [0, 0];
     const draw = (at: number) => {
       raf = requestAnimationFrame(draw);
       const { scene: s, sound: on } = live.current;
       const m = media.current;
       // 30 pictures a second are enough here, and leave the phone cool.
-      if (!s || !m || at - shown < 30) return;
+      // (Fewer while a 3D name is made: that needs the phone's time.)
+      if (!s || !m || at - shown < 30 || (making().name && performance.now() - drawn < pause)) return;
       const c = clock.current;
       // The picture follows the song that is heard, never the other way round.
       const heard = on ? m.masterTime(s.project, c.t) : null;
@@ -57,7 +61,10 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
       m.configure({ assets: useEditor.getState().assets });
       m.sync(on ? s.project : s.mute, c.t, true);
       if (!on) m.pauseSounds();
+      const begun = performance.now();
       renderFrame(target, s.project, c.t, m.env(el.width, el.height));
+      drawn = performance.now();
+      pause = Math.min(150, 1.5 * (drawn - begun));
     };
     raf = requestAnimationFrame(draw);
     // The phone is locked or another app is opened: frames stop by themselves, the song doesn't.
@@ -72,6 +79,7 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
     <div className={cn("flex items-center justify-center gap-3 sm:flex-col", w > h && "flex-col")}>
       <div className="relative shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-line" style={{ width, height: tall }}>
         <canvas ref={canvas} className="h-full w-full" {...{ [`data-${name}-preview`]: scene ? "on" : "off" }} />
+        <MakingName />
         {!scene && <Loader2 size={22} className="absolute inset-0 m-auto animate-spin text-accent-2" />}
       </div>
       <div className={cn("flex gap-1.5 sm:max-w-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-center", w > h ? "flex-row flex-wrap items-center justify-center" : "flex-col")}>

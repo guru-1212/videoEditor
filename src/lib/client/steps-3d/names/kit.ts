@@ -597,7 +597,7 @@ export const balloon = (...a: Parameters<typeof balloonWork>) => finish(balloonW
  * The same soft body for an outline that can be seen whole from its middle (heart, star): rings from the middle to
  * the edge, so the edge is perfectly smooth. `flat`: how thick it gets at most.
  */
-export function puff(outline: P2[], k: number, skirt: number, flat: number, rings = 8, middle: P2 = [0, 0]): T.BufferGeometry {
+export function* puff(outline: P2[], k: number, skirt: number, flat: number, rings = 8, middle: P2 = [0, 0]): Work<T.BufferGeometry> {
   const q = ccw(outline);
   const n = q.length;
   const pos: P2[] = [middle];
@@ -623,13 +623,25 @@ export function puff(outline: P2[], k: number, skirt: number, flat: number, ring
     }
   }
   const rim = at1(rings, 0);
+  // (All neighbours in one row of numbers: many times faster than going through the maps.)
+  const first = new Uint32Array(rim + 1);
+  for (let i = 0; i < rim; i++) first[i + 1] = first[i] + near[i].size;
+  const [who, how, all] = [new Uint32Array(first[rim]), new Float64Array(first[rim]), new Float64Array(rim)];
+  for (let i = 0, e = 0; i < rim; i++) for (const [j, c] of near[i]) { who[e] = j; how[e++] = c; all[i] += c; }
   const u = new Float32Array(pos.length);
-  for (let turn = 0; turn < 900; turn++)
-    for (let i = 0; i < rim; i++) {
-      let [s, w] = [4 * area[i], 0];
-      for (const [j, c] of near[i]) { s += c * u[j]; w += c; }
-      u[i] += (s / w - u[i]) * 1.8;
-    }
+  const turns = (n: number) => {
+    for (; n > 0; n--)
+      for (let i = 0; i < rim; i++) {
+        let s = 4 * area[i];
+        for (let e = first[i]; e < first[i + 1]; e++) s += how[e] * u[who[e]];
+        u[i] += (s / all[i] - u[i]) * 1.8;
+      }
+  };
+  yield;
+  for (let n = 0; n < 900; n += 100) {
+    turns(100);
+    yield;
+  }
   // How it rises, from the triangles around each point.
   const g = new Float32Array(pos.length * 2);
   for (let e = 0; e < idx.length; e += 3) {

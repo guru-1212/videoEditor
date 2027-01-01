@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { rememberSign } from "@/lib/client/steps-prefs";
 import { setStepsLook } from "@/lib/editor/steps-look";
 import { useEditor } from "@/lib/editor/store";
+import { steps3D } from "@/lib/engine/beat-steps-3d";
 import { ART_OBJECTS, newArt, objectsOf } from "@/lib/engine/beat-steps-art";
 import { SIGN_STYLES, signStyle } from "@/lib/engine/beat-steps-sign-styles";
 import { newSign, SIGN_MAX, signWhy } from "@/lib/engine/beat-steps-signs";
@@ -28,7 +29,7 @@ const setSign = (fn: (s: StepsSign) => void, opts?: { history?: boolean }) => {
 };
 
 /** The field: all that is typed in one go is one step back with Undo. */
-function NameField({ value, onShow }: { value: string; onShow?: (m: Moment) => void }) {
+function NameField({ value, onFocus, onShow }: { value: string; onFocus: () => void; onShow?: (m: Moment) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typed = useRef<string | null>(null);
@@ -60,6 +61,7 @@ function NameField({ value, onShow }: { value: string; onShow?: (m: Moment) => v
       spellCheck={false}
       className="h-11 text-base sm:text-sm"
       data-steps-sign-text
+      onFocus={onFocus}
       onChange={(e) => {
         if (draft == null) S().begin();
         setDraft(e.target.value);
@@ -113,7 +115,7 @@ export function StepsName({ look, onShow }: { look: BeatStepsLook; onShow?: (m: 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-panel-2/60 p-3" data-steps-sign>
       <Field label="Your name in 3D on the wall" hint={`any words, up to ${SIGN_MAX} letters`}>
-        <NameField value={sign?.text ?? ""} onShow={onShow} />
+        <NameField value={sign?.text ?? ""} onFocus={() => look.style === "3d" && steps3D()?.expect?.(style.id)} onShow={onShow} />
         {!has && <p className="mt-1 text-[11px] text-faint">Type your Instagram name: it shines on the wall when the reel starts, and large at the end.</p>}
       </Field>
       {has && <Toggle label="Show it in this reel" checked={on} onChange={(v) => setSign((s) => void (s.on = v))} />}

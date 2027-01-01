@@ -1,5 +1,6 @@
 /** Real 3D things for the wall of the "Beat Steps" scene: made in code, one draw call each, the longer side is 1. */
 import * as T from "three";
+import { finish, type Work } from "./work";
 import { arc, at, Kit, puck, roundCorners, roundRect, puff, slab, soften, thingMaterial, tube, turned, type P2, type Surf } from "./kit";
 
 const TAU = Math.PI * 2;
@@ -119,25 +120,25 @@ function camera() {
   return k.build([0.16, -0.4, 0.04]);
 }
 
-function heart() {
+function* heart() {
   const q: P2[] = Array.from({ length: 72 }, (_, i) => { const t = (i / 72) * TAU; return [(16 * Math.sin(t) ** 3) / 33, (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 33]; });
   const k = new Kit();
-  k.add(puff(soften(q, 76, 5), 0.66, 0.1, 0.34, 9, [0, -0.02]), (_, p) => ({ c: p.z < 0 ? "#8a324c" : "#c8506c", rough: 0.2 }));
+  k.add(yield* puff(soften(q, 76, 5), 0.66, 0.1, 0.34, 9, [0, -0.02]), (_, p) => ({ c: p.z < 0 ? "#8a324c" : "#c8506c", rough: 0.2 }));
   return k.build([0.1, -0.22, 0.14]);
 }
 
 const starPoints = (n: number, a: number, b: number): P2[] => Array.from({ length: n * 2 }, (_, i) => { const w = Math.PI / 2 + (i / (n * 2)) * TAU; const r = i % 2 ? b : a; return [r * Math.cos(w), r * Math.sin(w)]; });
-function star() {
+function* star() {
   const k = new Kit();
   const q = roundCorners(starPoints(5, 0.58, 0.315), Array.from({ length: 10 }, (_, i) => (i % 2 ? 0.05 : 0.16)), 6);
-  k.add(puff(q, 0.72, 0.09, 0.32), (_, p) => ({ c: p.z < 0 ? "#a87838" : "#e9be79", rough: 0.24, metal: 0.55 }));
+  k.add(yield* puff(q, 0.72, 0.09, 0.32), (_, p) => ({ c: p.z < 0 ? "#a87838" : "#e9be79", rough: 0.24, metal: 0.55 }));
   return k.build([0.08, -0.2, -0.16]);
 }
 
-function bolt() {
+function* bolt() {
   const k = new Kit();
   const q = roundCorners([[0.1, 0.56], [-0.3, -0.06], [-0.05, -0.06], [-0.13, -0.56], [0.3, 0.12], [0.05, 0.12], [0.22, 0.56]], [0.07, 0.09, 0.03, 0.16, 0.09, 0.03, 0.09], 5);
-  k.add(puff(soften(q, 84, 2), 0.95, 0.09, 0.17, 8, [0, 0.03]), (_, p) => ({ c: p.z < 0 ? "#b5742f" : "#f2b84c", rough: 0.22 }));
+  k.add(yield* puff(soften(q, 84, 2), 0.95, 0.09, 0.17, 8, [0, 0.03]), (_, p) => ({ c: p.z < 0 ? "#b5742f" : "#f2b84c", rough: 0.22 }));
   return k.build([0.1, -0.4, 0]);
 }
 
@@ -220,7 +221,7 @@ function rocket() {
   return k.build([-0.3, 0.1, -0.62]);
 }
 
-const MAKE: Record<string, { name: string; make: () => T.BufferGeometry }> = {
+const MAKE: Record<string, { name: string; make: () => T.BufferGeometry | Work<T.BufferGeometry> }> = {
   headphones: { name: "Headphones", make: headphones },
   microphone: { name: "Microphone", make: microphone },
   note: { name: "Music note", make: note },
@@ -238,13 +239,22 @@ export const WALL_OBJECTS = Object.entries(MAKE).map(([id, x]) => ({ id, name: x
 
 const ready = new Map<string, T.BufferGeometry>();
 let shared: T.MeshStandardMaterial | null = null;
+export const isObject = (id: string) => id in MAKE;
+/** Is its shape there already? */
+export const objectReady = (id: string) => ready.has(id);
+/** Makes its shape, in small pieces of work. */
+export function* objectWork(id: string): Work<T.BufferGeometry> {
+  const made = ready.get(id) ?? MAKE[id].make();
+  const g = made instanceof T.BufferGeometry ? made : yield* made;
+  // (The export may have been quicker.)
+  const there = ready.get(id) ?? g;
+  ready.set(id, there);
+  return there;
+}
 /** One of them, 1 unit large, its back at z = 0. The same geometry and material are used again for each copy. */
 export function wallObject(id: string): T.Mesh | null {
-  const m = MAKE[id];
-  if (!m) return null;
-  let g = ready.get(id);
-  if (!g) ready.set(id, (g = m.make()));
-  const mesh = new T.Mesh(g, (shared ??= thingMaterial()));
+  if (!isObject(id)) return null;
+  const mesh = new T.Mesh(ready.get(id) ?? finish(objectWork(id)), (shared ??= thingMaterial()));
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }

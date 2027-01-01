@@ -8,6 +8,7 @@ import { ADDS, Ball } from "./ball";
 import { WallArt } from "./art";
 import { warmUp, WallThings } from "./names/things";
 import { bandDecor } from "./decor";
+import { making } from "./making";
 import { Story } from "./story";
 import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
@@ -15,7 +16,7 @@ import { KEY3, shadeReach, WALL3, type Frame3, type Rail3, type Steps3D } from "
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import { thingOf } from "@/lib/engine/beat-steps-art";
 import { bandKind, goesUp } from "@/lib/engine/beat-steps-path";
-import type { StepsKind, StepsWall } from "@/lib/engine/types";
+import type { StepsKind, StepsSignStyle, StepsWall } from "@/lib/engine/types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 /** Lights of the hits that can be on at once (a fixed number: changing it would rebuild every material). */
@@ -48,7 +49,7 @@ export class Scene3D implements Steps3D {
   /** What the materials were made ready for. */
   private warm = new Set<string>();
   /** How large the live picture is drawn, and how fast the last ones came. */
-  private pace = { scale: 1, last: 0, gaps: [] as number[], before: 0, fixed: false };
+  private pace = { scale: 1, last: 0, t: -1, gaps: [] as number[], before: 0, fixed: false };
 
   constructor() {
     const canvas = document.createElement("canvas");
@@ -90,9 +91,11 @@ export class Scene3D implements Steps3D {
     this.scene.add(this.shade);
   }
 
-  /** A name is still being made. */
-  get busy(): boolean {
-    return this.things.busy;
+  expect(style: StepsSignStyle) {
+    this.things.expect(style);
+  }
+  forget() {
+    this.things.forget();
   }
 
   dispose() {
@@ -243,15 +246,22 @@ export class Scene3D implements Steps3D {
   }
 
   /** On a slow phone the live picture gets smaller, so it keeps up with the song. The export is always full size. */
-  private live(): number {
+  private live(t: number): number {
     const p = this.pace;
     const now = performance.now();
     const gap = now - p.last;
     p.last = now;
-    // Not playing: a single picture, drawn at full size.
-    if (gap > 400) {
+    const still = p.t === t;
+    p.t = t;
+    // Not playing: a single picture, or the same one again with something new in it, drawn at full size.
+    if (gap > 400 || still) {
       p.gaps = [];
       return 1;
+    }
+    // (While something is being made, slow pictures say nothing about the phone.)
+    if (making().any) {
+      p.gaps = [];
+      return p.scale;
     }
     p.gaps.push(gap);
     if (p.gaps.length >= 16) {
@@ -296,7 +306,7 @@ export class Scene3D implements Steps3D {
     }
     this.frame++;
     const { gl, camera, scene } = this;
-    const scale = f.best ? 1 : this.live();
+    const scale = f.best ? 1 : this.live(f.t);
     const [w3, h3] = [Math.round(f.W * scale), Math.round(f.H * scale)];
     if (gl.domElement.width !== w3 || gl.domElement.height !== h3) gl.setSize(w3, h3, false);
     const { view, cam, look } = f;

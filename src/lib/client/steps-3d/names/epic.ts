@@ -107,6 +107,14 @@ const stone = (low: string, high: string, hot: string, core: string, seed: numbe
   };
 };
 
+/** It gives a little of its own colour as light, so it is read on dark ground too. */
+const shining = (a: Paint): Paint => (n) => {
+  const p = a(n);
+  return {
+    row(...r) { p.row?.(...r); },
+    at(i, x, y, d, h, s) { p.at(i, x, y, d, h, s); [s.er, s.eg, s.eb] = [s.r, s.g, s.b]; s.metal *= 0.62; },
+  };
+};
 /** The first where `second` is not true. */
 const either = (a: Paint, b: Paint, second: (x: number, y: number, d: number) => boolean): Paint => (n) => {
   const [p, q] = [a(n), b(n)];
@@ -131,7 +139,7 @@ type C2 = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
 const dot = (c: C2, x: number, y: number, r: number) => { c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); };
 const poly = (c: C2, q: P2[]) => { c.beginPath(); q.forEach(([x, y], i) => c[i ? "lineTo" : "moveTo"](x, y)); c.closePath(); c.fill(); };
-const both = (c: C2, f: () => void) => { f(); c.save(); c.scale(-1, 1); f(); c.restore(); };
+const both = (c: C2, f: () => void) => { for (const k of [1, -1]) { c.save(); c.scale(k, 1); f(); c.restore(); } };
 /** A line that gets thinner: a swash or a scroll. */
 const swash = (c: C2, q: P2[], from: number, to: number, n = 60) => {
   const pt = (t: number): P2 => { let a = q; while (a.length > 1) a = a.slice(1).map((p, i): P2 => [a[i][0] + (p[0] - a[i][0]) * t, a[i][1] + (p[1] - a[i][1]) * t]); return a[0]; };
@@ -154,8 +162,8 @@ interface Written {
   pictures: Box[];
   draw(c: C2, grow: number): void;
 }
-/** The name in a room around (0, y): as large as it can be there, in one line or two, never over the edge. */
-function written(text: string, style: EpicStyle, width: number, height: number, y: number, lead: number, space: number, large = 0.8): Written {
+/** The name in a room around (0, y): as large as it can be there, in one line or two, never over the edge. `gain`: two lines when they make it so much larger. */
+function written(text: string, style: EpicStyle, width: number, height: number, y: number, lead: number, space: number, large = 0.8, gain = 1.25): Written {
   const { family, weight } = EPIC_FONTS[style];
   const m = context(8, 8);
   interface Piece { r: Run; x: number; w: number; left: number; right: number; up: number; down: number }
@@ -174,7 +182,7 @@ function written(text: string, style: EpicStyle, width: number, height: number, 
   const fit = (rows: { w: number }[]) => Math.min(width / Math.max(...rows.map((r) => r.w || 1)), height / (1 + (rows.length - 1) * lead));
   const one = [line(text)];
   const cut = cutName(text)?.map(line);
-  const rows = cut && fit(cut) > fit(one) * 1.25 ? cut : one;
+  const rows = cut && fit(cut) > fit(one) * gain ? cut : one;
   let size = fit(rows);
   // Two small lines stand a little further apart.
   if (rows.length > 1) lead = Math.max(lead, Math.min(1.22, height / size - 1));
@@ -219,16 +227,21 @@ const sparks = (n: number, w: number, h: number, colors: string[], power: number
 
 /* ---------- what is the same for every name ---------- */
 interface Fixed { body: Baked; lights: Lights; used: number }
-/** The last two stay in normal memory; the graphics memory only holds what is shown. */
-const KEPT = new Map<EpicStyle, Fixed>();
+/** The last two stay in normal memory; the graphics memory only holds what is shown. A "~" marks the quick first version. */
+const KEPT = new Map<string, Fixed>();
+/** Begun, and perhaps left when another name was typed: the next name goes on with it. */
+const BEGUN = new Map<string, Work<Fixed>>();
+/** So much less sharp the quick first version is: it takes a fifth of the work. */
+const QUICK = 0.45;
+const less = (layers: Layer[], quick?: boolean) => (quick ? layers.map((l) => ({ ...l, px: l.px * QUICK })) : layers);
 
 const TRIDENT = { w: 4.6, h: 4.9 };
 const LOOKS = {
-  trident: { a: "#1b55c4", b: "#9fd0ff", dirt: "#050b1e", rim: ["#c3cede", "#ffffff"], left: "#2f8dff", right: "#ffae3d", disc: "#0a1122", swirl: ["#2b7bff", "#ffa12e"], ring: ["#1f56b8", "#a8d2ff"], under: "#2b4778" },
-  tridentgold: { a: "#8a5418", b: "#ffd88a", dirt: "#1d0d04", rim: ["#a8642a", "#ffe9b8"], left: "#ff7a1f", right: "#ffc04d", disc: "#1a0d08", swirl: ["#ff6a12", "#ffb13b"], ring: ["#8a5418", "#ffd88a"], under: "#4a2a12" },
+  trident: { a: "#1b55c4", b: "#9fd0ff", dirt: "#050b1e", rim: ["#c3cede", "#ffffff"], left: "#2f8dff", right: "#ffae3d", disc: "#0a1122", swirl: ["#2b7bff", "#ffa12e"], ring: ["#1f56b8", "#a8d2ff"], under: "#1c3462", name: ["#5b9df5", "#f2f9ff"] },
+  tridentgold: { a: "#8a5418", b: "#ffd88a", dirt: "#1d0d04", rim: ["#a8642a", "#ffe9b8"], left: "#ff7a1f", right: "#ffc04d", disc: "#1a0d08", swirl: ["#ff6a12", "#ffb13b"], ring: ["#8a5418", "#ffd88a"], under: "#3a1f0c", name: ["#d08a34", "#fff0c4"] },
 };
 
-function* emblem(style: "trident" | "tridentgold"): Work<Fixed> {
+function* emblem(style: "trident" | "tridentgold", quick: boolean): Work<Fixed> {
   const pal = LOOKS[style];
   const disc = rgb(pal.disc);
   const light = mixed(disc, [0, 0, 0], -1.6);
@@ -303,18 +316,18 @@ function* emblem(style: "trident" | "tridentgold"): Work<Fixed> {
   ];
   // (Half a ball: its back is in the setting.)
   const gem: Extra = { shape: new T.SphereGeometry(1, 24, 9, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).applyMatrix4(new T.Matrix4().makeScale(0.125, 0.2, 0.1)).translate(0, 0.82, 0.35), color: "#8a0410", rough: 0.04, metal: 0.55, light: "#ff1408", glow: 0.13 };
-  const body = yield* bake(layers, [gem], 0.5);
+  const body = yield* bake(less(layers, quick), [gem], 0.5);
   const arc = (from: number, to: number): P2[] => { const q = (r: number) => Array.from({ length: 40 }, (_, i): P2 => { const w = from + ((to - from) * (r ? 39 - i : i)) / 39; return [Math.cos(w) * 2.02, Math.sin(w) * 2.02 - 0.05]; }); return [...q(0), ...q(1)]; };
   const ways = [{ q: arc(1.75, 4.5), c: pal.left }, { q: arc(-1.4, 1.4), c: pal.right }];
-  const far = yield* shine(ways, 4.1, 4.1, 1, 0.14, 0.42);
+  const far = yield* shine(ways, 4.1, 4.1, 1, 0.14, 0.42, quick ? 140 : 320);
   yield;
-  const close = yield* shine(ways, 4.1, 4.1, 0.3, 0.04, 0.07);
+  const close = yield* shine(ways, 4.1, 4.1, 0.3, 0.04, 0.07, quick ? 200 : 320);
   yield;
   return { body, lights: lights([{ s: far, z: 0.012, power: 0.85 }, { s: close, z: 0.215, power: 0.5 }], sparks(70, 4.9, 4.9, [pal.left, pal.right, "#ffffff"], 1, 5, 0)), used: 0 };
 }
 
 const QUEST = { w: 5, h: 4 };
-function* frame(): Work<Fixed> {
+function* frame(quick: boolean): Work<Fixed> {
   const [rx, ry] = [2.0, 1.28];
   const layers: Layer[] = [
     {
@@ -336,15 +349,15 @@ function* frame(): Work<Fixed> {
       },
     },
   ];
-  const body = yield* bake(layers);
-  const back = yield* shine([{ q: [[-1.6, 0.5], [1.6, 0.5], [1.6, -0.5], [-1.6, -0.5]], c: "#ffb45a" }], 4, 2.6, 1, 0.3, 0.7);
+  const body = yield* bake(less(layers, quick));
+  const back = yield* shine([{ q: [[-1.6, 0.5], [1.6, 0.5], [1.6, -0.5], [-1.6, -0.5]], c: "#ffb45a" }], 4, 2.6, 1, 0.3, 0.7, quick ? 140 : 320);
   return { body, lights: lights([{ s: back, z: 0.012, power: 0.3 }], sparks(50, 5, 4.2, ["#ffcf7a", "#ffe9bd"], 0.9, 25, 0.2)), used: 0 };
 }
 
 const CASTLE = { w: 4.9, h: 4.9 };
 /** Where it stands, how wide and high it is, and whether it has a roof. */
 const TOWERS: [number, number, number, number][] = [[-1.72, 0.2, 0.62, 0], [-1.38, 0.26, 0.92, 1], [-1.02, 0.18, 0.7, 0], [-0.7, 0.3, 1.18, 1], [-0.34, 0.2, 0.95, 0], [0, 0.36, 1.5, 1], [0.38, 0.2, 1.05, 1], [0.74, 0.28, 1.25, 1], [1.08, 0.18, 0.72, 0], [1.4, 0.26, 0.98, 1], [1.74, 0.2, 0.6, 0]];
-function* castle(): Work<Fixed> {
+function* castle(quick: boolean): Work<Fixed> {
   const win = rgb("#ffb347");
   const windows = TOWERS.flatMap(([x, w, h], i) => (w < 0.19 ? [] : [0, 1, 2].filter((k) => hash(i, k, 7) >= 0.25).map((k): P2 => [x, 0.3 + h * 0.78 - 0.16 - k * 0.23])));
   const walls: Paint = (n) => {
@@ -379,20 +392,44 @@ function* castle(): Work<Fixed> {
       }
     },
   }];
-  const body = yield* bake(layers);
-  const back = yield* shine([{ q: [[-1.4, 1.1], [1.4, 1.1], [1.6, 0.1], [-1.6, 0.1]], c: "#8fb4ff" }], 4, 2.6, 1, 0.3, 0.6);
+  const body = yield* bake(less(layers, quick));
+  const back = yield* shine([{ q: [[-1.4, 1.1], [1.4, 1.1], [1.6, 0.1], [-1.6, 0.1]], c: "#8fb4ff" }], 4, 2.6, 1, 0.3, 0.6, quick ? 140 : 320);
   return { body, lights: lights([{ s: back, z: 0.012, power: 0.32 }], sparks(36, 4.9, 4.4, ["#ffcf7a", "#cfe0ff"], 0.7, 35, 0)), used: 0 };
 }
 
-function* fixed(style: EpicStyle): Work<Fixed | null> {
+/** Is there much to do that a quick first version would spare the user to wait for? */
+export const epicSlow = (style: EpicStyle) => style !== "lava" && style !== "frost" && !KEPT.has(style);
+function* fixed(style: EpicStyle, quick = false): Work<Fixed | null> {
   if (style === "lava" || style === "frost") return null;
-  const made = KEPT.get(style) ?? (yield* style === "quest" ? frame() : style === "castle" ? castle() : emblem(style));
-  // (Another one may have been quicker. The last used is the last in the list.)
-  const f = KEPT.get(style) ?? made;
-  KEPT.delete(style);
-  KEPT.set(style, f);
+  const key = quick ? `${style}~` : style;
+  while (!KEPT.has(key)) {
+    const work = BEGUN.get(key) ?? (style === "quest" ? frame(quick) : style === "castle" ? castle(quick) : emblem(style, quick));
+    BEGUN.set(key, work);
+    let made: Fixed | undefined;
+    try {
+      made = (yield* work) as Fixed | undefined;
+    } catch (e) {
+      BEGUN.delete(key);
+      throw e;
+    }
+    // (Nothing comes back when another name was quicker with the same work.)
+    if (made) KEPT.set(key, made);
+    BEGUN.delete(key);
+  }
+  const f = KEPT.get(key)!;
+  // The last used is the last in the list.
+  KEPT.delete(key);
+  if (!quick) KEPT.delete(`${style}~`);
+  KEPT.set(key, f);
   for (const [k, x] of KEPT) if (KEPT.size > 2 && !x.used && x !== f) KEPT.delete(k);
   return f;
+}
+
+/** What doesn't need the name (emblem, frame, castle), made while the user still types it. */
+export function* epicEarly(style: EpicStyle): Work<null> {
+  if (epicSlow(style)) yield* fixed(style, true);
+  yield* fixed(style);
+  return null;
 }
 
 /* ---------- the whole title ---------- */
@@ -406,7 +443,7 @@ export const epicSlowly = (text: string, style: EpicStyle, o: TextOptions = {}, 
 
 export function* epicWork(text: string, style: EpicStyle, o: TextOptions = {}): Work<EpicText> {
   const name = text.trim();
-  const same = yield* fixed(style);
+  const same = yield* fixed(style, o.quick);
   const layers: Layer[] = [];
   let [W, H] = [4.4, 4.4];
   let around: ((b: Baked) => Work<Lights>) | null = null;
@@ -414,20 +451,21 @@ export function* epicWork(text: string, style: EpicStyle, o: TextOptions = {}): 
   if (style === "trident" || style === "tridentgold") {
     const pal = LOOKS[style];
     ({ w: W, h: H } = TRIDENT);
-    const t = written(name, style, 3.85, 1.5, 0.42, 0.95, 0.01);
+    const t = written(name, style, 3.85, 1.9, 0.5, 0.95, 0.01, 0.8, 1.08);
     const at = { w: W, h: H };
     if (name) layers.push(
       { ...at, box: wider(t.box, 0.08), z: 0.3, thick: 0.1, px: 120, draw: (c) => t.draw(c, 0.075 * t.fine), rise: round(0.05, 0.7), top: 0.04, paint: metal("#0a0f1d", pal.under, "#020308", 23, { rough: 0.4 }), side: "#555555" },
       {
         ...at, box: wider(t.box, 0.03), z: 0.4, thick: 0.13, px: sharp(t), draw: (c) => t.draw(c, 0.018), rise: rimmed(0.044 * t.fine, 1.3), top: 0.16, side: "#aaaaaa", pictures: t.pictures,
-        paint: either(metal(pal.a, pal.b, pal.dirt, 31, { rough: 0.24, wear: 0.35, lines: 2.6 }), metal(pal.rim[0], pal.rim[1], pal.dirt, 29, { rough: 0.2, wear: 0, hammer: 0.3 }), (_x, _y, d) => d <= 0.046 * t.fine),
+        glow: 0.55, paint: either(shining(metal(pal.name[0], pal.name[1], pal.a, 31, { rough: 0.3, wear: 0.2, lines: 2.6 })), metal(pal.rim[0], pal.rim[1], pal.dirt, 29, { rough: 0.2, wear: 0, hammer: 0.3 }), (_x, _y, d) => d <= 0.046 * t.fine),
       },
     );
     // A swash under it.
     const low = t.rows > 1 ? t.box[3] + 0.16 : 0.42 + 0.62 * t.size + 0.14;
     layers.push({
       ...at, box: [-1.9, low - 0.22, 1.9, low + 0.38], z: 0.32, thick: 0.09, px: 150, rise: ridge(1.1), top: 0.05, paint: metal(pal.a, pal.b, pal.dirt, 37, { rough: 0.22 }), side: "#888888",
-      draw: (c) => both(c, () => { swash(c, [[0.14, low + 0.05], [0.7, low - 0.12], [1.1, low + 0.3], [1.82, low - 0.1]], 0.05, 0.012); swash(c, [[0.2, low + 0.12], [0.6, low + 0.3], [0.9, low + 0.34], [1.15, low + 0.16]], 0.032, 0.01); scroll(c, 0.33, low - 0.1, 0.09, 1.1, 2, 0.02); }),
+      // (Lower down the ring is narrower.)
+      draw: (c) => both(c, () => { if (t.rows > 1) c.scale(0.66, 1); swash(c, [[0.14, low + 0.05], [0.7, low - 0.12], [1.1, low + 0.3], [1.82, low - 0.1]], 0.05, 0.012); swash(c, [[0.2, low + 0.12], [0.6, low + 0.3], [0.9, low + 0.34], [1.15, low + 0.16]], 0.032, 0.01); scroll(c, 0.33, low - 0.1, 0.09, 1.1, 2, 0.02); }),
     });
   } else if (style === "lava" || style === "frost") {
     const ice = style === "frost";
@@ -469,7 +507,7 @@ export function* epicWork(text: string, style: EpicStyle, o: TextOptions = {}): 
   }
 
   yield;
-  const own = layers.length ? yield* bake(layers) : null;
+  const own = layers.length ? yield* bake(less(layers, o.quick)) : null;
   const ownLights = own && around ? yield* around(own) : null;
   yield* hall();
 
