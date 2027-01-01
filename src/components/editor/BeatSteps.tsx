@@ -10,6 +10,7 @@ import { ARTS, BALLS, CAMERAS, type Choice, ENDS, HITS, MOODS, RAILS, type Shot,
 import { takePicture } from "@/lib/client/steps-tiles";
 import { whenReady } from "@/lib/client/talk-media";
 import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
+import { ReelZoom } from "./ReelZoom";
 import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
 import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
@@ -734,6 +735,7 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
       {jump("start", "Start")}
       {scene?.drop != null && jump("drop", "Big moment")}
       {jump("end", "End")}
+      <ReelZoom />
     </LoopPreview>
   );
 }

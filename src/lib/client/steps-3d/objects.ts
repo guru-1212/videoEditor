@@ -789,7 +789,7 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail, tone?: Rgb):
       const d = row.image.data as Uint8Array;
       for (let i = 0; i < DOTS; i++) {
         const v = f.lit(lerp(p.a, p.b, (i + 0.5) / DOTS));
-        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = Math.min(255, 255 * (kind === "pipe" ? 0.22 + 0.78 * v : v));
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = Math.min(255, 255 * (kind === "pipe" && !f.dark ? 0.22 + 0.78 * v : v));
       }
       row.needsUpdate = true;
       for (const m of [bright, metal]) if (m.emissiveMap) setColor(m.emissive, f.c);

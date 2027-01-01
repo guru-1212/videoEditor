@@ -353,64 +353,65 @@ const LAYERS = 6;
 const THICK = 0.17;
 const OFF = 0.16;
 
-interface Picture {
-  root: T.Group;
+/** What every copy of a picture on the wall shares. */
+interface Print {
   tall: number;
+  hang(): { root: T.Group; dispose(): void };
   dispose(): void;
 }
 
-function build(c: HTMLCanvasElement): Picture {
-  const root = new T.Group();
+function print(c: HTMLCanvasElement): Print {
   const map = fromCanvas(c, true);
   map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
   map.anisotropy = 8;
   const tall = c.height / c.width;
   const plane = new T.PlaneGeometry(1, tall);
   const side = new T.MeshStandardMaterial({ map, color: 0x553f44, alphaTest: 0.5, roughness: 0.6, envMapIntensity: 0.35 });
-  const edge = new T.InstancedMesh(plane, side, LAYERS);
-  const M = new T.Matrix4();
-  for (let i = 0; i < LAYERS; i++) edge.setMatrixAt(i, M.makeTranslation(0, 0, OFF + (i / LAYERS) * THICK));
   const face = new T.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.6, envMapIntensity: 0.35, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.24 });
-  const top = new T.Mesh(plane, face);
-  top.position.z = OFF + THICK;
-  top.castShadow = top.receiveShadow = true;
   const mask = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map, alphaTest: 0.5 });
-  top.customDepthMaterial = mask;
-  root.add(edge, top);
   return {
-    root,
     tall,
-    dispose() {
-      edge.dispose();
-      [map, plane, side, face, mask].forEach((x) => x.dispose());
+    hang() {
+      const root = new T.Group();
+      const edge = new T.InstancedMesh(plane, side, LAYERS);
+      const M = new T.Matrix4();
+      for (let i = 0; i < LAYERS; i++) edge.setMatrixAt(i, M.makeTranslation(0, 0, OFF + (i / LAYERS) * THICK));
+      const top = new T.Mesh(plane, face);
+      top.position.z = OFF + THICK;
+      top.castShadow = top.receiveShadow = true;
+      top.customDepthMaterial = mask;
+      root.add(edge, top);
+      return { root, dispose: () => void edge.dispose() };
     },
+    dispose: () => [map, plane, side, face, mask].forEach((x) => x.dispose()),
   };
 }
 
 /** Keeps every picture it made: the same one can hang on the wall several times. */
 export class WallArt {
   readonly root = new T.Group();
-  private made = new Map<string, Picture[]>();
+  private made = new Map<string, { print: Print; hung: ReturnType<Print["hang"]>[] }>();
   private order: string[] = [];
 
   set(f: Frame3) {
-    for (const list of this.made.values()) for (const p of list) p.root.visible = false;
+    for (const { hung } of this.made.values()) for (const p of hung) p.root.visible = false;
     const used = new Map<string, number>();
     for (const a of f.art ?? []) {
       const mine = a.pic !== undefined;
       // A photo that isn't there yet (or was deleted) leaves its place empty.
       if ((mine && !a.pic) || (!mine && !DRAW[a.key]) || a.size < 0.01) continue;
       const key = mine ? `photo:${a.key}` : a.key;
-      let list = this.made.get(key);
-      if (!list) {
-        this.made.set(key, (list = []));
+      let it = this.made.get(key);
+      if (!it) {
+        this.made.set(key, (it = { print: print(mine ? photo(a.pic!) : drawing(a.key)), hung: [] }));
         this.order.push(key);
         this.tidy(f);
       }
       const i = used.get(key) ?? 0;
       used.set(key, i + 1);
-      if (!list[i]) this.root.add((list[i] = build(mine ? photo(a.pic!) : drawing(a.key))).root);
-      const { root, tall } = list[i];
+      if (!it.hung[i]) this.root.add((it.hung[i] = it.print.hang()).root);
+      const { root } = it.hung[i];
+      const { tall } = it.print;
       root.visible = true;
       root.position.set(a.x, a.y, WALL3);
       root.rotation.z = a.turn;
@@ -425,7 +426,9 @@ export class WallArt {
     const photos = this.order.filter((k) => k.startsWith("photo:"));
     const old = photos.length > 12 ? photos.find((k) => !f.art?.some((a) => `photo:${a.key}` === k)) : undefined;
     if (!old) return;
-    this.made.get(old)?.forEach((p) => (this.root.remove(p.root), p.dispose()));
+    const it = this.made.get(old)!;
+    it.hung.forEach((p) => (this.root.remove(p.root), p.dispose()));
+    it.print.dispose();
     this.made.delete(old);
     this.order = this.order.filter((k) => k !== old);
   }

@@ -19,6 +19,7 @@ import type { Ctx } from "@/lib/engine/canvas";
 import { clipAtPoint, clipBox } from "@/lib/engine/hit-test";
 import { TRACK_IDS, hasPicture } from "@/lib/engine/project";
 import { Button, cn, IconButton, Segmented, Select, Tip } from "@/components/ui";
+import { ReelZoom } from "./ReelZoom";
 import { SnapButton } from "./Timeline";
 
 const ASPECTS = Object.keys(ASPECT_RATIOS) as AspectRatio[];
@@ -80,6 +81,7 @@ export function Preview() {
   const { w: aw, h: ah } = ASPECT_RATIOS[aspect];
   const scale = Math.min(box.w / aw, box.h / ah);
   const stageW = Math.max(0, Math.floor(aw * scale));
+  const beside = box.w - stageW >= 88;
   const stageH = Math.max(0, Math.floor(ah * scale));
   const { width: RW, height: RH } = frameSize(aspect, previewScale);
 
@@ -339,6 +341,8 @@ export function Preview() {
             <FollowOverlay />
           </div>
         </div>
+        {/* Beside the picture. Where there is no room it lies flat, and is away while the reel plays. */}
+        {!fullscreen && !empty && (beside || !playing) && <ReelZoom upright={beside && box.h >= 120} className="absolute bottom-2 right-1.5 md:bottom-4 md:right-4" />}
       </div>
 
       {mobile ? <PhoneTransport fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} /> : <Transport fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} loop={loop} />}

@@ -132,8 +132,43 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
 }
 
 /** The ones that can be seen now. */
-export const artAt = (l: StepsLayout, t: number, cam: { y: number; view: number }): ArtSpot[] => {
+export const artAt = (l: StepsLayout, t: number, cam: { y: number; view: number }, band?: { low: number; high: number; left: number; right: number }, zoom = 1): ArtSpot[] => {
   if (!l.art?.length || l.cam.length < 2) return [];
   const gone = l.ending ? clamp((t - l.ending.from) / 0.5, 0, 1) : 0;
-  return gone >= 1 ? [] : l.art.filter((a) => Math.abs(a.y - cam.y) < cam.view * 0.75 + a.size).map((a) => ({ ...a, size: a.size * (1 - gone) }));
+  if (gone >= 1) return [];
+  const all = zoom < 1 ? [...l.art, ...moreArt(l, l.art)] : l.art;
+  return all.filter((a) => (band ? a.y > band.low - a.size && a.y < band.high + a.size && (zoom === 1 || (a.x > band.left - a.size && a.x < band.right + a.size)) : Math.abs(a.y - cam.y) < cam.view * 0.75 + a.size)).map((a) => ({ ...a, size: a.size * (1 - gone) }));
 };
+
+const more = new WeakMap<StepsLayout, ArtSpot[]>();
+/** Seen from further away there is more wall, above and on both sides: the same pictures go on there. */
+function moreArt(l: StepsLayout, art: ArtSpot[]): ArtSpot[] {
+  let out = more.get(l);
+  if (out) return out;
+  more.set(l, (out = []));
+  const keys = [...new Map(art.map((a) => [a.key, a])).values()];
+  // Drawings that had no room so far.
+  const drawn = keys.find((a) => !a.photo);
+  const set = drawn && Object.values(ART_SETS).find((x) => [...x.large, ...x.small].includes(drawn.key) && keys.every((a) => a.photo || [...x.large, ...x.small].includes(a.key)));
+  for (const key of set ? [...set.large, ...set.small] : []) if (!keys.some((a) => a.key === key)) keys.push({ ...drawn!, key, size: set!.large.includes(key) ? 1.8 : 1.3 });
+  // (One photo alone would hang there again and again.)
+  if (keys.length < 3) return out;
+  const seed = hashString(`${art[0].key}${art.length}-more`);
+  const wide = Math.max(...art.map((a) => Math.abs(a.x) + a.size / 2));
+  const [top, low] = [Math.max(...art.map((a) => a.y)), Math.min(...art.map((a) => a.y))];
+  // Each one comes once before the first comes again, in another order every time.
+  let bag: ArtSpot[] = [];
+  let was = "";
+  const put = (x: number, y: number, n: number) => {
+    if (!bag.length) bag = keys.map((a, i) => ({ a, at: rnd(seed, 5, n * 31 + i) })).sort((a, b) => a.at - b.at).map((q) => q.a);
+    if (bag[0].key === was && bag.length > 1) bag.push(bag.shift()!);
+    const from = bag.shift()!;
+    was = from.key;
+    out!.push({ ...from, x: x + (rnd(seed, 2, n) - 0.5) * 0.6, y: y + (rnd(seed, 3, n) - 0.5) * 0.9, size: clamp(from.size, 1.1, 1.9), turn: (rnd(seed, 4, n) - 0.5) * 0.36 });
+  };
+  let n = 0;
+  for (let y = top + l.view * 1.3; y > low - l.view * 1.5; y -= 4.2)
+    for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(s * (wide + 1.5 + i * 3), y + (i % 2 ? 2.1 : 0) + (s > 0 ? 2.1 : 0), n++);
+  for (let y = top + 4, row = 0; y < top + l.view * 1.3; y += 3.6, row++) put((row % 2 ? 1 : -1) * wide * 0.45, y, n++);
+  return out;
+}

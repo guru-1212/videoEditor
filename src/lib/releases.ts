@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.74",
+    title: "The steps are already there, and a size for the video",
+    items: [
+      {
+        id: "74-there",
+        title: "All steps stand there from the start",
+        what: "Steps and rails no longer come out of the wall while the ball falls. The whole way is there before the ball comes, and each step still lights up on its beat. Going up and down, the ball no longer flies through a rail. Reels you made before stay as they were, until you change their steps, their way or their size.",
+        test: ["Home › Beat Steps: add a song and go to Look.", "Press play and watch the bottom of the picture: every step is there already when it comes into view."],
+        help: "steps-zoom",
+      },
+      {
+        id: "74-zoom",
+        title: "Minus and plus: how large everything is",
+        what: "Minus shows more of the way with a smaller ball and smaller steps, down to 50 %. Plus goes closer, up to 120 %. The saved video has exactly that size. The heart, name or picture at the end stays large enough to read.",
+        test: ["In a Beat Steps reel tap − or + beside the video (in the guided setup: under “Hear it”).", "Tap the number in the middle to go back to 100 %.", "Export the reel: it looks the same as on the screen."],
+        help: "steps-zoom",
+      },
+    ],
+  },
+  {
     version: "1.0.73",
     title: "Every step, everywhere",
     items: [

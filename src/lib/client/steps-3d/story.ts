@@ -59,7 +59,7 @@ export class Story {
     this.slabs.forEach((s, i) => {
       const x = f.slabs?.[i];
       s.root.visible = !!x;
-      if (x) this.slab(s, x);
+      if (x) this.slab(s, x, f.zoom < 1);
     });
   }
 
@@ -118,8 +118,8 @@ export class Story {
     this.panel.scale.set(p.w, p.h, 1);
   }
 
-  private slab(s: Story["slabs"][number], x: Slab3) {
-    const [high, front, far] = [6, 0.72, 9];
+  private slab(s: Story["slabs"][number], x: Slab3, wide: boolean) {
+    const [high, front, far] = [wide ? 16 : 6, 0.72, wide ? 24 : 9];
     const deep = front - WALL3;
     const dir = x.up ? 1 : -1;
     const z = (front + WALL3) / 2;

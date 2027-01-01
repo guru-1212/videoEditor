@@ -6,7 +6,7 @@ import { PreviewMedia, wrapCanvas } from "@/lib/client/preview";
 import { useEditor } from "@/lib/editor/store";
 import { renderFrame } from "@/lib/engine/compositor";
 import { ASPECT_RATIOS, type Project } from "@/lib/engine/types";
-import { Button } from "@/components/ui";
+import { Button, cn } from "@/components/ui";
 
 /** `mute`: the same reel without its sound. */
 export type LoopScene = { project: Project; mute: Project; length: number };
@@ -20,7 +20,10 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
   const small = typeof window !== "undefined" && window.innerWidth < 640;
   const high = small ? 236 : 400;
   const height = w > h ? Math.round((Math.min(small ? 300 : 320, (high * w) / h) * h) / w) : high;
-  const width = Math.round((height * w) / h);
+  const most = Math.round((height * w) / h);
+  // Phones: the buttons beside it need their room too.
+  const width = small && w <= h ? Math.min(most, Math.round(window.innerWidth * 0.95) - 184) : most;
+  const tall = Math.round((width * h) / w);
   const media = useRef<PreviewMedia | null>(null);
   useEffect(() => {
     const m = (media.current = new PreviewMedia());
@@ -35,7 +38,7 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
     if (!el) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     el.width = Math.round(width * dpr);
-    el.height = Math.round(height * dpr);
+    el.height = Math.round(tall * dpr);
     const target = wrapCanvas(el);
     let raf = 0;
     let shown = performance.now();
@@ -64,14 +67,14 @@ export function LoopPreview({ name, scene, clock, children }: { name: string; sc
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [width, height, clock]);
+  }, [width, tall, clock]);
   return (
-    <div className="flex items-center justify-center gap-3 sm:flex-col">
-      <div className="relative shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-line" style={{ width, height }}>
+    <div className={cn("flex items-center justify-center gap-3 sm:flex-col", w > h && "flex-col")}>
+      <div className="relative shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-line" style={{ width, height: tall }}>
         <canvas ref={canvas} className="h-full w-full" {...{ [`data-${name}-preview`]: scene ? "on" : "off" }} />
         {!scene && <Loader2 size={22} className="absolute inset-0 m-auto animate-spin text-accent-2" />}
       </div>
-      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+      <div className={cn("flex gap-1.5 sm:max-w-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-center", w > h ? "flex-row flex-wrap items-center justify-center" : "flex-col")}>
         <Button size="sm" variant={sound ? "primary" : "secondary"} className="h-9" icon={sound ? <Volume2 size={15} /> : <VolumeX size={15} />} aria-pressed={sound} {...{ [`data-${name}-sound`]: "" }} onClick={() => setSound(!sound)}>
           {sound ? "Sound on" : "Hear it"}
         </Button>

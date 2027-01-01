@@ -4,7 +4,7 @@
  * dance: apart and together again, beat by beat. At the end the steps are a heart around both. Every
  * beat is a landing of one of them, or of both. Pure.
  */
-import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, type LayoutInput, leanStep, type Leg, onLeg, peakFor, QUIET, type Rail, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail } from "./beat-steps-path";
+import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, type LayoutInput, leanStep, type Leg, onLeg, peakFor, QUIET, type Rail, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail, zoomOf } from "./beat-steps-path";
 import { heartAround } from "./beat-steps-shapes";
 import { hashString } from "./random";
 
@@ -190,7 +190,7 @@ export function layoutPair(input: LayoutInput): StepsLayout {
       const b: Who = p.x > 0 ? 1 : 0;
       const list = own[b].length ? own[b] : steps;
       const s = list[Math.min(list.length - 1, Math.floor((i / (n + 2)) * list.length))];
-      return { ...p, y: i < n ? p.y + cy : p.y, sx: s.x, sy: Math.min(s.y, low + view * 0.75 + rnd(seed, 21, i) * 1.5), slen: Math.max(p.len, s.len / 2), color: b, own: true, go: from + (ready - from) * (0.05 + 0.45 * (i < n ? i / n : 0.4)) };
+      return { ...p, y: i < n ? p.y + cy : p.y, sx: s.x, sy: Math.min(s.y, low + (view * 0.75) / Math.min(1, zoomOf(look)) + rnd(seed, 21, i) * 1.5), slen: Math.max(p.len, s.len / 2), color: b, own: true, go: from + (ready - from) * (0.05 + 0.45 * (i < n ? i / n : 0.4)) };
     });
     const beats = all.slice(last + 1).map((h) => ({ at: h.at, p: h.p }));
     let arrive = beats.find((b) => b.at >= from + (ready - from) * 0.72)?.at ?? ready;

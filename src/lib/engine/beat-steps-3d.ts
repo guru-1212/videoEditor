@@ -20,6 +20,13 @@ export interface View3 {
   fov: number;
 }
 
+export interface Band {
+  low: number;
+  high: number;
+  left: number;
+  right: number;
+}
+
 export interface Block3 {
   kind: StepsKind;
   x: number;
@@ -59,6 +66,8 @@ export interface Rail3 {
   /** 0..1: how far it has come out of the wall. */
   out: number;
   c: Rgb;
+  /** Quite dark while it waits (reels from before 1.0.74: a little light of its own). */
+  dark?: boolean;
   /** How bright it is at a place along the rail, 0..1. */
   lit(k: number): number;
 }
@@ -122,6 +131,10 @@ export interface Frame3 {
   wall: Rgb;
   view: View3;
   cam: { x: number; y: number; view: number };
+  /** What of the wall is seen. Missing = a reel from before 1.0.74. */
+  band?: Band;
+  /** How large everything is in the video, 1 = normal. */
+  zoom: number;
   t: number;
   /** How loud the song is, 0..1. */
   level: number;
@@ -201,6 +214,57 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
 
 /** The camera that stands straight in front of a photo. */
 export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], fov: 2 * Math.atan(1 / (2 * 1.95)) });
+
+/** From where to where something can be seen, on the wall and as far in front of it as steps reach. `ratio`: width / height of the picture. */
+export function bandOf(v: View3, ratio: number): Band {
+  const band = { low: Infinity, high: -Infinity, left: Infinity, right: -Infinity };
+  corners(v, ratio, [WALL3, 2.1], (x, y) => {
+    band.low = Math.min(band.low, y);
+    band.high = Math.max(band.high, y);
+    band.left = Math.min(band.left, x);
+    band.right = Math.max(band.right, x);
+  });
+  return band;
+}
+function corners(v: View3, ratio: number, depths: number[], put: (x: number, y: number, z: number) => void) {
+  const k = Math.tan(v.fov / 2);
+  for (const sx of [-1, 0, 1])
+    for (const sy of [-1, 1]) {
+      const d = [0, 1, 2].map((i) => v.fwd[i] + v.right[i] * sx * k * ratio + v.up[i] * sy * k);
+      // (It never looks along the wall; that would be endless.)
+      for (const z of depths) {
+        const far = (v.pos[2] - z) / Math.max(0.15, -d[2]);
+        put(v.pos[0] + d[0] * far, v.pos[1] + d[1] * far, z);
+      }
+    }
+}
+/** Nothing is taken away before it is this far out of the picture: its words and its shadow are gone by then too. */
+const SPARE = 3;
+export const inBand = (b: Band, low: number, high = low) => high > b.low - SPARE && low < b.high + SPARE;
+
+/** Where the light stands, seen from the middle of the wall. */
+export const KEY3: V3 = [7.6, 6.4, 9.2 - WALL3];
+const shades = new Map<string, number>();
+/** How far the shadows must reach to cover the whole picture, in heights of the picture. The same for a whole reel, so they don't swim. */
+export function shadeReach(camera: BeatStepsLook["camera"], ratio: number): number {
+  const key = `${camera}${ratio.toFixed(3)}`;
+  let most = shades.get(key);
+  if (most == null) {
+    most = 0.72;
+    const view = 9;
+    const back = unit(KEY3);
+    const side = unit(cross([0, 1, 0], back));
+    const up = cross(back, side);
+    for (const straight of [0, 1])
+      for (let t = 0; t < (camera === "swing" || camera === "deep" ? 24 : 1); t += 1)
+        corners(view3({ x: 0, y: 0, view }, camera, t, straight), ratio, [WALL3, 0.6], (x, y, z) => {
+          const p: V3 = [x, y, z - WALL3];
+          most = Math.max(most!, Math.abs(dot3(p, side)) / view, Math.abs(dot3(p, up)) / view);
+        });
+    shades.set(key, (most = Math.min(2.5, most + 0.02)));
+  }
+  return most;
+}
 
 const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl", cricket: "swirl" };
 const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc", plate: "disc", tile: "glass" };

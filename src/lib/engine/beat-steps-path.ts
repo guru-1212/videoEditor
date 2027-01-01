@@ -491,7 +491,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   if (thrown) {
     r = thrown.r;
     legs.push(...thrown.legs);
-    rails.push(...thrown.rails);
+    // (Gaps are made in them below: the kept way itself stays whole.)
+    rails.push(...(look.there ? thrown.rails.map((x) => ({ ...x })) : thrown.rails));
     spots.push(...thrown.spots.slice(1));
   }
   for (let i = thrown ? hits.length : 1; i < hits.length; i++) {
@@ -665,7 +666,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       // Every piece comes out of one of the steps the ball was on.
       const s = steps[Math.min(steps.length - 1, Math.floor((i / n) * steps.length))];
       const slots = Math.max(1, Math.round(n / steps.length));
-      const nearY = Math.min(s.y, under0 + view * 0.75 + rnd(seed, 21, i) * 1.5);
+      const nearY = Math.min(s.y, under0 + (view * 0.75) / Math.min(1, zoomOf(look)) + rnd(seed, 21, i) * 1.5);
       return { ...p, y: p.y + cy, sx: s.x + ((i % slots) - (slots - 1) / 2) * (s.len / slots), sy: nearY, slen: Math.max(p.len, s.len / slots), color: s.color, go: from + (done - from) * (0.05 + 0.45 * (i / n)) };
     });
     // The ball ends on top of the shape and keeps the beat there.
@@ -779,6 +780,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     for (let i = 0; i < n; i++) cam[i] = Math.max(cam[i], low.y + view * 0.5 - 1.5);
     cam.set(soften(cam, 8));
   }
+  // (A reel from before keeps its rails whole.)
+  if (thrown && look.there) for (const r2 of rails) openRail(r2, legs, r);
   const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
   const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX };
   if (hidden && crop && steps.length) {
@@ -793,6 +796,58 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     layout.mosaic = { ...mosaicOf(hidden, crop, spots, shown), crop, shown, big, small: whole ?? big };
   }
   return layout;
+}
+
+const spans = new WeakMap<Rail, { low: number; high: number }>();
+/** From where to where up the wall a rail lies. */
+export function railSpan(rail: Rail): { low: number; high: number } {
+  let s = spans.get(rail);
+  if (!s) {
+    const y = Array.from({ length: 17 }, (_, i) => rail.at(i / 16).y);
+    spans.set(rail, (s = { low: Math.min(...y) - 0.5, high: Math.max(...y) + 0.5 }));
+  }
+  return s;
+}
+/** Where along a rail its light is: before the ball is on it, and when it has left, the light is beyond its ends, so a rail that waits is dark. */
+export const railLight = (r: Rail, t: number) => r.k(t) + ((t < r.from ? t - r.from : t > r.to ? t - r.to : 0) * 3) / r.length;
+
+/** Going up and down the ball comes past a rail again: where it flies through, the rail has a gap. */
+function openRail(rail: Rail, legs: Leg[], r: number) {
+  const n = Math.max(4, Math.ceil(rail.length / 0.08));
+  const shut = new Uint8Array(n + 1);
+  const pts = rail.parts.length ? Array.from({ length: n + 1 }, (_, i) => rail.at(i / n)) : [];
+  const [low, high] = [Math.min(...pts.map((p) => p.y)) - 1, Math.max(...pts.map((p) => p.y)) + 1];
+  const wide = Math.ceil((r + 0.15) / (rail.length / n));
+  for (const l of legs) {
+    if (l.rail || !pts.length) continue;
+    // Where the ball comes on or rolls off it only brushes the tip.
+    const by = Math.abs(l.from - rail.to) < 1e-3 || Math.abs(l.to - rail.from) < 1e-3 ? 0 : wide;
+    for (let t = l.from; t <= l.to; t += 0.012) {
+      const b = onLeg(l, t);
+      if (b.y < low || b.y > high) continue;
+      for (const p of rail.parts)
+        for (let i = Math.ceil(p.a * n); i <= p.b * n; i++) {
+          const q = pts[i];
+          // (Where it lies: under the ball, as far as the ball is thick.)
+          if (Math.hypot(q.x + p.side * q.hy * r - b.x, q.y - p.side * q.hx * r - b.y) < r * 0.82) for (let k = Math.max(0, i - by); k <= Math.min(n, i + by); k++) shut[k] = 1;
+        }
+    }
+  }
+  if (!shut.includes(1)) return;
+  rail.parts = rail.parts.flatMap((p) => {
+    const out: Rail["parts"] = [];
+    let a = -1;
+    for (let i = Math.ceil(p.a * n); i <= Math.floor(p.b * n) + 1; i++) {
+      const open = i <= p.b * n && !shut[i];
+      if (open && a < 0) a = i;
+      if (!open && a >= 0) {
+        // (A tiny piece alone would only look like a mistake.)
+        if (((i - 1 - a) / n) * rail.length >= 0.4) out.push({ ...p, a: a / n, b: (i - 1) / n });
+        a = -1;
+      }
+    }
+    return out;
+  });
 }
 
 function nearestStep(steps: Step[], at: number, far: number): number | null {
@@ -1000,16 +1055,32 @@ function sample(v: Float32Array, at: number): number {
 }
 
 /** Where the camera looks, and how much it sees from top to bottom. */
-export function cameraAt(l: StepsLayout, t: number): { x: number; y: number; view: number } {
+export function cameraAt(l: StepsLayout, t: number, zoom = 1): { x: number; y: number; view: number } {
   const at = (t - l.start) * CAM_RATE;
   const k = l.ending ? smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 0;
   const cam = { x: sample(l.camX, at), y: sample(l.cam, at), view: lerp(l.view, l.ending?.view ?? l.view, k) };
+  if (zoom !== 1) {
+    // The shape at the end is still read easily: there only half as much is taken away, and nothing is cut off.
+    const all = lerp(l.view / zoom, (l.ending?.view ?? l.view) / (zoom < 1 ? (1 + zoom) / 2 : 1), k);
+    // What comes is seen in the new room, not what was: the ball stays as high in the picture as before.
+    cam.y -= 0.14 * (all - cam.view) * (1 - k);
+    cam.view = all;
+  }
   const hold = missAt(l, t);
   if (hold <= 0) return cam;
   // It moves close to the edge the ball hangs on.
   const m = l.miss!;
   return { x: lerp(cam.x, m.x * 0.8, hold * 0.75), y: lerp(cam.y, m.y + 0.1, hold * 0.75), view: cam.view * (1 - 0.32 * hold) };
 }
+
+/** How large the user wants everything in the video. A photo of a real place fills the picture as it is; two balls, and a camera that is near already, get no nearer. */
+export function zoomOf(look: BeatStepsLook): number {
+  if (look.place?.on && look.place.photo) return 1;
+  const z = clamp(look.zoom ?? 1, ZOOM.min, zoomMax(look));
+  return Number.isFinite(z) ? z : 1;
+}
+export const ZOOM = { min: 0.5, max: 1.2, step: 0.1 };
+export const zoomMax = (look: BeatStepsLook) => (look.pair?.on || (look.camera === "close" && look.style === "3d") ? 1 : ZOOM.max);
 
 /** 0..1: how much the world holds its breath while the ball hangs on the edge. */
 export function missAt(l: StepsLayout, t: number): number {

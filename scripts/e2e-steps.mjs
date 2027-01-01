@@ -415,9 +415,45 @@ try {
   await choose("look-updown");
   await tab("End");
   await choose("end-heart");
+  // Minus and plus: in the setup, and beside the video on the timeline.
+  for (let i = 0; i < 3; i++) await d.getByRole("button", { name: "Smaller in the video" }).tap();
+  ok((await d.locator("[data-reel-zoom]").getAttribute("data-reel-zoom")) === "70%", "minus three times: 70 %");
+  await shot("13-zoom-setup");
   await makeIt();
   await watch();
+  const size = page.locator("[data-preview-root] [data-reel-zoom]");
+  ok((await size.getAttribute("data-reel-zoom")) === "70%", "the reel has the size of the setup");
+  await size.getByRole("button", { name: "Smaller in the video" }).tap();
+  const small = ball(await saved()).fx.steps;
+  ok(small.zoom === 0.6 && small.there, "one more on the timeline: 60 %, and every step is there");
+  await shot("13-zoom-editor");
+  // What is on the screen now, as 36 x 64 greys. One picture of the MP4 must be the same.
+  const screen = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [36, 64];
+    const x = c.getContext("2d");
+    x.imageSmoothingQuality = "high";
+    const big = document.querySelector("[data-preview-root] canvas");
+    // (In halves: one big step down would leave out most of it.)
+    let from = big;
+    while (from.width > 72) {
+      const half = document.createElement("canvas");
+      [half.width, half.height] = [Math.ceil(from.width / 2), Math.ceil(from.height / 2)];
+      half.getContext("2d").drawImage(from, 0, 0, half.width, half.height);
+      from = half;
+    }
+    x.drawImage(from, 0, 0, 36, 64);
+    const d = x.getImageData(0, 0, 36, 64).data;
+    return Array.from({ length: 36 * 64 }, (_, i) => 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
+  });
   const upReel = await exportReel("steps-up.mp4");
+  {
+    const px = ff("-i", upReel.mp4, "-map", "0:v", "-vf", "fps=30,scale=36:64:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-");
+    const off = Array.from({ length: px.length / 2304 }, (_, f) => screen.reduce((a, v, i) => a + Math.abs(v - px[f * 2304 + i]), 0) / 2304);
+    const best = Math.min(...off);
+    const usual = [...off].sort((a, b) => a - b)[off.length >> 1];
+    ok(best < 4 && best < usual * 0.6, `the saved video looks as on the screen (${best.toFixed(1)} of 255 apart; other moments ${usual.toFixed(1)})`);
+  }
   ok(/^Up-down_\d{4}-/.test(named) && Math.abs(upReel.seconds - 15) < 0.1, `${named}, made in ${upReel.took.toFixed(1)} s`);
   ff("-i", upReel.mp4, "-vf", "fps=5,scale=150:-1,tile=15x5", "-frames:v", "1", path.join(outDir, "steps-13-up.png"));
 

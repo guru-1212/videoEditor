@@ -7,6 +7,10 @@ import { makeDecor } from "./objects";
 /** One thing on every so many units of the wall. */
 const EVERY = 6.6;
 const SLOTS = 4;
+/** From one end of a string of lamps to the other. */
+const LAMPS_WIDE = 5;
+/** So many are seen at once at most. */
+const SHOWN = 12;
 
 export function bandDecor(): { root: T.Group; set(f: Frame3): void } {
   const root = new T.Group();
@@ -19,12 +23,25 @@ export function bandDecor(): { root: T.Group; set(f: Frame3): void } {
       made.forEach((g) => (g.visible = false));
       const night = f.look.bright < 0.6;
       const mid = Math.round(f.cam.y / EVERY);
-      for (let i = mid - 1; i <= mid + 1; i++) {
+      const [low, high] = f.band ? [Math.ceil((f.band.low - 2.2) / EVERY), Math.floor((f.band.high + 2.2) / EVERY)] : [mid - 1, mid + 1];
+      for (let i = low; i <= high; i++) {
         const kind = f.look.wall === "curtain" || f.look.wall === "grid" || rnd(f.seed, 71, i) > 0.62 ? "lamps" : "window";
-        const key = `${kind}${night}${((i % SLOTS) + SLOTS) % SLOTS}`;
+        // Seen from further away one string of lamps is too short: more of them go on at both ends.
+        const more = kind === "lamps" && f.zoom < 1 ? (f.W > f.H * 0.8 ? 3 : 1) : 0;
+        const slot = ((i % SLOTS) + SLOTS) % SLOTS;
+        const key = `${kind}${night}${more}-${((i % SHOWN) + SHOWN) % SHOWN}`;
         let g = made.get(key);
         if (!g) {
-          g = makeDecor(kind, night, ((i % SLOTS) + SLOTS) % SLOTS);
+          g = makeDecor(kind, night, slot);
+          if (more) {
+            const [one, row] = [g, new T.Group()];
+            for (let n = -more; n <= more; n++) {
+              const c = n ? one.clone() : one;
+              c.position.set(n * LAMPS_WIDE, n * (slot % 2 ? 0.25 : -0.25), 0);
+              row.add(c);
+            }
+            g = row;
+          }
           made.set(key, g);
           root.add(g);
         }

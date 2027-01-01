@@ -76,6 +76,7 @@ const BASE: BeatStepsLook = {
   nameGrid: null,
   logoGrid: null,
   loop: true,
+  there: true,
 };
 
 const SOFT_RAINBOW = ["#f08aa8", "#f0cf85", "#7fd0b0", "#7fb8e8", "#b49ae6"];
@@ -149,7 +150,9 @@ export function fitView(was: BeatStepsLook, now: BeatStepsLook): Partial<BeatSte
   const fits = (key: "camera" | "rail", none: string) => (now[key] ?? none) === (was[key] ?? none) && (must || usual.some((v) => v[key] === (was[key] ?? none)));
   return { ...(fits("camera", "tilt") && { camera: to.camera }), ...(fits("rail", "ladder") && { rail: to.rail }) };
 }
-const withView = (l: BeatStepsLook, patch: Partial<BeatStepsLook>): Partial<BeatStepsLook> => ({ ...patch, ...fitView(l, { ...l, ...patch }) });
+const withView = (l: BeatStepsLook, patch: Partial<BeatStepsLook>): Partial<BeatStepsLook> => ({ ...patch, ...fitView(l, { ...l, ...patch }), there: true });
+/** The steps stand in other places now: then they stand there from the start, also in an older reel. */
+export const moved = (was: BeatStepsLook, now: BeatStepsLook) => was.step !== now.step || was.way !== now.way || !!was.almost !== !!now.almost || (["pair", "floor", "hidden", "place"] as const).some((k) => !!was[k]?.on !== !!now[k]?.on);
 /** Another kind of step: the ball's way stays, up and down too. What exists only in 3D switches over. */
 export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }) });
 /** Light tubes in the calm colours are a choice of their own. */
@@ -164,7 +167,7 @@ export const withWay = (l: BeatStepsLook, way: StepsWay) => withView(l, { way, w
 const seenUp = (l: BeatStepsLook): BeatStepsLook => (ups(l) ? { ...l, ...viewOf(l.step, true) } : l);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place, ...(l.zoom != null && { zoom: l.zoom }) });
 /** The user's own photos on the wall stay there; ready drawings belong to the look. */
 const artFor = (l: BeatStepsLook, next: BeatStepsLook["art"]): Partial<BeatStepsLook> => ({ art: next ? { ...next, photos: l.art?.photos ?? [], ...(l.art?.set === "mine" && l.art.photos.length > 0 && { set: "mine" }) } : l.art ? { ...l.art, on: l.art.on && l.art.photos.length > 0 } : null });
 /** Nothing hangs on the smooth wall; the user's photos are kept for the other ones. */
@@ -696,7 +699,7 @@ export function generateSteps(project: Project, assets: Record<string, Asset>, o
       gen,
     }),
     // The ball's own picture is the clip's asset, so it is loaded, exported and backed up like any other.
-    makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: total, label: "Beat steps", gen, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { kind: "beatSteps", intensity: 1, steps: { ...setup.look, song } } }),
+    makeClip({ trackId: TRACK_IDS.light, type: "fx", start: 0, duration: total, label: "Beat steps", gen, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { kind: "beatSteps", intensity: 1, steps: { ...setup.look, there: true, song } } }),
   ];
   if (setup.look.wall === "video") {
     const video = ownVideo(project, assets, total, gen);

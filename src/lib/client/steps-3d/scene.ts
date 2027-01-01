@@ -10,7 +10,7 @@ import { bandDecor } from "./decor";
 import { Story } from "./story";
 import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
-import { WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
+import { KEY3, shadeReach, WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import { bandKind, goesUp } from "@/lib/engine/beat-steps-path";
 import type { StepsKind, StepsWall } from "@/lib/engine/types";
@@ -151,18 +151,23 @@ export class Scene3D implements Steps3D {
 
   private wall(f: Frame3) {
     const kind = f.look.wall;
-    for (const [k, m] of this.walls) m.visible = k === kind;
+    // Seen from further away it must be larger.
+    const more = f.zoom < 1 ? 20 : 0;
+    const name = `${kind}${more}`;
+    for (const [k, m] of this.walls) m.visible = k === name;
     this.shade.visible = kind === "video" && !f.place;
+    this.shade.scale.setScalar(more ? 1.4 : 1);
     this.shade.position.set(f.cam.x, f.cam.y, WALL3);
     if (kind === "sky" || kind === "video") return;
-    let m = this.walls.get(kind);
-    const size = 34;
+    let m = this.walls.get(name);
+    const size = 34 + more;
+    const width = kind === "curtain" ? 36 + (more && 24) : size;
     if (!m) {
       const p = kind === "smooth" ? null : this.paper(kind);
       let g: T.BufferGeometry;
       if (kind === "curtain") {
         // Heavy cloth in folds: they repeat every 6 units.
-        g = new T.PlaneGeometry(36, size, 540, 1);
+        g = new T.PlaneGeometry(width, size, width * 15, 1);
         const at = g.attributes.position;
         for (let i = 0; i < at.count; i++) {
           const a = (at.getX(i) / 6) * Math.PI * 2;
@@ -172,8 +177,8 @@ export class Scene3D implements Steps3D {
       } else g = new T.PlaneGeometry(size, size);
       const mat = new T.MeshStandardMaterial({ roughness: kind === "curtain" ? 0.7 : (p?.roughness ?? 0.92), metalness: kind === "grid" ? 0.35 : 0 });
       const uv = g.attributes.uv;
-      const [w, h] = kind === "curtain" ? [36, size] : [size, size];
-      if (p) for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / p.units[0], (uv.getY(i) * h) / p.units[1]);
+      // (The pattern lies where it lies on the smaller one.)
+      if (p) for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * width - more / 2) / p.units[0], (uv.getY(i) * size - more / 2) / p.units[1]);
       if (p && kind !== "curtain") {
         mat.map = p.map;
         mat.bumpMap = p.bump;
@@ -185,7 +190,7 @@ export class Scene3D implements Steps3D {
       }
       m = new T.Mesh(g, mat);
       m.receiveShadow = true;
-      this.walls.set(kind, m);
+      this.walls.set(name, m);
       this.scene.add(m);
     }
     const [ux, uy] = kind === "curtain" ? [6, 1] : kind === "smooth" ? [1, 1] : this.paper(kind).units;
@@ -207,7 +212,7 @@ export class Scene3D implements Steps3D {
   private prepare(f: Frame3) {
     const rail = f.look.rail ?? "ladder";
     const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" || f.look.step === "plate" ? [f.look.step, "glass"] : [f.look.step];
-    const key = `${f.look.step}|${rail}|${f.look.wall}|${f.look.ball}|${!!f.look.decor}`;
+    const key = `${f.look.step}|${rail}|${f.look.wall}${f.zoom < 1}|${f.look.ball}|${!!f.look.decor}`;
     if (this.warm.has(key)) return;
     this.warm.add(key);
     for (const kind of kinds)
@@ -303,7 +308,9 @@ export class Scene3D implements Steps3D {
     this.sky.intensity = 0.05 + 0.75 * day * day;
     this.key.intensity = 0.25 + 2.7 * day;
     // From the upper right, in front: long shadows to the lower left.
-    this.key.position.set(cam.x + 7.6, cam.y + 6.4, 9.2);
+    const wide = cam.view * (f.band ? shadeReach(look.camera ?? "tilt", f.W / f.H) : 0.72);
+    const away = f.band ? Math.max(1, wide / 9) : 1;
+    this.key.position.set(cam.x + KEY3[0] * away, cam.y + KEY3[1] * away, WALL3 + KEY3[2] * away);
     this.key.target.position.set(cam.x, cam.y, WALL3);
     const s = this.key.shadow;
     const size = f.best ? SHADOW.best : SHADOW.live;
@@ -315,8 +322,8 @@ export class Scene3D implements Steps3D {
     // Long tubes throw long shadows: lighter ones, or the wall would be full of them.
     s.intensity = look.step === "tube" ? 0.26 : look.step === "plate" ? 0.3 : look.step === "tile" || goesUp(look) ? 0.62 : 1;
     this.fromBall(f);
-    const wide = cam.view * 0.72;
-    Object.assign(s.camera, { left: -wide, right: wide, top: wide, bottom: -wide, near: 1, far: 32 });
+    s.normalBias = 0.03 * away;
+    Object.assign(s.camera, { left: -wide, right: wide, top: wide, bottom: -wide, near: 1, far: 32 * away });
     s.camera.updateProjectionMatrix();
 
     this.wall(f);

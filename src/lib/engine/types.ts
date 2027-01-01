@@ -541,6 +541,10 @@ export interface BeatStepsLook {
   loop: boolean;
   /** All landings this many seconds later (or earlier), for a song whose beats were found a little off. */
   shift?: number;
+  /** All steps and rails stand there from the start. Missing in reels made before 1.0.74: theirs come out of the wall as the ball gets near. */
+  there?: true;
+  /** How large everything is in the video: 0.5..1.2. Missing = 1. */
+  zoom?: number;
   /** A photo on the wall that the landings uncover piece by piece. */
   hidden?: StepsHidden | null;
   /** The reel is one floor of an endless tower. */

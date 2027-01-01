@@ -9,10 +9,10 @@
  * (beat-steps-3d.ts) and only what the hits throw around is drawn here, seen through the same camera.
  */
 import { artAt } from "./beat-steps-art";
-import { dot3, flatLook, frontView, steps3D, view3, WALL3, type Art3, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
+import { bandOf, dot3, flatLook, frontView, inBand, steps3D, view3, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
-import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, railLight, railSpan, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H, zoomOf } from "./beat-steps-path";
 import { TILE_H } from "./beat-steps-throw";
 import { cropTo, floorOf, hiddenOf, pairOf, piecesAt, placeOf, secondLook, stepColors } from "./beat-steps-story";
 import { placesIn } from "./beat-steps-place";
@@ -773,8 +773,9 @@ const soften = (look: BeatStepsLook, power: number) => (look.soft ? Math.min(1, 
 const dipOf = (s: Step, since: number) => (since >= 0 && !s.round ? -0.13 * (0.5 + s.p) * Math.sin(since * 20) * Math.exp(-since * 8) : 0);
 
 /** The camera that stays near the ball: it follows its way without jumping along. */
-function closeUp(l: StepsLayout, t: number): { x: number; y: number; view: number } {
-  const cam = cameraAt(l, t);
+function closeUp(l: StepsLayout, t: number, zoom: number): { x: number; y: number; view: number } {
+  const cam = cameraAt(l, t, zoom);
+  const usual = cameraAt(l, t).view;
   let [x, y, n] = [0, 0, 0];
   for (let i = -4; i <= 4; i++) {
     // Between both, when there are two.
@@ -785,8 +786,21 @@ function closeUp(l: StepsLayout, t: number): { x: number; y: number; view: numbe
     }
   }
   // At the end it moves back like the other cameras.
-  const k = n ? 0.75 * clamp(1 - (cam.view / l.view - 1) * 12, 0, 1) * (l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1) : 0;
-  return n ? { x: lerp(cam.x, x / n, k), y: lerp(cam.y, y / n - 1.1, k), view: cam.view } : cam;
+  const k = n ? 0.75 * clamp(1 - (usual / l.view - 1) * 12, 0, 1) * (l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1) : 0;
+  return n ? { x: lerp(cam.x, x / n, k), y: lerp(cam.y, y / n - (1.1 * cam.view) / usual, k), view: cam.view } : cam;
+}
+
+/** Nearer than normal the sides of the way would be out of the picture: it goes along with the ball more. */
+function along(l: StepsLayout, t: number, cam: { x: number; y: number; view: number }, ratio: number): typeof cam {
+  const room = Math.max(0, (cam.view * ratio) / 2 - l.r - 0.35);
+  let [x, n] = [0, 0];
+  for (let i = -5; i <= 5; i++) {
+    const p = ballAt(l, clamp(t + i * 0.05, l.start, l.end));
+    if (p) [x, n] = [x + clamp(cam.x, p.x - room, p.x + room) * (6 - Math.abs(i)), n + 6 - Math.abs(i)];
+  }
+  // (At the end the whole shape is in the middle.)
+  const k = l.ending ? 1 - smooth((t - l.ending.from) / (l.ending.done - l.ending.from)) : 1;
+  return n ? { ...cam, x: lerp(cam.x, x / n, k) } : cam;
 }
 
 const PLATE_METAL: Rgb = [21, 21, 26];
@@ -814,12 +828,14 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const blocks: Block3[] = [];
   const tile = look.step === "tile" ? tileTones(look) : null;
   const ahead = goesUp(look) ? 6 : aheadOf(look.step);
+  const zoom = zoomOf(look);
+  const band = look.there || zoom !== 1 ? bandOf(view, W / H) : undefined;
   if (!l.place && (!e || t < e.from + 0.5))
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
-      if (s.on != null || Math.abs(s.y - cam.y) > cam.view * 1.1) continue;
+      if (s.on != null || (band ? !inBand(band, s.y) : Math.abs(s.y - cam.y) > cam.view * 1.1)) continue;
       const since = t - s.at;
-      const out = s.at - ahead < l.start ? 1 : smooth((since + ahead) / 0.5);
+      const out = band || s.at - ahead < l.start ? 1 : smooth((since + ahead) / 0.5);
       if (out <= 0 || (since > BREAKS && s.strong && look.hits.includes("break"))) continue;
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1;
       const last = felt(l, i, t);
@@ -834,17 +850,17 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const rails: Rail3[] = [];
   const fade = e ? 1 - smooth((t - e.from) / 0.5) : 1;
   for (const r of l.rails) {
-    if (t <= r.from - AHEAD || t >= r.to + 3) continue;
-    const here = r.k(t);
+    if (band ? !inBand(band, railSpan(r).low, railSpan(r).high) : t <= r.from - AHEAD || t >= r.to + 3) continue;
+    const here = band ? railLight(r, t) : r.k(t);
     const first = Math.abs(Math.round(r.from * 7 + seed));
     r.parts.forEach((p, part) => {
-      const out = fade * smooth((t - (r.time(p.a) - AHEAD + 0.4)) / 0.5);
+      const out = band ? fade : fade * smooth((t - (r.time(p.a) - AHEAD + 0.4)) / 0.5);
       if (out <= 0.01) return;
       const lit = (k: number) => {
         const gone = (here - k) * r.length;
         return Math.min(1, (gone >= 0 ? 0.25 + 0.75 * Math.exp(-gone / 1.1) : Math.exp(gone / 0.22) * 0.9) * (0.5 + 0.5 * strength));
       };
-      rails.push({ rail: r, part, out, c: colors[(r.color ?? first + part) % colors.length], lit });
+      rails.push({ rail: r, part, out, ...(band && { dark: true }), c: colors[(r.color ?? first + part) % colors.length], lit });
     });
   }
 
@@ -905,11 +921,11 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const other = pair ? secondLook(look, pair) : null;
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
 }
 /** What hangs on the wall now, with the user's own photos. */
-function pictures(l: StepsLayout, clip: Clip, t: number, env: RenderEnv, cam: { y: number; view: number }): Art3[] {
-  return artAt(l, t, cam).map(({ photo, ...a }) => {
+function pictures(l: StepsLayout, clip: Clip, t: number, env: RenderEnv, cam: { y: number; view: number }, band: Band | undefined, zoom: number): Art3[] {
+  return artAt(l, t, cam, band, zoom).map(({ photo, ...a }) => {
     if (!photo) return a;
     const asset = env.assets[a.key];
     return { ...a, pic: (asset && (env.getFrame(clip, asset, 0) as Art3["pic"])) || null };
@@ -943,8 +959,9 @@ function panelAt(l: StepsLayout, look: BeatStepsLook, clip: Clip, t: number, env
     x: lerp(cam.x, 0, k),
     y: lerp(cam.y, e?.y ?? 0, k),
     z: lerp(WALL3 + 0.05, -0.32, k),
-    w: lerp(m.big.w, m.small.w, k),
-    h: lerp(m.big.h, m.small.h, k),
+    // (Further away it still covers the wall.)
+    w: lerp(m.big.w / Math.min(1, zoomOf(look)), m.small.w, k),
+    h: lerp(m.big.h / Math.min(1, zoomOf(look)), m.small.h, k),
   };
 }
 
@@ -1141,7 +1158,10 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   const { ctx, width: W, height: H } = target;
   const l = scene.layout;
   const seed = hashString(`${clip.gen?.seed ?? clip.id}-look`);
-  const cam = world && !l.place && asked.camera === "close" ? closeUp(l, t) : cameraAt(l, t);
+  const zoom = l.place ? 1 : zoomOf(asked);
+  const there = !!asked.there || zoom !== 1;
+  const far = world && !l.place && asked.camera === "close" ? closeUp(l, t, zoom) : cameraAt(l, t, zoom);
+  const cam = zoom > 1 ? along(l, t, far, W / H) : far;
   const seen = l.place ? frontView(cam.view) : view3(cam, asked.camera ?? "tilt", t - l.start, l.ending ? smooth((t - l.ending.from) / Math.max(0.6, l.ending.done - l.ending.from)) : 0);
   const level = scene.level(t);
   const power = clamp(asked.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5);
@@ -1206,7 +1226,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   if (picture) {
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(picture, 0, 0, W, H);
-    bloom(target, env, clamp(look.glow, 0, 1.5) * (l.place ? 0.45 : 1));
+    bloom(target, env, clamp(look.glow, 0, 1.5) * (l.place ? 0.45 : 1) * (zoom < 1 ? 0.4 + 0.6 * zoom : 1));
     // Darker towards the edges, so the eye stays with the ball.
     const v = ctx.createRadialGradient(W / 2, H * 0.44, H * 0.22, W / 2, H * 0.46, H * 0.68);
     v.addColorStop(0, "rgba(4,3,14,0)");
@@ -1232,8 +1252,10 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   /* The rails and the steps */
   ctx.globalCompositeOperation = "source-over";
   // A song that ends softly: the rail goes as the steps become the shape.
-  const rails = opening * closing * (e ? 1 - smooth((t - e.from) / 0.5) : 1);
-  if (rails > 0.01 && !picture) for (const r of l.rails) if (t > r.from - AHEAD && t < r.to + 3) drawRail(ctx, eye, r, t, l, level, colors, seed, rails);
+  // (What stands there already comes out of the dark with the wall.)
+  const coming = there ? 1 : opening;
+  const rails = coming * closing * (e ? 1 - smooth((t - e.from) / 0.5) : 1);
+  if (rails > 0.01 && !picture) for (const r of l.rails) if (there || (t > r.from - AHEAD && t < r.to + 3)) drawRail(ctx, eye, r, t, l, level, colors, seed, rails, there);
   const glowBy = clamp(look.glow, 0, 1.5);
   if (!l.place && (!e || t < e.from + 0.5)) {
     // Tiles stand close, above and below: each word is seen only around its own beat.
@@ -1242,7 +1264,8 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
       const s = l.steps[i];
       if (s.on != null || Math.abs(s.y - cam.y) > cam.view) continue;
       const since = t - s.at;
-      const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
+      const near = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
+      const out = there ? 1 : near;
       if (out <= 0) continue;
       if (since > BREAKS && s.strong && has("break")) {
         if (since < 1.3) shards(ctx, eye, s, since, colorOf(s), seed + i, much);
@@ -1250,7 +1273,8 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
       }
       if (picture) {
         const word = wordOn(l, i, t);
-        if (word) solidWords(ctx, eye, boardOf(look.step, s), { ...s, word }, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1) * (up ? smooth((since + 0.45) / 0.3) * (1 - smooth((since - 1.1) / 0.5)) : 1), cam);
+        // What hangs under a step comes with its beat; what is written on one stands there with it.
+        if (word) solidWords(ctx, eye, boardOf(look.step, s), { ...s, word }, colorOf(s), glowOf(l, i, t, glowBy), (!s.up && BOARDS.has(boardOf(look.step, s)) ? out : near) * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1) * (up ? smooth((since + 0.45) / 0.3) * (1 - smooth((since - 1.1) / 0.5)) : 1), cam);
         continue;
       }
       // Pieces of the last shape take over from here.
@@ -1259,13 +1283,13 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
       const dip = dipOf(last, t - last.at);
       // Without 3D a tube is a round plate there where the ball hits it.
       const off = s.round ? (s.h - STEP_H) / 2 : dip;
-      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -off, y: s.y + Math.cos(s.tilt) * off, len: s.len * out, h: s.round ? STEP_H : s.h, d: 1 * out, c: colorOf(s), lit: glowOf(l, i, t, glowBy), a: out * going * opening * closing, word: wordOn(l, i, t), tilt: s.tilt, pins: !l.mosaic, since, seed: seed + i }, glowBy);
+      drawBlock(ctx, eye, look.step, { x: s.x + Math.sin(s.tilt) * -off, y: s.y + Math.cos(s.tilt) * off, len: s.len * out, h: s.round ? STEP_H : s.h, d: 1 * out, c: colorOf(s), lit: glowOf(l, i, t, glowBy), a: out * going * coming * closing, word: wordOn(l, i, t), tilt: s.tilt, pins: !l.mosaic, since, seed: seed + i }, glowBy);
     }
   }
   if (panel && e) flatPanel(ctx, eye, panel, colors, closing);
   if (e && !picture) for (const b of endingBlocks(e, colors, t, closing, seed)) drawBlock(ctx, eye, look.step, b, glowBy);
 
-  if (!picture) for (const s of slabsAt(l, t, level, colors)) flatSlab(ctx, eye, s);
+  if (!picture) for (const s of slabsAt(l, t, level, colors)) flatSlab(ctx, eye, s, zoom < 1);
 
   /* Colour powder, behind the ball */
   if (has("powder")) for (const s of recent) if (s.p > 0.3) powder(ctx, eye, env.factory, s, t - s.at, colors, seed, power, much);
@@ -1338,7 +1362,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   }
   if (look.mood && look.mood !== "none") drawMood(ctx, eye, look.mood, cam, slowTime(l, t) - l.start, colors, seed, much);
   const dark = 1 - Math.min(opening, closing);
-  if (picture && dark > 0.003) {
+  if ((picture || (there && !l.place)) && dark > 0.003) {
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = css(BLACK, dark);
     ctx.fillRect(0, 0, W, H);
@@ -1467,11 +1491,12 @@ function flatPanel(ctx: Ctx, eye: Eye, p: Panel3, colors: Rgb[], a: number) {
 }
 
 /** The ground or the ceiling of a floor without 3D: two dark blocks with the hole between them. */
-function flatSlab(ctx: Ctx, eye: Eye, s: Slab3) {
+function flatSlab(ctx: Ctx, eye: Eye, s: Slab3, wide: boolean) {
+  const [high, far] = wide ? [16, 24] : [6, 9];
   const dir = s.up ? 1 : -1;
   const front = 0.6;
   ctx.globalCompositeOperation = "source-over";
-  for (const [a, b] of [[-9, s.x - s.gap], [s.x + s.gap, 9]]) {
+  for (const [a, b] of [[-far, s.x - s.gap], [s.x + s.gap, far]]) {
     const at = (x: number, y: number, z: number) => eye.px(x, s.y + y * dir, z);
     // The top of the ground; under a ceiling the camera doesn't see.
     if (!s.up) {
@@ -1479,7 +1504,7 @@ function flatSlab(ctx: Ctx, eye: Eye, s: Slab3) {
       ctx.fillStyle = "rgb(44,46,66)";
       ctx.fill();
     }
-    quad(ctx, [at(a, 0, front), at(b, 0, front), at(b, 6, front), at(a, 6, front)]);
+    quad(ctx, [at(a, 0, front), at(b, 0, front), at(b, high, front), at(a, high, front)]);
     ctx.fillStyle = "rgb(24,25,38)";
     ctx.fill();
     ctx.globalCompositeOperation = "lighter";
@@ -1537,7 +1562,8 @@ function sign(ctx: Ctx, eye: Eye, text: string, x: number, y: number, w: number,
 /** The number of this floor and of the next one, and what stands under the whole picture. */
 function signs(ctx: Ctx, eye: Eye, l: StepsLayout, look: BeatStepsLook, t: number, colors: Rgb[], level: number) {
   const floor = floorOf(look);
-  const half = eye.W / eye.unit / 2;
+  // (As wide as without zoom: they belong to the wall.)
+  const half = ((eye.W / eye.H) * cameraAt(l, t).view) / 2;
   if (floor) {
     const word = floor.word.trim();
     const name = (n: number) => `${word}${word ? " " : ""}${n}`;
@@ -1684,13 +1710,13 @@ function powder(ctx: Ctx, eye: Eye, factory: SurfaceFactory, s: Step, since: num
 }
 
 /** The rail the ball rolls down while nothing is played: two metal bars with rungs like a ladder, on pins. */
-function drawRail(ctx: Ctx, eye: Eye, r: StepsLayout["rails"][number], t: number, l: StepsLayout, level: number, colors: Rgb[], seed: number, alpha: number) {
-  const here = r.k(t);
+function drawRail(ctx: Ctx, eye: Eye, r: StepsLayout["rails"][number], t: number, l: StepsLayout, level: number, colors: Rgb[], seed: number, alpha: number, there: boolean) {
+  const here = there ? railLight(r, t) : r.k(t);
   const u = eye.unit;
   const first = Math.abs(Math.round(r.from * 7 + seed));
   r.parts.forEach((p, n) => {
     // Every piece comes out of the wall a little before the ball gets there.
-    const a = alpha * smooth((t - (r.time(p.a) - AHEAD + 0.4)) / 0.5);
+    const a = there ? alpha : alpha * smooth((t - (r.time(p.a) - AHEAD + 0.4)) / 0.5);
     if (a <= 0.01) return;
     const c = colors[(r.color ?? first + n) % colors.length];
     // The ball rolls on it: it lies under the ball's way, and outside of it in a bend.
