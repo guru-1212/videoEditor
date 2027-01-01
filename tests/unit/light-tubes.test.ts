@@ -76,8 +76,10 @@ describe("Light tubes: the way of the ball", () => {
     expect(rails.length).toBeLessThan(2);
     expect(layout("silent").rails.length).toBeGreaterThan(1);
   });
-  it("with two balls, and at the end, there are boards to land on", () => {
-    expect(layout("even", look({ pair: newPair() })).steps.some((s) => s.round)).toBe(false);
+  it("two balls fall on real tubes, and meet on a board; flat there are only boards", () => {
+    const { steps } = layout("even", look({ pair: newPair() }));
+    expect(steps.filter((s) => s.round).length).toBeGreaterThan(5);
+    expect(steps.filter((s) => s.round).every((s) => Math.sign(s.x) === (s.who ? 1 : -1))).toBe(true);
     expect(layout("even", look({ style: "glow" })).steps.some((s) => s.round)).toBe(false);
   });
 });

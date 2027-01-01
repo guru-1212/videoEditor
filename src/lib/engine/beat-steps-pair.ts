@@ -41,6 +41,9 @@ export function shareBeats(at: readonly { at: number; p: number }[], drop: numbe
   return { meet, who };
 }
 
+/** How wide a light tube is between two balls. */
+const TUBE2 = 0.5;
+
 export function layoutPair(input: LayoutInput): StepsLayout {
   const { start, end, look, ratio } = input;
   const seed = hashString(input.seed);
@@ -68,6 +71,10 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   const withEnd = heart.length > 0 && end - start > 5 && last >= 0;
   const hits = all.slice(0, last + 1);
   const { meet, who } = shareBeats(hits, input.drop, start);
+
+  /** Light tubes are deeper than boards: a smaller one, and more room below it. */
+  const tube = look.step === "tube" && look.style === "3d";
+  const deep = tube ? TUBE2 - STEP_H + 0.04 : 0;
 
   /* Each ball goes out and in, landing by landing, so that both are inside when they meet. */
   const lands: [number[], number[]] = [[], []];
@@ -126,12 +133,12 @@ export function layoutPair(input: LayoutInput): StepsLayout {
     });
     let y = i ? level - (both.length > 1 ? 0.92 * dropFor(h.at - hits[i - 1].at) : clamp(0.2 + 2.4 * (h.at - hits[i - 1].at), 0.44, 1.7)) : 0;
     // Under its last step there must be room for the ball.
-    for (const s of starts) if (s) y = Math.min(y, s.soft ? s.y - dropFor(LEAP) : s.y - r - 0.3);
+    for (const s of starts) if (s) y = Math.min(y, s.soft ? s.y - dropFor(LEAP) : s.y - r - 0.3 - deep);
     level = y;
     both.forEach((b, k) => {
       const x = xOf[b].get(i)!;
       const s = starts[k];
-      if (s) legs[b].push({ from: s.at, to: h.at, x0: s.x, y0: s.y, x1: x, y1: y, peak: s.soft ? 0.06 + 0.16 * h.p : Math.min(peakFor(h.at - s.at, h.p), Math.max(0.03, s.fell - 2 * r - 0.12)) });
+      if (s) legs[b].push({ from: s.at, to: h.at, x0: s.x, y0: s.y, x1: x, y1: y, peak: s.soft ? 0.06 + 0.16 * h.p : Math.min(peakFor(h.at - s.at, h.p), Math.max(0.03, s.fell - 2 * r - 0.12 - deep)) });
       else {
         const from = Math.min(start, h.at - 0.45);
         legs[b].push({ from, to: h.at, x0: x + sideOf(b) * 0.4, y0: y + (look.loop ? view * 0.62 + r : clamp((h.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
@@ -148,6 +155,13 @@ export function layoutPair(input: LayoutInput): StepsLayout {
     const met = i === meet;
     let len = met ? 2 * inner - 0.1 : lerp(0.7, 0.9, clamp((time - 0.1) / 0.2, 0, 1));
     const best = met ? { tilt: 0, x, y: y - STEP_H / 2 - r } : leanStep(legs[b], h.at, { x, y }, { len, height: STEP_H, r, half, word: false, most: i > meet && Math.abs(x) < inner + 0.01 ? 0.3 : 0.9 });
+    if (tube && !met) {
+      // (As it lies round, it only matters where the ball comes off: never over the middle.)
+      let tilt = best.tilt;
+      const under = r + TUBE2 / 2;
+      while (Math.abs(tilt) > 0.02 && sideOf(b) * (x + Math.sin(tilt) * under) < TUBE2 / 2 + 0.02) tilt *= 0.8;
+      return { ...h, word: undefined, tilt, x: x + Math.sin(tilt) * under, y: y - Math.cos(tilt) * under, len: TUBE2, h: TUBE2, color: b, strong: h.p >= 0.78, who: b, round: true };
+    }
     // Neither reaches over to the other side.
     const over = sideOf(b) * best.x - (Math.cos(best.tilt) * len) / 2;
     if (over < 0.02 && !met) len = Math.max(0.6, len + 2 * Math.min(0, over - 0.02));

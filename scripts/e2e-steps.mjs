@@ -280,9 +280,12 @@ try {
   await choose("end-heart");
   await d.getByRole("button", { name: "Flat glow" }).or(d.getByRole("radio", { name: "Flat glow" })).first().tap();
   await tab("Steps");
-  ok(!(await d.locator('[data-steps-choice="step-guitar"]').count()) && (await d.locator('[data-steps-choice="step-glass"][aria-checked=true]').count()) === 1, "Flat glow shows only what it can draw");
+  ok((await d.locator('[data-steps-choice^="step-"]').count()) === 17 && (await d.locator('[data-steps-choice="step-glass"][aria-checked=true]').count()) === 1, "Flat glow lists every step too");
   await pictures();
   await shot("6-glow");
+  await choose("step-guitar");
+  p = await saved();
+  ok(p.steps.look.style === "3d" && p.steps.look.step === "guitar", "a step that needs 3D switches to real 3D");
   await d.getByRole("button", { name: "Real 3D" }).or(d.getByRole("radio", { name: "Real 3D" })).first().tap();
   for (let i = 0; i < 5; i++) {
     await d.locator("[data-steps-surprise]").tap();
@@ -391,12 +394,24 @@ try {
   let now = (await saved()).steps.look;
   ok(now.step === "tile" && now.way === "updown" && now.ball === "cricket" && now.wall === "smooth" && !now.art?.on, "the look has its tiles, its way, the cricket ball and the plain wall");
   await tab("Steps");
-  await choose("step-glass");
+  const kinds = await d.locator('[data-steps-choice^="step-"]').evaluateAll((l) => l.map((x) => x.dataset.stepsChoice));
+  ok(["step-tile", "step-plate", "step-tube", "step-calm"].every((k) => kinds.includes(k)) && kinds.length === 17, `all ${kinds.length} steps are in the list`);
+  const lost = [];
+  for (const k of kinds) {
+    await choose(k);
+    await page.waitForTimeout(250);
+    now = (await saved()).steps.look;
+    if (now.way !== "updown" || now.step !== (k === "step-calm" ? "tube" : k.slice(5)) || (await d.locator(`[data-steps-choice="${k}"][aria-checked=true]`).count()) !== 1) lost.push(k);
+    if (["step-plate", "step-tube", "step-drum"].includes(k)) await shot(`13-up-${k}`);
+  }
+  ok(!lost.length, `the ball keeps going up and down with each of them ${lost.join(" ")}`);
+  await d.locator("[data-steps-tab=steps]").getByText("Side to side", { exact: true }).tap();
   now = (await saved()).steps.look;
-  ok(now.way === "mix" && now.camera === "tilt" && now.rail === "ladder", "other steps go back to the usual way, camera and rail");
-  await choose("step-tile");
+  ok(now.way === "zigzag" && now.camera === "tilt" && now.rail === "ladder", "another way brings back the usual camera and rail");
+  await d.locator("[data-steps-tab=steps]").getByText("Up & down", { exact: true }).tap();
+  await choose("look-chrome");
   now = (await saved()).steps.look;
-  ok(now.way === "updown" && now.camera === "high" && now.rail === "curve", "and the tiles bring theirs back");
+  ok(now.way === "updown" && now.step === "chrome", "chosen by hand, up and down stays with another ready look");
   await choose("look-updown");
   await tab("End");
   await choose("end-heart");

@@ -4,7 +4,7 @@
  * After changing how something looks: `node scripts/steps-tiles.mjs`.
  */
 import { ART_SETS, DRAWN_SETS, newArt } from "@/lib/engine/beat-steps-art";
-import { GLOW_LOOKS, newSteps, STEP_LOOKS } from "@/lib/engine/beat-steps";
+import { GLOW_LOOKS, newSteps, STEP_COLORS, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
@@ -69,6 +69,8 @@ export const KINDS: Choice<StepsKind>[] = [
   { id: "laser", name: "Laser lines" },
   { id: "crystal", name: "Crystals" },
 ];
+/** The list of steps as it is shown: the tubes in their calm colours are one of it. */
+export const STEP_LIST: Choice<StepsKind | "calm">[] = KINDS.flatMap((k): Choice<StepsKind | "calm">[] => (k.id === "tube" ? [k, { id: "calm", name: "Calm tubes", solid: true }] : [k]));
 export const HITS: Choice<StepsHitFx>[] = [
   { id: "light", name: "Light on the wall" },
   { id: "sparks", name: "Sparks" },
@@ -149,6 +151,10 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
       return solid ? make({ ...look, trail: 0, ballSize: 1.5, ballGlow: 0.6, camera: "front" }, HIT + 0.3, 0.46, 0.22, 0.68) : make(look, HIT + 0.17, 0.42, 0.265, 0.56);
     }
     case "step":
+      if (what === "calm") {
+        const shot = shotOf(style, "step-tube");
+        return { ...shot, look: { ...shot.look, colors: STEP_COLORS.find((c) => c.id === "calm")!.colors } };
+      }
       return make({ step: what as StepsKind, hits: ["light"], words: what === "glass" && !solid, ...(solid && (what === "neon" || what === "laser" || what === "disc") && { bright: 0.35 }), ...(solid && { trail: 0.4, ballGlow: 0.5, ...(what === "tile" ? { way: "updown", camera: "high", rail: "curve" } : what === "plate" ? { camera: "deep", rail: "curve", wall: "smooth", bright: 0.3, ballGlow: 0.28 } : what === "tube" ? { camera: "wide", rail: "pins", bright: 0.36 } : what !== "band" && { camera: "close" }) }) }, HIT + (solid ? 0.42 : 0.12), solid ? 0.94 : 0.94, solid ? 0.47 : 0.4, solid ? 1 : undefined);
     case "hit":
       return make({ hits: [what as StepsHitFx], ...(solid && { bright: 0.4 }) }, HIT + ({ light: 0.05, lightning: 0.06, powder: 0.3, notes: 0.32 }[what] ?? 0.16), 0.94, 0.36);
@@ -186,7 +192,7 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
 export const TILES: string[] = [
   ...STEP_LOOKS.map((l) => `look-${l.id}`),
   ...BALLS.map((b) => `ball-${b.id}`),
-  ...KINDS.map((b) => `step-${b.id}`),
+  ...STEP_LIST.map((b) => `step-${b.id}`),
   ...HITS.map((b) => `hit-${b.id}`),
   ...WALLS.map((b) => `wall-${b.id}`),
   ...RAILS.map((b) => `rail-${b.id}`),

@@ -13,6 +13,7 @@ import { dot3, flatLook, frontView, steps3D, view3, WALL3, type Art3, type Block
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
 import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { TILE_H } from "./beat-steps-throw";
 import { cropTo, floorOf, hiddenOf, pairOf, piecesAt, placeOf, secondLook, stepColors } from "./beat-steps-story";
 import { placesIn } from "./beat-steps-place";
 import { resetCtx, sideSurface, type Ctx, type Surface, type SurfaceFactory } from "./canvas";
@@ -764,7 +765,8 @@ function glowOf(l: StepsLayout, i: number, t: number, strength: number): number 
   return Math.min(1, lit * (0.55 + 0.45 * strength));
 }
 /** Where the ball needs something flat (two balls, the shape at the end, the edge it hangs on) there is glass instead of a tube. */
-const boardOf = (kind: StepsKind, s?: Step): StepsKind => ((kind === "tube" || kind === "plate") && !s?.round ? "glass" : kind);
+// (Curved plates are wide enough for two balls as well.)
+const boardOf = (kind: StepsKind, s?: Step): StepsKind => ((kind === "tube" || (kind === "plate" && s?.who == null)) && !s?.round ? "glass" : kind);
 /** How much of the big light of the drop is seen: all of it at full strength, less when the hits are set softer. */
 const soften = (look: BeatStepsLook, power: number) => (look.soft ? Math.min(1, 0.35 + 0.65 * power) : 1);
 /** It gives way under the ball and swings back. */
@@ -811,7 +813,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const colorOf = (s: { color: number }) => colors[s.color % colors.length];
   const blocks: Block3[] = [];
   const tile = look.step === "tile" ? tileTones(look) : null;
-  const ahead = aheadOf(look.step);
+  const ahead = goesUp(look) ? 6 : aheadOf(look.step);
   if (!l.place && (!e || t < e.from + 0.5))
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
@@ -822,9 +824,12 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1;
       const last = felt(l, i, t);
       const dip = dipOf(last, t - last.at);
-      blocks.push({ kind: boardOf(look.step, s), out, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: tile ? s.len : 1, tilt: s.tilt, c: colorOf(s), ...(tile && { dark: tile.dark[(i * 7 + (i >> 2)) % tile.dark.length], shine: tile.shine, metal: tile.metal }), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !!wordOn(l, i, t) && BOARDS.has(boardOf(look.step, s)), small: false, n: i });
+      blocks.push({ kind: boardOf(look.step, s), out, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: tile || s.up ? s.len : 1, tilt: s.tilt, ...(s.up && { up: true }), c: colorOf(s), ...(tile && { dark: tile.dark[(i * 7 + (i >> 2)) % tile.dark.length], shine: tile.shine, metal: tile.metal }), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !s.up && !!wordOn(l, i, t) && BOARDS.has(boardOf(look.step, s)), small: false, n: i });
     }
-  if (e) endingBlocks(e, colors, t, 1, seed).forEach((b, n) => blocks.push({ kind: look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step), x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
+  // (Out of the compact steps of "up and down" the pieces start just as small.)
+  const piece = look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step);
+  const first = goesUp(look) ? { h: piece === "drum" || piece === "crystal" ? 0.21 : TILE_H, d: 0.68 } : undefined;
+  if (e) endingBlocks(e, colors, t, 1, seed, first).forEach((b, n) => blocks.push({ kind: piece, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
 
   const rails: Rail3[] = [];
   const fade = e ? 1 - smooth((t - e.from) / 0.5) : 1;
@@ -850,7 +855,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
     // Two lights next to each other when they meet: the faces must stay visible.
     const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p) * power * (l.legs2 ? (s.at === l.drop ? 0.4 : 0.7) : 1);
     // (A tube lights the wall it comes out of.)
-    if (q > 0.01) lights.push(s.tile ? { x: s.x - Math.sin(s.tilt) * 0.8, y: s.y + Math.cos(s.tilt) * 0.8, z: -0.5, c: tile?.shine ?? colorOf(s), power: 0.2 * q, reach: 5 } : s.round ? { x: s.x, y: s.y - 0.45, z: -0.75, c: colorOf(s), power: 0.4 * q, reach: 5 } : { x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
+    if (q > 0.01) lights.push(s.tile ? { x: s.x - Math.sin(s.tilt) * 0.8, y: s.y + Math.cos(s.tilt) * 0.8, z: -0.5, c: tile?.shine ?? colorOf(s), power: 0.2 * q, reach: 5 } : s.round ? { x: s.x, y: s.y - 0.45, z: -0.75, c: colorOf(s), power: 0.4 * q, reach: 5 } : s.up ? { x: s.x - Math.sin(s.tilt) * 0.75, y: s.y + Math.cos(s.tilt) * 0.75, z: 0, c: mix(colorOf(s), WHITE, 0.12), power: 0.55 * q, reach: 6 } : { x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
   }
   if (e) for (const b of e.beats) if (t >= b.at && t - b.at < 1.5) lights.push({ x: 0, y: e.y - (l.legs2 ? 2 : 0), z: 1, c: l.legs2 ? mix(colors[0], colors[1], 0.5) : colors[0], power: (l.legs2 ? 0.5 : 1.2) * Math.exp(-(t - b.at) * 3.4) * (0.4 + 0.6 * b.p) * power, reach: 11 });
   const sinceDrop = look.burst && l.drop != null && t >= l.drop ? t - l.drop : -1;
@@ -960,7 +965,7 @@ const COLOURED = new Set<BeatStepsLook["wall"]>(["color", "hearts", "grid"]);
 /** The song's words on a step of the 3D scene, or hanging under one without a front. */
 function solidWords(ctx: Ctx, base: Eye, kind: StepsKind, s: Step, c: Rgb, lit: number, a: number, cam: { x: number }) {
   if (a < 0.02) return;
-  if (s.round) {
+  if (s.round && !s.up) {
     // Under the open end of the tube, and inside the picture.
     const [wide, high, z] = [1.55, lines(s.word!).length > 1 ? WORD_H * 1.35 : WORD_H, 1.3];
     const room = Math.max(0, base.W / base.unit / 2 / 1.16 - wide / 2 - 0.06);
@@ -970,8 +975,8 @@ function solidWords(ctx: Ctx, base: Eye, kind: StepsKind, s: Step, c: Rgb, lit: 
     stepWords(ctx, [at(-1, top), at(1, top), at(1, top - high), at(-1, top - high)], s.word!, 0.45 + 0.55 * lit, a, mix(c, WHITE, 0.6 + 0.4 * lit), c);
     return;
   }
-  if (s.tile) {
-    // Upright on the side the ball doesn't come from: a tile can face down.
+  if (s.tile || s.up) {
+    // Upright on the side the ball doesn't come from: it can face down.
     const high = lines(s.word!).length > 1 ? WORD_H * 1.35 : WORD_H;
     const top = Math.cos(s.tilt) < 0 ? s.y + 0.5 + high : s.y - 0.5;
     const at = (k: number, y: number) => base.px(s.x + k * 0.75, y, 0.5);
@@ -1913,7 +1918,7 @@ function drawBall(target: Surface, scene: StepsScene, look: BeatStepsLook & obje
 }
 
 /** All the steps fly together into the shape, which then lights up on every beat. */
-function endingBlocks(e: Ending, colors: Rgb[], t: number, closing: number, seed: number): Block[] {
+function endingBlocks(e: Ending, colors: Rgb[], t: number, closing: number, seed: number, first = { h: 0.24, d: 1 }): Block[] {
   const fly = (e.done - e.from) * 0.5;
   const beat = (k: number) => {
     let v = 0;
@@ -1938,6 +1943,6 @@ function endingBlocks(e: Ending, colors: Rgb[], t: number, closing: number, seed
     // It comes to its place with a flash.
     const land = t - p.go - fly;
     const lit = clamp((p.own ? 0.5 : 0.3) * k + (land >= 0 ? 0.6 * Math.exp(-land * 4) : 0) + 0.75 * beat(p.k), 0, 1);
-    return { x: lerp(p.sx, p.x, k) + side, y: lerp(p.sy, p.y, k) + Math.sin(k * Math.PI) * 0.5, len: lerp(p.slen, p.len, k), h: lerp(0.24, p.h, k), d: lerp(1, 0.42, Math.min(1, k * 1.6)), c, lit, a: closing, since: -1, seed: seed + i };
+    return { x: lerp(p.sx, p.x, k) + side, y: lerp(p.sy, p.y, k) + Math.sin(k * Math.PI) * 0.5, len: lerp(p.slen, p.len, k), h: lerp(first.h, p.h, k), d: lerp(first.d, 0.42, Math.min(1, k * 1.6)), c, lit, a: closing, since: -1, seed: seed + i };
   });
 }

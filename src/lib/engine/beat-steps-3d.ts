@@ -40,6 +40,8 @@ export interface Block3 {
   words: boolean;
   /** A piece of the shape at the end. */
   small: boolean;
+  /** Struck from any side: everything of it stays within its size. */
+  up?: boolean;
   /** The how-many-th step it is. */
   n: number;
   /** 0..1: how far it has come out of the wall. */
@@ -202,6 +204,8 @@ export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], f
 
 const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl", cricket: "swirl" };
 const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc", plate: "disc", tile: "glass" };
+/** Steps that exist only in 3D. */
+export const ONLY_3D = (kind: StepsKind) => kind in FLAT_STEP;
 /** The flat picture of something that exists only in 3D. */
 export function flatLook(look: BeatStepsLook): BeatStepsLook {
   const wall = look.wall === "curtain" || look.wall === "wood" || look.wall === "hearts" ? "color" : look.wall === "grid" || look.wall === "smooth" ? "plain" : look.wall;

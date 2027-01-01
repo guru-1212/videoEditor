@@ -9,14 +9,15 @@
 import { encodeLevels } from "./ai-talk";
 import { DRAWN_SETS, newArt } from "./beat-steps-art";
 import { BALL_COLORS } from "./beat-steps-ball";
-import { endingTime, QUIET } from "./beat-steps-path";
+import { ONLY_3D } from "./beat-steps-3d";
+import { endingTime, goesUp, QUIET } from "./beat-steps-path";
 import { STEPS_SEED } from "./beat-steps-scene";
 import { beatDb } from "./beat-recipe";
 import { validCut } from "./cuts";
 import { chooseSongWindow, type GenerateOptions, type GenerateResult } from "./generator";
 import { makeClip, meanEnergy, syntheticBeats, TRACK_IDS } from "./project";
 import { BASE_TEXT } from "./text-templates";
-import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit, type StepsWay } from "./types";
+import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit, type StepsCamera, type StepsKind, type StepsRail, type StepsWay } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -125,9 +126,42 @@ export const GLOW_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
 
 export const looksOf = (style: BeatStepsLook["style"]) => (style === "3d" ? STEP_LOOKS : GLOW_LOOKS);
 
-/** The way the user has chosen for the ball, also while "up and down" takes its place. */
-export const ownWay = (l: BeatStepsLook): StepsWay => (l.way === "updown" ? l.wayWas : l.way) ?? "mix";
-export const upDown = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ way: "updown", wayWas: ownWay(l) });
+/** The way the user has chosen for the ball, also while a ready look's "up and down" takes its place. */
+export const ownWay = (l: BeatStepsLook): StepsWay => (l.way === "updown" ? (l.wayWas ?? "updown") : l.way) ?? "mix";
+/** As a ready look brings it: the next look takes it away again. */
+const upDown = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ way: "updown", wayWas: ownWay(l) });
+
+/** The camera and the rail every kind of step is seen best with. */
+export const viewOf = (step: StepsKind, up: boolean): { camera: StepsCamera; rail: StepsRail } =>
+  step === "tube" ? { camera: "wide", rail: up ? "curve" : "pins" } : step === "plate" ? { camera: "deep", rail: "curve" } : up ? { camera: "high", rail: "curve" } : { camera: "tilt", rail: "ladder" };
+/** Whether the ball goes up and down here as soon as it is drawn in 3D. */
+const ups = (l: BeatStepsLook) => goesUp({ ...l, style: "3d" });
+/**
+ * After another step, another way, or an idea (two balls, tower…) switched on or off: the camera and the rail that suit it.
+ * What the user has set differently stays; only tubes and plates always get theirs, they stand too deep for the others.
+ */
+export function fitView(was: BeatStepsLook, now: BeatStepsLook): Partial<BeatStepsLook> {
+  if (was.step === now.step && ups(was) === ups(now)) return {};
+  // (Until 1.0.72 small tiles had theirs whichever way the ball went.)
+  const usual = [viewOf(was.step, ups(was)), ...(was.step === "tile" ? [viewOf("tile", true)] : [])];
+  const to = viewOf(now.step, ups(now));
+  const must = was.step !== now.step && (now.step === "tube" || now.step === "plate");
+  const fits = (key: "camera" | "rail", none: string) => (now[key] ?? none) === (was[key] ?? none) && (must || usual.some((v) => v[key] === (was[key] ?? none)));
+  return { ...(fits("camera", "tilt") && { camera: to.camera }), ...(fits("rail", "ladder") && { rail: to.rail }) };
+}
+const withView = (l: BeatStepsLook, patch: Partial<BeatStepsLook>): Partial<BeatStepsLook> => ({ ...patch, ...fitView(l, { ...l, ...patch }) });
+/** Another kind of step: the ball's way stays, up and down too. What exists only in 3D switches over. */
+export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }) });
+/** Light tubes in the calm colours are a choice of their own. */
+export const calmTubes = (l: BeatStepsLook) => l.step === "tube" && l.colors.join() === tones("calm").join();
+export function withTubes(l: BeatStepsLook, calm: boolean): Partial<BeatStepsLook> {
+  const isCalm = l.colors.join() === tones("calm").join();
+  return { ...withStep(l, "tube"), ...(calm !== isCalm && { colors: [...tones(calm ? "calm" : "play")], ...(l.tile && { tile: null }) }) };
+}
+/** Another way of the ball, chosen by the user: every ready look keeps it. */
+export const withWay = (l: BeatStepsLook, way: StepsWay) => withView(l, { way, wayWas: undefined, ...(way === "updown" && { style: "3d" }) });
+/** With the user's own "up and down" a look is seen the way that suits it. */
+const seenUp = (l: BeatStepsLook): BeatStepsLook => (ups(l) ? { ...l, ...viewOf(l.step, true) } : l);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
 const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place });
@@ -141,7 +175,7 @@ const firstOfTwo = (l: BeatStepsLook): Partial<BeatStepsLook> => (l.pair?.on && 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) };
+  const next = seenUp({ ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) });
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
@@ -174,18 +208,19 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
     const plain = room.wall === "plain" || room.wall === "color";
     // Up and down between small tiles, or between curved plates, in front of one smooth colour.
     if (plain && pick() > 0.6) {
-      const up = pick() > 0.35;
-      return { ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], ballGlow: 0.25, trail: 0.1, step: up ? "tile" : "plate", ...(up && upDown(look)), rail: "curve", camera: up ? "high" : "deep", colors: set, hits: ["light"], wall: "smooth", wallColor: one(ROOMS[0].colors), dropColor: set[0], bright: 0.38, mood: "none", ending, ...bare(look), ...firstOfTwo(look) };
+      const up = pick() > 0.35 || kept.way === "updown";
+      const step = up ? one(["tile", "tile", "glass", "chrome", "rainbow", "wood", "drum", "piano", "disc", "tube"] as const) : "plate";
+      return { ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], ballGlow: 0.25, trail: 0.1, step, ...(up && upDown(look)), ...viewOf(step, up), colors: set, hits: ["light"], wall: "smooth", wallColor: one(ROOMS[0].colors), dropColor: set[0], bright: 0.38, mood: "none", ending, ...bare(look), ...firstOfTwo(look) };
     }
     if (plain && pick() > 0.5)
-      return { ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], step: "tube", rail: "pins", camera: "wide", colors: set, hits: ["light"], wall: room.wall, wallColor: one(room.colors), dropColor: set[0], bright: 0.36, mood: "none", ending, ...artFor(look, look.hidden?.on && look.hidden.photo ? null : newArt(one(DRAWN_SETS))), ...firstOfTwo(look) };
+      return seenUp({ ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], step: "tube", rail: "pins", camera: "wide", colors: set, hits: ["light"], wall: room.wall, wallColor: one(room.colors), dropColor: set[0], bright: 0.36, mood: "none", ending, ...artFor(look, look.hidden?.on && look.hidden.photo ? null : newArt(one(DRAWN_SETS))), ...firstOfTwo(look) });
     // Things you strike belong to a wall of a room, lines of light to a dark one.
     const step = one(
       room.wall === "grid" || room.wall === "sky"
         ? (["neon", "glass", "chrome", "laser", "crystal", "rainbow", "disc"] as const)
         : (["chrome", "rainbow", "band", "piano", "drum", "guitar", "bars", "wood", "glass", "crystal"] as const),
     );
-    return {
+    return seenUp({
       ...BASE,
       ...kept,
       ball,
@@ -204,12 +239,12 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
       ending,
       ...art,
       ...firstOfTwo(look),
-    };
+    });
   }
   const ball = one(["swirl", "lightning", "fire", "ice", "disco"] as const);
   const second = one(["sparks", "waves", "break", "lightning", "powder"] as const);
   const wall = one(["plain", "plain", "brick", "color", "sky"] as const);
-  return {
+  return seenUp({
     ...BASE,
     ...FLAT,
     ...kept,
@@ -224,7 +259,7 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
     ending,
     ...artFor(look, null),
     ...firstOfTwo(look),
-  };
+  });
 }
 
 /** What the very first reel starts with. */

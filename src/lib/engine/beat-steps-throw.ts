@@ -1,6 +1,7 @@
 /**
- * The "Up & down" way of a "Beat Steps" reel: the ball strikes a tile, flies up against the underside of
+ * The "Up & down" way of a "Beat Steps" reel: the ball strikes a step, flies up against the underside of
  * one above it, comes down on the next, and goes off the side of a third. Every strike is on its beat.
+ * ("Tile" here means any step: all that counts is its shape, see Solid.)
  *
  * Between two beats it flies freely under ONE gravity for the whole reel, so nothing looks pulled along.
  * Where it must be at the next beat decides how it leaves this one, and a tile stands the way a mirror
@@ -36,8 +37,18 @@ const AIR = 0.05;
 /** The rods of a rail need this much more room than the ball. */
 const ROD = 0.13;
 
+/** The room a step takes for the ball: a plate this thick, or something round (then it is as thick as it is wide). */
+export interface Solid {
+  h: number;
+  round?: boolean;
+  /** Longer than a small tile: times as long. */
+  wide?: number;
+}
+/** How wide a light tube is at most between tiles. */
+export const TUBE = 0.56;
+
 /** A tile: its middle, the way its struck face looks (nx, ny), and its side. */
-export interface Tile {
+export interface Tile extends Solid {
   x: number;
   y: number;
   nx: number;
@@ -68,6 +79,8 @@ export interface ThrowInput {
   /** Half the width of the picture, and the ball's radius. */
   half: number;
   r: number;
+  /** The shape of each step. */
+  solid(i: number): Solid;
   /** The way to the first hit. */
   come: Leg[];
   /** How the ball leaves the last tile, as far as it is known. */
@@ -128,17 +141,19 @@ interface State {
 export const faceOf = (ny: number): 1 | 0 | -1 => (ny < -0.5 ? -1 : ny > 0.5 ? 1 : 0);
 
 /** The tile that turns a ball coming with (ax, ay) so that it leaves with (bx, by). `x`, `y`: the ball's middle. */
-export function mirrorTile(x: number, y: number, ax: number, ay: number, bx: number, by: number, r: number, len: number): Tile {
+export function mirrorTile(x: number, y: number, ax: number, ay: number, bx: number, by: number, r: number, len: number, s: Solid): Tile {
   const l = Math.hypot(bx - ax, by - ay) || 1;
   const [nx, ny] = [(bx - ax) / l, (by - ay) / l];
-  return { x: x - nx * (r + TILE_H / 2), y: y - ny * (r + TILE_H / 2), nx, ny, len };
+  const h = s.round ? len : s.h;
+  return { x: x - nx * (r + h / 2), y: y - ny * (r + h / 2), nx, ny, len, h, ...(s.round && { round: true }) };
 }
 
 /** How far a point is from a tile (less than 0 = inside). */
 export function tileGap(k: Tile, x: number, y: number): number {
   const [dx, dy] = [x - k.x, y - k.y];
+  if (k.round) return Math.sqrt(dx * dx + dy * dy) - k.len / 2;
   const a = Math.abs(dx * k.ny - dy * k.nx) - k.len / 2;
-  const b = Math.abs(dx * k.nx + dy * k.ny) - TILE_H / 2;
+  const b = Math.abs(dx * k.nx + dy * k.ny) - k.h / 2;
   return a > 0 && b > 0 ? Math.sqrt(a * a + b * b) : Math.max(a, b);
 }
 
@@ -181,7 +196,7 @@ const kept = new Map<string, Throw>();
 export function throwBall(o: ThrowInput): Throw {
   const last = o.come[o.come.length - 1];
   const out = o.leave(1);
-  const key = [o.seed, o.half, o.r, last?.x0, last?.y0, last?.x1, last?.y1, last?.from, out.vx, out.vy, ...o.at].join();
+  const key = [o.seed, o.half, o.r, last?.x0, last?.y0, last?.x1, last?.y1, last?.from, out.vx, out.vy, ...o.at.map((t, i) => `${t}/${o.solid(i).round ? "o" : o.solid(i).h}/${o.solid(i).wide ?? 1}`)].join();
   let made = kept.get(key);
   if (!made) {
     // (Sliders for light and colour change nothing here: no need to work it out again.)
@@ -204,7 +219,7 @@ export function throwBall(o: ThrowInput): Throw {
   return made!;
 }
 
-function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
+function work({ at, seed, half, r, solid, come, leave }: ThrowInput): Throw {
   const count = at.length;
   if (!count) return { tiles: [], spots: [], legs: [], rails: [], r, boxed: 0, deep: 0 };
   const G = gravityOf(at);
@@ -217,7 +232,7 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
     return [f.x + f.vx * s, f.y + f.vy * s - (G * s * s) / 2];
   };
   const gap = (i: number) => (i >= 0 && i + 1 < count ? at[i + 1] - at[i] : 9);
-  const size = at.map((_, i) => lerp(TILE_MIN, TILE, clamp((Math.min(gap(i - 1), gap(i)) - 0.14) / 0.16, 0, 1)));
+  const size = at.map((_, i) => lerp(TILE_MIN, TILE, clamp((Math.min(gap(i - 1), gap(i)) - 0.14) / 0.16, 0, 1)) * (solid(i).round ? TUBE / TILE : (solid(i).wide ?? 1)));
 
   // How far down it should be at each hit: further in fast parts, where many tiles need room.
   const line = [0];
@@ -298,9 +313,9 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
     return bad;
   };
   /** The next tile will stand about where the ball is flying to: is there still room for it? */
-  const crowded = (c: State): number => {
+  const crowded = (c: State, next: Solid): number => {
     const v = Math.hypot(c.vx, c.vy) || 1;
-    const k = mirrorTile(c.x, c.y, c.vx / v, c.vy / v, 0, 0, r, TILE_MIN);
+    const k = mirrorTile(c.x, c.y, c.vx / v, c.vy / v, 0, 0, r, TILE_MIN, next);
     let bad = through(k, c.pts, -5);
     for (let q: State | null = c; q; q = q.prev) {
       if (q !== c && near(k, q)) bad += through(k, q.pts, 0);
@@ -321,9 +336,9 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
   };
 
   /** The tile for leaving with (vx, vy), and how good that looks; null when the ball would only brush it. */
-  const turned = (s: State, vx: number, vy: number, len: number): { tile: Tile; cost: number } | null => {
+  const turned = (s: State, vx: number, vy: number, i: number): { tile: Tile; cost: number } | null => {
     if (Math.hypot(vx - s.vx, vy - s.vy) < 0.6) return null;
-    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, vx, vy, r, len);
+    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, vx, vy, r, size[i], solid(i));
     const [a, b] = [Math.hypot(s.vx, s.vy) || 1e-3, Math.hypot(vx, vy) || 1e-3];
     const into = -(tile.nx * s.vx + tile.ny * s.vy) / a;
     const away = (tile.nx * vx + tile.ny * vy) / b;
@@ -401,7 +416,7 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
     for (const s of list) {
       const kids: State[] = [];
       const take = (flies: Fly[], arcs: Arc[]) => {
-        const m = turned(s, flies[0].vx, flies[0].vy, size[i]);
+        const m = turned(s, flies[0].vx, flies[0].vy, i);
         if (!m) return;
         const f = flies[flies.length - 1];
         const [x, y] = place(f, f.to);
@@ -450,7 +465,7 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
         bounds(c);
         const bad = clash(s, c.tile!, c);
         c.bad += bad;
-        c.score -= 60 * bad + (bad > 0.015 ? 4 : 0) + 7 * crowded(c);
+        c.score -= 60 * bad + (bad > 0.015 ? 4 : 0) + 7 * crowded(c, solid(i + 1));
         seen.push(c);
         if ((bad < 0.01 && ++free >= 3) || (few && seen.length >= 8)) break;
       }
@@ -462,7 +477,7 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
       const s = list[0];
       const f: Fly = { from: at[i], to: at[i + 1], x: s.x, y: s.y, vx: -clamp(s.vx, -2, 2) * 0.6 || 0.5, vy: s.vy > 0 ? -2 : 3 };
       const [x, y] = place(f, f.to);
-      const tile = mirrorTile(s.x, s.y, s.vx, s.vy, f.vx, f.vy, r, size[i]);
+      const tile = mirrorTile(s.x, s.y, s.vx, s.vy, f.vx, f.vy, r, size[i], solid(i));
       const c: State = { x, y, vx: f.vx, vy: f.vy - G * T, score: s.score - 50, bad: s.bad + 1, kind: faceOf(tile.ny), wait: s.wait + 1, prev: s, tile, flies: [f], arcs: [], pts: trace([f], []), top: 0, low: 0, left: 0, right: 0 };
       bounds(c);
       next.push(c);
@@ -505,7 +520,7 @@ function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
   };
   for (const s of list) {
     const v = leave(s.x);
-    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, v.vx, v.vy, r, size[count - 1]);
+    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, v.vx, v.vy, r, size[count - 1], solid(count - 1));
     const box = boxed(s);
     const score = s.score - 60 * clash(s, tile, { pts: [s.x, s.y, 0], top: s.y, low: s.y, left: s.x, right: s.x }) - (s.vy > 0 ? 20 : 0) - 30 * box;
     if (!best || score > best.score) best = { s, tile, score, box };

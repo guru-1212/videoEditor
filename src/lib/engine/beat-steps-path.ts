@@ -11,9 +11,9 @@
 import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
-import { mirrorTile, throwBall, type Tile, TILE_H, tileGap } from "./beat-steps-throw";
+import { mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
 import { hashString } from "./random";
-import type { BeatStepsLook, StepHit } from "./types";
+import type { BeatStepsLook, StepHit, StepsKind } from "./types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -71,8 +71,10 @@ export interface Step extends StepHit {
   who?: 0 | 1;
   /** A tube or a curved plate: (x, y) is its middle, and `tilt` only says from where the ball hits it. */
   round?: boolean;
-  /** A small square tile: it can face any way, also down, and stays lit. */
+  /** A small square tile: it stays lit. */
   tile?: boolean;
+  /** Struck from any side, also from below: small, and it can face any way. */
+  up?: boolean;
 }
 
 /** One stretch of the way, from one landing to the next. */
@@ -292,8 +294,16 @@ function through(from: number, to: number, x0: number, y0: number, hole: Slab, p
   return { from, to, x0, y0, x1: x0 + (hole.x - x0) / s, y1, peak };
 }
 
-/** The ball also goes up: from tile to tile. (A tower and a near fall need steps it can lie on.) */
-export const goesUp = (look: BeatStepsLook) => look.style === "3d" && look.step === "tile" && look.way === "updown" && !look.almost && !look.floor?.on && !look.pair?.on && !look.place?.on;
+/** The ball also goes up, against any kind of step. (A tower and a near fall need steps it can lie on.) */
+export const goesUp = (look: BeatStepsLook) => look.style === "3d" && look.way === "updown" && !look.almost && !look.floor?.on && !look.pair?.on && !look.place?.on;
+
+/** Which instrument the how-many-th step of a "band" is. */
+export const bandKind = (n: number): StepsKind => (["drum", "piano", "guitar", "bars", "disc"] as const)[n % 5];
+/** How much room a step takes when it is struck from every side. */
+function solidOf(kind: StepsKind, i: number): Solid {
+  const one = kind === "band" ? bandKind(i) : kind;
+  return one === "tube" ? { h: TUBE, round: true } : one === "drum" || one === "crystal" ? { h: 0.21 } : one === "guitar" ? { h: TILE_H, wide: 1.08 } : { h: TILE_H };
+}
 
 /** A bigger ball has no room between tiles above and below it. */
 export const UP_SIZE = 1.05;
@@ -314,11 +324,12 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const reach = Math.max(0.5, half - 1.12);
   /** Between two rows of tubes: the ball is smaller there, and always goes from one side to the other. */
   const plate = look.step === "plate";
+  const up = goesUp(look);
   const round = (look.step === "tube" || plate) && look.style === "3d";
   const tile = look.step === "tile" && look.style === "3d";
   // (Every size of the ball is another way between the tiles: only some, so the slider stays quick.)
   const ball = goesUp(look) ? clamp(Math.round(look.ballSize * 10 - 0.5) / 10 + 0.05, 0.55, UP_SIZE) : clamp(look.ballSize, 0.5, 1.6);
-  let r = BALL_R * ball * (round || tile ? 0.74 : 1);
+  let r = BALL_R * ball * (round || tile || up ? 0.74 : 1);
   /** How far from the middle the ball can hit a tube. */
   const lane = Math.max(0.4, half - r - TUBE_R * 2 - 0.12);
   const colors = Math.max(1, look.colors.length);
@@ -355,11 +366,12 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   };
   /** The tiles the ball must not touch, the last one as it will stand when the ball leaves it this way. */
   const standing = (out: Leg): Tile[] => {
-    const tiles = steps.map((k) => ({ x: k.x, y: k.y, nx: -Math.sin(k.tilt), ny: Math.cos(k.tilt), len: k.len }));
+    const tiles = steps.map((k) => ({ x: k.x, y: k.y, nx: -Math.sin(k.tilt), ny: Math.cos(k.tilt), len: k.len, h: k.h, ...(k.round && k.h >= k.len && { round: true }) }));
     const into = legs[legs.length - 1];
     if (into && into.to === out.from && !into.rail && tiles.length && steps[steps.length - 1].at === out.from) {
       const [a, b] = [onLeg(into, out.from), onLeg(out, out.from)];
-      tiles.push(mirrorTile(out.x0, out.y0, a.vx, a.vy, b.vx, b.vy, r, tiles.pop()!.len));
+      const own = tiles.pop()!;
+      tiles.push(mirrorTile(out.x0, out.y0, a.vx, a.vy, b.vx, b.vy, r, own.len, own));
     }
     return tiles;
   };
@@ -475,7 +487,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const roomy = (i: number, at: number) => (edge?.first === i ? Math.max(Math.abs(at), EDGE + 0.8 - reach, 0.5) * (at < 0 ? -1 : 1) : at);
   let miss: Miss | null = null;
   /** Up and down, from tile to tile: that way is found in beat-steps-throw.ts. */
-  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed, half, r, come: [...legs], leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
+  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed, half, r, solid: (i) => solidOf(look.step, i), come: [...legs], leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
   if (thrown) {
     r = thrown.r;
     legs.push(...thrown.legs);
@@ -617,7 +629,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     }
     if (thrown) {
       const k = thrown.tiles[i];
-      steps.push({ ...h, word, x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny), len: k.len, h: TILE_H, color, strong: h.p >= 0.78, tile: true });
+      steps.push({ ...h, word, x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny), len: k.len, h: k.h, color, strong: h.p >= 0.78, up: true, ...(tile && { tile: true }), ...(round && { round: true }) });
       return;
     }
     if (round) {
@@ -727,7 +739,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     const out = legAfter(legs, lastStep.at);
     const rail = out?.rail?.at(0);
     const [a, b] = [onLeg(legs[legs.indexOf(out!) - 1], lastStep.at), out && onLeg(out, lastStep.at)];
-    const k = rail ? { x: lastSpot.x + Math.sign(rail.hx) * rail.hy * (r + TILE_H / 2), y: lastSpot.y - Math.abs(rail.hx) * (r + TILE_H / 2), nx: -Math.sign(rail.hx) * rail.hy, ny: Math.abs(rail.hx) } : b && mirrorTile(lastSpot.x, lastSpot.y, a.vx, a.vy, b.vx, b.vy, r, lastStep.len);
+    const k = rail ? { x: lastSpot.x + Math.sign(rail.hx) * rail.hy * (r + lastStep.h / 2), y: lastSpot.y - Math.abs(rail.hx) * (r + lastStep.h / 2), nx: -Math.sign(rail.hx) * rail.hy, ny: Math.abs(rail.hx) } : b && mirrorTile(lastSpot.x, lastSpot.y, a.vx, a.vy, b.vx, b.vy, r, lastStep.len, { h: lastStep.h, round: thrown.tiles[thrown.tiles.length - 1].round });
     if (k) Object.assign(lastStep, { x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny) });
   }
 

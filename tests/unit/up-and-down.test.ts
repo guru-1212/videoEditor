@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { firstSteps, newSteps, sampleClips, sampleSong, STEP_LOOKS, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { calmTubes, firstSteps, fitView, newSteps, sampleClips, sampleSong, STEP_LOOKS, surprise, viewOf, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
 import { dot3, flatLook, view3, type V3 } from "@/lib/engine/beat-steps-3d";
 import { ballAt, cameraAt, goesUp, UP_SIZE, type Step, type StepsLayout } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { newFloor, newPair, secondLook } from "@/lib/engine/beat-steps-story";
-import { gravityOf, TILE_H, tileGap } from "@/lib/engine/beat-steps-throw";
-import type { BeatStepsLook, StepHit } from "@/lib/engine/types";
+import { gravityOf, tileGap } from "@/lib/engine/beat-steps-throw";
+import type { BeatStepsLook, StepHit, StepsKind } from "@/lib/engine/types";
 
 const look = (l: Partial<BeatStepsLook> = {}): BeatStepsLook => ({ ...withPreset(newSteps().look, "updown"), ...l });
 /** Seconds to the next beat, for songs of every kind. */
@@ -40,7 +40,10 @@ const deepest = (l: StepsLayout) => {
   }
   return worst;
 };
-const gapTo = (s: Step, x: number, y: number) => tileGap({ x: s.x, y: s.y, nx: -Math.sin(s.tilt), ny: Math.cos(s.tilt), len: s.len }, x, y);
+const gapTo = (s: Step, x: number, y: number) => tileGap({ x: s.x, y: s.y, nx: -Math.sin(s.tilt), ny: Math.cos(s.tilt), len: s.len, h: s.h, ...(s.round && s.len === s.h && { round: true }) }, x, y);
+const KINDS: StepsKind[] = ["tile", "plate", "tube", "chrome", "rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal"];
+/** The same way of the ball, with another kind of step. */
+const withKind = (step: StepsKind, more: Partial<BeatStepsLook> = {}) => look({ ...withStep(look(), step), ...more });
 
 describe("Up and down: the way of the ball", () => {
   it("strikes the face of a tile on every beat", () => {
@@ -51,7 +54,7 @@ describe("Up and down: the way of the ball", () => {
         const b = ballAt(l, s.at)!;
         // On the side the tile looks to, half its thickness and the ball's radius away.
         const out = (b.x - s.x) * -Math.sin(s.tilt) + (b.y - s.y) * Math.cos(s.tilt);
-        expect(Math.abs(out - l.r - TILE_H / 2), `${kind} ${seed} at ${s.at}`).toBeLessThan(0.02);
+        expect(Math.abs(out - l.r - s.h / 2), `${kind} ${seed} at ${s.at}`).toBeLessThan(0.02);
       }
     }
   });
@@ -153,6 +156,118 @@ describe("Up and down: the way of the ball", () => {
   });
 });
 
+describe("Up and down with every kind of step", () => {
+  it.each(KINDS)("%s: struck on every beat from its own side, never gone through, and many from below", (step) => {
+    for (const kind of Object.keys(songs)) {
+      const l = layout(kind, withKind(step));
+      expect(l.steps.length, kind).toBeGreaterThan(5);
+      for (const s of l.steps) {
+        const b = ballAt(l, s.at)!;
+        expect(Math.abs(gapTo(s, b.x, b.y) - l.r), `${kind} at ${s.at}`).toBeLessThan(0.02);
+      }
+      expect(l.steps.filter((s) => Math.cos(s.tilt) < -0.5).length / l.steps.length, kind).toBeGreaterThan(0.1);
+      const { deep, at } = deepest(l);
+      expect(deep, `${kind} at ${at.toFixed(2)}`).toBeLessThan(0.15);
+    }
+  }, 60_000);
+  it.each(["tube", "plate", "drum"] as const)("%s: the ball stays in the picture, whichever its camera", (step) => {
+    const lk = withKind(step);
+    for (const ratio of [9 / 16, 1, 16 / 9])
+      for (const kind of ["even", "mixed", "silent", "any"]) {
+        const l = layout(kind, lk, "a", ratio);
+        for (let t = l.steps[0].at; t < l.steps[l.steps.length - 1].at; t += 1 / 20) {
+          const b = ballAt(l, t)!;
+          const v = view3(cameraAt(l, t), lk.camera!, t);
+          const p: V3 = [b.x - v.pos[0], b.y - v.pos[1], -v.pos[2]];
+          const k = 1 / Math.tan(v.fov / 2) / dot3(p, v.fwd);
+          expect(Math.abs(dot3(p, v.right)) * k, `${kind} ${ratio} at ${t}`).toBeLessThan(ratio * 0.97);
+          expect(Math.abs(dot3(p, v.up)) * k, `${kind} ${ratio} at ${t}`).toBeLessThan(0.9);
+        }
+      }
+  });
+  it("another kind of step keeps the way, and brings its own camera and rail", () => {
+    const up = look();
+    expect(look(withStep(up, "glass"))).toMatchObject({ step: "glass", way: "updown", camera: "high", rail: "curve" });
+    expect(look(withStep(up, "tube"))).toMatchObject({ step: "tube", way: "updown", camera: "wide", rail: "curve" });
+    expect(look(withStep(up, "plate"))).toMatchObject({ step: "plate", way: "updown", camera: "deep", rail: "curve" });
+    const falls: BeatStepsLook = { ...newSteps().look, way: "stairs", step: "tube", camera: "wide", rail: "pins" };
+    expect({ ...falls, ...withStep(falls, "glass") }).toMatchObject({ way: "stairs", camera: "tilt", rail: "ladder" });
+    // A camera the user has chosen stays.
+    expect(withStep({ ...falls, camera: "swing" }, "glass").camera).toBeUndefined();
+    // Small tiles of 1.0.72 that only go down were seen from above.
+    expect(withStep(look({ way: "mix" }), "chrome")).toMatchObject({ camera: "tilt", rail: "ladder" });
+  });
+  it("a camera and a rail the user has chosen stay", () => {
+    const mine = { camera: "swing", rail: "pipe" } as const;
+    const flat: BeatStepsLook = { ...newSteps().look, step: "chrome", style: "glow", ...mine };
+    expect({ ...flat, ...withStep(flat, "chrome") }).toMatchObject({ style: "3d", step: "chrome", ...mine });
+    const mix: BeatStepsLook = { ...flat, style: "3d", way: "mix" };
+    expect({ ...mix, ...withWay(mix, "updown") }).toMatchObject({ way: "updown", ...mine });
+  });
+  it("two balls only go down: their camera too, and it comes back without them", () => {
+    const up = look();
+    const two = { ...up, pair: newPair() };
+    const seen = { ...two, ...fitView(up, two) };
+    expect(seen).toMatchObject({ camera: "tilt", rail: "ladder" });
+    expect(withWay(seen, "updown").camera).toBeUndefined();
+    const one = { ...seen, pair: null };
+    expect({ ...one, ...fitView(seen, one) }).toMatchObject({ camera: "high", rail: "curve" });
+  });
+  it("chosen by hand it is seen right after the flat look as well", () => {
+    const flat: BeatStepsLook = { ...look(withWay(look(), "updown")), style: "glow" };
+    expect({ ...withPreset(flat, "neon"), style: "3d" }).toMatchObject({ way: "updown", camera: "high", rail: "curve" });
+  });
+  it("chosen by hand it stays with every ready look and “Surprise me”, and goes when another way is chosen", () => {
+    const mine: BeatStepsLook = { ...newSteps().look, ...withWay(newSteps().look, "updown") };
+    expect(mine).toMatchObject({ way: "updown", ...viewOf(mine.step, true) });
+    for (const { id, look: l } of STEP_LOOKS) expect(withPreset(mine, id), id).toMatchObject({ way: "updown", step: l.step ?? newSteps().look.step, ...viewOf(l.step ?? newSteps().look.step, true) });
+    expect(withPreset(withPreset(mine, "updown"), "chrome").way).toBe("updown");
+    let n = 9;
+    const pick = () => (n = (n * 16807) % 2147483647) / 2147483647;
+    for (let i = 0, l = mine; i < 100; i++) expect((l = surprise(l, pick)).way).toBe("updown");
+    const back = { ...mine, ...withWay(mine, "mix") };
+    expect(back).toMatchObject({ way: "mix", ...viewOf(mine.step, false) });
+    expect(withPreset(back, "chrome").way).toBe("mix");
+  });
+  it("in the flat look a 3D step, or going up, switches to real 3D", () => {
+    const flat: BeatStepsLook = { ...newSteps().look, style: "glow", step: "glass" };
+    expect({ ...flat, ...withStep(flat, "neon") }).toMatchObject({ style: "glow", step: "neon" });
+    expect({ ...flat, ...withStep(flat, "tube") }).toMatchObject({ style: "3d", step: "tube", camera: "wide", rail: "pins" });
+    expect({ ...flat, ...withWay(flat, "updown") }).toMatchObject({ style: "3d", way: "updown", camera: "high", rail: "curve" });
+  });
+  it("light tubes and calm tubes are two choices", () => {
+    const calm = look(withTubes(look(), true));
+    expect(calm.tile, "the warm tiles' own colours are gone").toBeNull();
+    expect(calmTubes(calm)).toBe(true);
+    const light = { ...calm, ...withTubes(calm, false) };
+    expect(light.step).toBe("tube");
+    expect(calmTubes(light)).toBe(false);
+  });
+});
+
+describe("Two balls with every kind of step", () => {
+  it.each(KINDS)("%s: each on its own side, on the beat, and never through a step", (step) => {
+    for (const kind of ["even", "mixed", "fast", "silent", "any"]) {
+      const base = withPreset(newSteps().look, "tubes");
+      const l = layout(kind, { ...base, ...(step !== "tube" && withStep(base, step)), pair: newPair() });
+      expect(l.steps.length, kind).toBeGreaterThan(5);
+      for (const s of l.steps) {
+        if (s.who == null) continue;
+        const b = ballAt(l, s.at, s.who)!;
+        expect(Math.abs(gapTo(s, b.x, b.y) - l.r), `${kind} at ${s.at}`).toBeLessThan(0.06);
+      }
+      let worst = { deep: 0, at: 0 };
+      for (let t = l.start; t < (l.ending?.from ?? l.end); t += 0.01)
+        for (const who of [0, 1] as const) {
+          const b = ballAt(l, t, who);
+          if (b) for (const s of l.steps) if (Math.abs(s.y - b.y) < 2 && l.r - gapTo(s, b.x, b.y) > worst.deep) worst = { deep: l.r - gapTo(s, b.x, b.y), at: t };
+        }
+      // (Dropping past the corner of its own board it has always brushed it a little.)
+      expect(worst.deep, `${kind} at ${worst.at.toFixed(2)}`).toBeLessThan(step === "tube" ? 0.1 : 0.22);
+    }
+  });
+});
+
 describe("Up and down: where it is used", () => {
   it("“Surprise me” finds it, and never leaves its way, camera or rail behind", () => {
     let n = 5;
@@ -162,15 +277,16 @@ describe("Up and down: where it is used", () => {
     for (let i = 0; i < 400; i++) {
       l = surprise(l, pick);
       seen.add(l.step);
-      expect(l.way === "updown").toBe(l.step === "tile");
-      if (l.step !== "tile") expect(l.camera).not.toBe("high");
+      if (l.way === "updown") expect({ camera: l.camera, rail: l.rail }).toEqual(viewOf(l.step, true));
+      else expect([l.step, l.camera]).not.toEqual([l.step, "high"]);
       if (l.step !== "plate") expect(l.camera).not.toBe("deep");
     }
     expect([...seen]).toEqual(expect.arrayContaining(["tile", "plate", "tube", "chrome"]));
   });
-  it("only for small tiles in 3D, and not with what needs steps to lie on", () => {
+  it("with every kind of step in 3D, and not with what needs steps to lie on", () => {
+    for (const step of KINDS) expect(goesUp(withKind(step)), step).toBe(true);
     expect(goesUp(look())).toBe(true);
-    for (const l of [look({ step: "glass" }), look({ style: "glow" }), look({ way: "mix" }), look({ almost: true }), look({ pair: newPair() }), look({ floor: { ...newFloor(), on: true } })]) expect(goesUp(l)).toBe(false);
+    for (const l of [look({ style: "glow" }), look({ way: "mix" }), look({ almost: true }), look({ pair: newPair() }), look({ floor: { ...newFloor(), on: true } })]) expect(goesUp(l)).toBe(false);
   });
   it("the user's own way comes back after it", () => {
     const stairs: BeatStepsLook = { ...newSteps().look, way: "stairs" };

@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.73",
+    title: "Every step, everywhere",
+    items: [
+      {
+        id: "73-up",
+        title: "Up & down with any step",
+        what: "The ball can now go up and down with all 17 choices of steps, not only the small tiles: curved plates, light tubes, calm tubes, drums, piano keys, guitars, the whole band, neon, crystals and the rest. Changing the step keeps the ball going up and down, still on every beat.",
+        test: ["Home › Beat Steps: add a song and go to Look.", "Tap “Up & down”, then open Steps and tap “Curved plates”, “Light tubes” or “Drums”: the ball still goes up and down.", "For any other look: open Steps and tap “Up & down” at the top. It stays when you choose another ready look."],
+        help: "steps-up",
+      },
+      {
+        id: "73-list",
+        title: "All steps in one list",
+        what: "Steps shows every step of every template: small tiles, curved plates, light tubes and calm tubes too. Two balls now fall on real tubes and real curved plates. “Flat glow” shows all balls, steps and walls as well: the ones marked 3D switch to “Real 3D” when you tap them.",
+        test: ["In Look open Steps: “Small tiles”, “Curved plates”, “Light tubes” and “Calm tubes” are at the top.", "Under “Keep people watching” choose two balls, then change the steps to “Light tubes”."],
+        help: "steps-up",
+      },
+    ],
+  },
+  {
     version: "1.0.72",
     title: "The ball goes up too, a cricket ball, and curved plates",
     items: [

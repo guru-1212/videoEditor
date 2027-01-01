@@ -8,10 +8,11 @@ import { ADDS, Ball } from "./ball";
 import { WallArt } from "./art";
 import { bandDecor } from "./decor";
 import { Story } from "./story";
-import { bandKind, makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
+import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
 import { WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
+import { bandKind, goesUp } from "@/lib/engine/beat-steps-path";
 import type { StepsKind, StepsWall } from "@/lib/engine/types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -312,7 +313,7 @@ export class Scene3D implements Steps3D {
       s.map = null;
     }
     // Long tubes throw long shadows: lighter ones, or the wall would be full of them.
-    s.intensity = look.step === "tube" ? 0.26 : look.step === "plate" ? 0.3 : look.step === "tile" ? 0.62 : 1;
+    s.intensity = look.step === "tube" ? 0.26 : look.step === "plate" ? 0.3 : look.step === "tile" || goesUp(look) ? 0.62 : 1;
     this.fromBall(f);
     const wide = cam.view * 0.72;
     Object.assign(s.camera, { left: -wide, right: wide, top: wide, bottom: -wide, near: 1, far: 32 });

@@ -172,7 +172,8 @@ function makeTube(): StepObject {
     set(b) {
       const size = Math.max(0.001, b.size);
       root.position.set(b.x, b.y, WALL3);
-      tube.scale.set(size, size, Math.max(0.001, size * (b.out ?? 1)));
+      const wide = (size * b.len) / (TUBE_R * 2);
+      tube.scale.set(wide, wide, Math.max(0.001, size * (b.out ?? 1)));
       // Switched on at once, brighter in the first moment.
       const on = Math.min(1, b.lit * 4);
       setColor(c, b.c);
@@ -285,6 +286,9 @@ function makePlate(): StepObject {
       body.position.z = (1 - (b.out ?? 1)) * (WALL3 - 1.4);
       body.rotation.z = b.tilt;
       body.scale.setScalar(Math.max(0.001, b.size));
+      // As wide as the step is, and its middle where the ball strikes.
+      plate.scale.x = b.len / PLATE_W;
+      plate.position.y = b.h / 2 - 0.05;
       stand.visible = b.arms;
       mat.envMapIntensity = 0.16 + 0.3 * on;
       mat.clearcoat = 0.35 * on;
@@ -463,8 +467,8 @@ export function makeStep(kind: StepsKind): StepObject {
     return {
       root,
       set(b) {
-        const R = near(b.small ? b.len * 0.46 : Math.max(0.42, Math.min(0.72, b.len * 0.42)), 0.03);
-        const high = drum ? (b.small ? b.h : 0.56) : b.h * 0.7;
+        const R = near(b.small ? b.len * 0.46 : b.up ? b.len * 0.5 : Math.max(0.42, Math.min(0.72, b.len * 0.42)), 0.03);
+        const high = drum ? (b.small || b.up ? b.h : 0.56) : b.h * 0.7;
         place(b, R * 0.8, b.h / 2 - high * 0.6);
         side.geometry = cylinder(R, high, 40);
         side.position.y = b.h / 2 - near(high, 0.04) / 2 - 0.01;
@@ -489,6 +493,7 @@ export function makeStep(kind: StepsKind): StepObject {
         for (const l of lugs) {
           const a = (l.i / 8) * TAU + 0.2;
           l.m.visible = !b.small;
+          l.m.scale.y = Math.min(1, high / 0.5);
           l.m.position.set(Math.cos(a) * (R + 0.02), b.h / 2 - high / 2, Math.sin(a) * (R + 0.02));
         }
       },
@@ -512,7 +517,7 @@ export function makeStep(kind: StepsKind): StepObject {
       root,
       set(b) {
         place(b, b.d * 0.5, -b.h * 0.25);
-        const count = b.small ? 1 : b.len > 1.5 ? 5 : b.len > 0.9 ? 3 : b.len > 0.7 ? 2 : 1;
+        const count = b.small ? 1 : b.up ? 3 : b.len > 1.5 ? 5 : b.len > 0.9 ? 3 : b.len > 0.7 ? 2 : 1;
         const w = b.len / count;
         const mid = (count - 1) / 2;
         for (const k of keys) {
@@ -529,7 +534,7 @@ export function makeStep(kind: StepsKind): StepObject {
         for (const s of sharps) {
           s.m.visible = s.i < count - 1;
           s.m.geometry = roundBox(w * 0.5, b.h * 0.7, b.d * 0.5, 0.035);
-          s.m.position.set((s.i - mid + 0.5) * w, b.h * 0.62, -b.d * 0.3);
+          s.m.position.set((s.i - mid + 0.5) * w, b.h * (b.up ? 0.3 : 0.62), -b.d * 0.3);
         }
         base.geometry = roundBox(b.len * (isPiano ? 1 : 1.04), isPiano ? 0.05 : b.h * 0.4, isPiano ? 0.05 : 0.14, 0.02);
         base.position.set(0, isPiano ? -b.h / 2 - 0.03 : -b.h * 0.3, isPiano ? b.d * 0.5 : 0.2);
@@ -551,15 +556,16 @@ export function makeStep(kind: StepsKind): StepObject {
       set(b) {
         place(b, 0.1, -b.h * 0.2);
         const count = b.small ? 1 : Math.max(3, Math.min(7, Math.round(b.len * 4)));
+        // Struck from every side they stand close together, all within the step's own size.
         for (const s of stones) {
           s.m.visible = s.i < count;
           const q = (k: number) => Math.abs(Math.sin((b.n * 7 + s.i) * 12.9 + k * 78.2) * 43758.5) % 1;
           const x = count > 1 ? s.i / (count - 1) - 0.5 : 0;
-          const r = b.small ? b.len * 0.42 : (b.len / count) * (0.62 + 0.25 * q(1));
-          const high = b.small ? b.h * 0.6 : 0.2 + 0.24 * q(2);
+          const r = b.small ? b.len * 0.42 : b.up ? b.len * (0.2 + 0.05 * q(1)) : (b.len / count) * (0.62 + 0.25 * q(1));
+          const high = b.small ? b.h * 0.6 : b.up ? b.h * (0.5 + 0.06 * q(2)) : 0.2 + 0.24 * q(2);
           s.m.scale.set(r, high, b.small ? b.d * 0.4 : 0.26 + 0.16 * q(3));
-          s.m.rotation.set(0, q(4) * 3, x * -0.5);
-          s.m.position.set(x * b.len * 0.86, b.h / 2 - high * (0.95 + 0.1 * q(5)), b.small ? 0 : (q(6) - 0.5) * 0.35);
+          s.m.rotation.set(0, q(4) * (b.up ? 0.4 : 3), b.up ? 0 : x * -0.5);
+          s.m.position.set(x * b.len * (b.up ? 0.5 : 0.86), b.h / 2 - high * (0.95 + 0.1 * q(5)), b.small ? 0 : (q(6) - 0.5) * 0.35);
         }
         toward(mat.color, 0xffffff, b.c, 0.62);
         setColor(mat.emissive, b.c);
@@ -598,11 +604,24 @@ export function makeStep(kind: StepsKind): StepObject {
   return {
     root,
     set(b) {
+      if (b.up) {
+        // Lying on its back: struck on its face, from wherever that looks.
+        // (From the end of its body to its head it is 2.15 long.)
+        const s = b.len / 2.15;
+        place(b, 0.18 * s, -b.h / 2);
+        // A little fuller than a big one, like a ukulele.
+        g.scale.set(s, 1.35 * s, 1.3 * s);
+        g.rotation.x = -Math.PI / 2;
+        g.position.set(-0.42 * s, b.h / 2 - 0.19 * 1.3 * s, 0);
+      }
       const s = b.small ? b.len * 0.62 : Math.max(0.72, Math.min(1.05, b.len * 0.72));
-      place(b, 0.12 * s, b.h / 2 - 0.36 * s);
-      g.scale.setScalar(s);
-      // The top of the big half is where the ball lands.
-      g.position.set(b.small ? -0.2 * s : 0.3 * s, b.h / 2 - 0.4 * s, 0);
+      if (!b.up) {
+        place(b, 0.12 * s, b.h / 2 - 0.36 * s);
+        g.scale.setScalar(s);
+        g.rotation.x = 0;
+        // The top of the big half is where the ball lands.
+        g.position.set(b.small ? -0.2 * s : 0.3 * s, b.h / 2 - 0.4 * s, 0);
+      }
       toward(face.color, 0xe09a4e, b.c, 0.42);
       setColor(face.emissive, b.c);
       face.emissiveIntensity = 0.75 * b.lit;
@@ -612,9 +631,6 @@ export function makeStep(kind: StepsKind): StepObject {
     },
   };
 }
-
-/** Which instrument the how-many-th step of a "band" is. */
-export const bandKind = (n: number): StepsKind => (["drum", "piano", "guitar", "bars", "disc"] as const)[n % 5];
 
 /* ------------------------------------------------------------------ */
 /* Rails                                                               */

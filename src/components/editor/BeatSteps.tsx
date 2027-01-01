@@ -6,14 +6,14 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fileUrl } from "@/lib/client/api";
 import { load3D } from "@/lib/client/steps-3d";
 import { logoToGrid, nameToGrid } from "@/lib/client/steps-grid";
-import { ARTS, BALLS, CAMERAS, type Choice, ENDS, HITS, KINDS, MOODS, RAILS, type Shot, shotOf, WALLS } from "@/lib/client/steps-shots";
+import { ARTS, BALLS, CAMERAS, type Choice, ENDS, HITS, MOODS, RAILS, type Shot, shotOf, STEP_LIST, WALLS } from "@/lib/client/steps-shots";
 import { takePicture } from "@/lib/client/steps-tiles";
 import { whenReady } from "@/lib/client/talk-media";
 import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
 import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
 import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
-import { bare, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, upDown, withPreset } from "@/lib/engine/beat-steps";
+import { bare, calmTubes, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { endingTime, goesUp, UP_SIZE } from "@/lib/engine/beat-steps-path";
@@ -118,13 +118,11 @@ const DROPS_ON: typeof ONS = [
   { value: "strong", label: "Strong", title: "Only the strong beats" },
 ];
 const WAYS: { value: StepsWay; label: string; title: string }[] = [
+  { value: "updown", label: "Up & down", title: "Strikes steps above, below and beside it" },
   { value: "mix", label: "Mix", title: "Side to side and stairs, in turn" },
   { value: "zigzag", label: "Side to side", title: "Right and down, left and down" },
   { value: "stairs", label: "Stairs", title: "Down a staircase, then back the other way" },
 ];
-
-/** Only the small tiles can be struck from below. */
-const UP: (typeof WAYS)[number] = { value: "updown", label: "Up & down", title: "Against tiles above, below and beside it" };
 
 /* ------------------------------------------------------------------ */
 /* The look                                                            */
@@ -189,7 +187,9 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
   const solid = asked.style === "3d";
   // What exists only in 3D shows as its flat twin.
   const look = solid ? asked : flatLook(asked);
-  const some = <T extends string>(list: Choice<T>[]) => list.filter((c) => solid || !c.solid);
+  /** In the flat look: what only the 3D one can show. Choosing it switches over. */
+  const needs3D = (c: Choice<string>) => !solid && !!c.solid;
+  const badge = (c: Choice<string>) => needs3D(c) && <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1 text-[10px] font-bold text-white">3D</span>;
   const [busy, setBusy] = useState(false);
   const start = () => S().begin();
   const end = () => S().commit();
@@ -247,15 +247,16 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       {tab === "ball" && (
         <div className="space-y-4" data-steps-tab="ball">
           <Grid label="Ball">
-            {some(BALLS).map((b) => (
+            {BALLS.map((b) => (
               <Tile
                 key={b.id}
                 id={`ball-${b.id}`}
                 name={b.name}
                 on={look.ball === b.id}
-                solid={solid}
-                onClick={() => look.ball !== b.id && put({ ball: b.id, ballColors: BALL_COLORS[b.id] })}
+                solid={solid || needs3D(b)}
+                onClick={() => look.ball !== b.id && put({ ball: b.id, ballColors: BALL_COLORS[b.id], ...(needs3D(b) && { style: "3d" }) })}
               >
+                {badge(b)}
                 {b.id === "photo" && !photo && <Camera size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
               </Tile>
             ))}
@@ -273,14 +274,19 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "steps" && (
         <div className="space-y-4" data-steps-tab="steps">
-          <Field label="The ball’s way down" hint={goesUp(look) ? undefined : "fast notes are always stairs"}>
-            <Segmented<StepsWay> className="w-full [&>button]:h-9" value={solid && look.step === "tile" ? (look.way ?? "mix") : ownWay(look)} onChange={(way) => put(way === "updown" ? upDown(look) : { way })} options={solid && look.step === "tile" ? [UP, ...WAYS] : WAYS} />
-            {look.way === "updown" && look.step === "tile" && solid && !goesUp(look) && <p className="mt-1 text-[11px] text-faint">With two balls, the tower, “Almost falls” or your own place the ball only goes down.</p>}
+          <Field label="The ball’s way" hint={goesUp(look) ? "with every kind of step" : "fast notes are always stairs"}>
+            <Segmented<StepsWay> className="w-full [&>button]:h-9" value={solid ? (look.way ?? "mix") : ownWay(look) === "updown" ? "mix" : ownWay(look)} onChange={(way) => put(withWay(asked, way))} options={WAYS} />
+            {look.way === "updown" && solid && !goesUp(look) && <p className="mt-1 text-[11px] text-faint">With two balls, the tower, “Almost falls” or your own place the ball only goes down.</p>}
           </Field>
           <Grid label="Steps">
-            {some(KINDS).map((k) => (
-              <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={look.step === k.id} solid={solid} onClick={() => look.step !== k.id && put(stepWith(look, k.id))} />
-            ))}
+            {STEP_LIST.map((k) => {
+              const on = k.id === "calm" || k.id === "tube" ? look.step === "tube" && calmTubes(look) === (k.id === "calm") : look.step === k.id;
+              return (
+                <Tile key={k.id} id={`step-${k.id}`} name={k.name} on={on} solid={solid || needs3D(k)} onClick={() => !on && put(k.id === "calm" || k.id === "tube" ? withTubes(asked, k.id === "calm") : withStep(asked, k.id))}>
+                  {badge(k)}
+                </Tile>
+              );
+            })}
           </Grid>
           {solid && (
             <div className="space-y-2">
@@ -340,7 +346,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
         <div className="space-y-4" data-steps-tab="hits">
           <p className="text-xs text-muted">What happens when the ball lands. Pick as many as you like.</p>
           <Grid label="When it lands">
-            {some(HITS).map((h) => (
+            {HITS.map((h) => (
               <Tile
                 key={h.id}
                 id={`hit-${h.id}`}
@@ -375,20 +381,22 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       {tab === "wall" && (
         <div className="space-y-4" data-steps-tab="wall">
           <Grid label="Wall">
-            {some(WALLS).map((w) => (
+            {WALLS.map((w) => (
               <Tile
                 key={w.id}
                 id={`wall-${w.id}`}
                 name={w.name}
                 on={look.wall === w.id}
-                solid={solid}
+                solid={solid || needs3D(w)}
                 onClick={() => {
-                  const [color, bright] = solid ? [(w as (typeof WALLS)[number]).color3, (w as (typeof WALLS)[number]).bright3] : [(w as (typeof WALLS)[number]).color, (w as (typeof WALLS)[number]).bright ?? 0.35];
+                  const in3D = solid || needs3D(w);
+                  const [color, bright] = in3D ? [(w as (typeof WALLS)[number]).color3, (w as (typeof WALLS)[number]).bright3] : [(w as (typeof WALLS)[number]).color, (w as (typeof WALLS)[number]).bright ?? 0.35];
                   if (look.wall === w.id) return;
                   // (Nothing at all hangs on the smooth wall; the user's photos are kept for later.)
-                  put({ wall: w.id, ...(color && { wallColor: color }), bright, ...(w.id === "smooth" && { decor: false, ...bare(look) }) });
+                  put({ wall: w.id, ...(in3D && { style: "3d" }), ...(color && { wallColor: color }), bright, ...(w.id === "smooth" && { decor: false, ...bare(look) }) });
                 }}
               >
+                {badge(w)}
                 {w.id === "video" && <Play size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
               </Tile>
             ))}
@@ -420,7 +428,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted">In the air</p>
             <Grid label="In the air">
-              {some(MOODS).map((x) => (
+              {MOODS.map((x) => (
                 <Tile key={x.id} id={`mood-${x.id}`} name={x.name} on={(look.mood ?? "none") === x.id} solid={solid} onClick={() => put({ mood: x.id })} />
               ))}
             </Grid>
@@ -547,22 +555,6 @@ function OwnFile({ id }: { id: string }) {
       </IconButton>
     </li>
   );
-}
-
-const STEP_SETTING: Partial<Record<BeatStepsLook["step"], Partial<BeatStepsLook>>> = {
-  tube: { camera: "wide", rail: "pins" },
-  plate: { camera: "deep", rail: "curve" },
-  tile: { camera: "high", rail: "curve" },
-};
-/** Tubes, plates and tiles need their own camera and rail to look right; other steps go back to the usual ones. */
-function stepWith(look: BeatStepsLook, step: BeatStepsLook["step"]): Partial<BeatStepsLook> {
-  // Only the ball between tiles goes up; then the user's own way comes back.
-  const way = look.way === "updown" && { way: ownWay(look) };
-  if (look.style !== "3d") return { step, ...way };
-  const own = STEP_SETTING[step];
-  if (own) return { step, ...own, ...(step === "tile" ? upDown(look) : way) };
-  const was = STEP_SETTING[look.step];
-  return was ? { step, ...(look.camera === was.camera && { camera: "tilt" }), ...(look.rail === was.rail && { rail: "ladder" }), ...way } : { step, ...way };
 }
 
 /** Stickers on the wall: a ready set, the user's own photos between them, or nothing. */
