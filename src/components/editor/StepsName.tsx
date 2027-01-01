@@ -8,7 +8,10 @@ import { useEditor } from "@/lib/editor/store";
 import { ART_OBJECTS, newArt, objectsOf } from "@/lib/engine/beat-steps-art";
 import { SIGN_STYLES, signStyle } from "@/lib/engine/beat-steps-sign-styles";
 import { newSign, SIGN_MAX, signWhy } from "@/lib/engine/beat-steps-signs";
-import type { BeatStepsLook, StepsSign } from "@/lib/engine/types";
+import { previewSteps } from "@/lib/engine/beat-steps";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
+import { signNote } from "@/lib/engine/beat-steps-sign-reel";
+import { ASPECT_RATIOS, type BeatStepsLook, type StepsSign } from "@/lib/engine/types";
 import { Button, cn, Field, Segmented, TextInput, Toggle } from "@/components/ui";
 import { Grid, type Moment, Tile } from "./BeatSteps";
 
@@ -73,12 +76,37 @@ function NameField({ value, onShow }: { value: string; onShow?: (m: Moment) => v
   );
 }
 
+/** Where the name has no room in this reel, looked up when the user pauses for a moment. */
+function useNote(on: boolean): string | null {
+  const project = useEditor((s) => s.project);
+  const wizard = useEditor((s) => s.wizardOpen);
+  const assets = useEditor((s) => s.assets);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!on || !project) return;
+    const wait = setTimeout(() => {
+      // (In the setup the reel is not on the timeline yet.)
+      const clips = wizard ? previewSteps(project, assets) : project.clips;
+      const ball = clips.find((c) => c.fx?.kind === "beatSteps" && c.fx.steps);
+      const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
+      setNote(ball ? signNote(ball.fx!.steps!, stepsScene(ball, clips, w / h).layout) : null);
+    }, PAUSE);
+    return () => clearTimeout(wait);
+  }, [on, project, wizard, assets]);
+  return on ? note : null;
+}
+
 export function StepsName({ look, onShow }: { look: BeatStepsLook; onShow?: (m: Moment) => void }) {
   const sign = look.sign ?? null;
   const has = !!sign?.text.trim();
   const on = has && sign!.on;
   const why = has ? signWhy(look) : null;
   const [all, setAll] = useState(false);
+  const note = useNote(on && !why);
+  const marked = useEditor((s) => {
+    const wm = s.project?.settings.watermark;
+    return !!wm?.text.trim() && (wm.corner || wm.endCard);
+  });
   const style = signStyle(sign?.style ?? "trident");
   // (The chosen one is always seen.)
   const shown = all ? SIGN_STYLES : SIGN_STYLES.filter((s, i) => i < FIRST || s.id === style.id);
@@ -171,6 +199,16 @@ export function StepsName({ look, onShow }: { look: BeatStepsLook; onShow?: (m: 
               ]}
             />
           </Field>
+          {note && (
+            <p className="text-[11px] text-warn" data-steps-sign-note>
+              {note}
+            </p>
+          )}
+          {marked && (
+            <p className="text-[11px] text-muted" data-steps-sign-mark>
+              While it shows, your corner name and end card step aside.
+            </p>
+          )}
           <Toggle label="On the way too, where the wall has room" checked={sign!.way} onChange={(v) => setSign((s) => void (s.way = v))} />
         </>
       )}

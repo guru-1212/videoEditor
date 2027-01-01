@@ -17,6 +17,7 @@ import { currentWord } from "./captions";
 import { keyPixels } from "./chroma";
 import { clipNeedsMask, cutoutActive, needsWhole } from "./cutout";
 import { colorFilter, combinedAdjust, isNeutral, LOOKS } from "./looks";
+import { besideSign } from "./beat-steps-sign-reel";
 import { Rng } from "./random";
 import { hasSubjects, lookOf } from "./shot-look";
 import { placeMatrix, sourceToFrame } from "./tracking";
@@ -181,7 +182,12 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   drawBalls();
   drawGlows();
   const wm = project.settings.watermark;
-  if (wm?.text.trim() && (wm.corner || wm.endCard)) drawWatermark(ctx, wm, t, projectDuration(project), W, H);
+  if (wm?.text.trim() && (wm.corner || wm.endCard)) {
+    const duration = projectDuration(project);
+    // A 3D name on the wall is enough: the same name isn't written over it.
+    const beside = besideSign(tracks.flatMap((x) => byTrack.get(x.id) ?? []), project.clips, t, duration - END_CARD_S, W / H);
+    drawWatermark(ctx, beside.card ? wm : { ...wm, endCard: false }, t, duration, W, H, beside.corner);
+  }
   env.pool.releaseAll();
   env.small?.releaseAll();
   releaseSide(env.pool);
@@ -190,8 +196,8 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
 /** End card length (seconds). */
 export const END_CARD_S = 1.5;
 
-/** Your name: small in a corner, and big in the middle over the last 1.5 s (the picture dims). */
-export function drawWatermark(ctx: Ctx, wm: Watermark, t: number, duration: number, W: number, H: number) {
+/** Your name: small in a corner, and big in the middle over the last 1.5 s (the picture dims). `corner`: how much of the small one is seen. */
+export function drawWatermark(ctx: Ctx, wm: Watermark, t: number, duration: number, W: number, H: number, corner = 1) {
   const text = wm.text.trim();
   const m = Math.min(W, H);
   const cardStart = duration - END_CARD_S;
@@ -199,7 +205,7 @@ export function drawWatermark(ctx: Ctx, wm: Watermark, t: number, duration: numb
   resetCtx(ctx);
   ctx.save();
   ctx.textBaseline = "middle";
-  if (wm.corner && card < 1) {
+  if (wm.corner && card < 1 && corner > 0) {
     // Inside Instagram's safe area: clear of the top bar, and of the buttons and caption at the bottom.
     const size = Math.round(m * 0.034);
     ctx.font = `700 ${size}px ${fontStack("Inter")}`;
@@ -208,7 +214,7 @@ export function drawWatermark(ctx: Ctx, wm: Watermark, t: number, duration: numb
     const x = left ? W * 0.05 : W * 0.95;
     const y = top ? H * (H > W ? 0.1 : 0.07) : H * (H > W ? 0.8 : 0.92);
     ctx.textAlign = left ? "left" : "right";
-    ctx.globalAlpha = 0.72 * (1 - card);
+    ctx.globalAlpha = 0.72 * (1 - card) * corner;
     ctx.shadowColor = "rgba(0,0,0,0.6)";
     ctx.shadowBlur = size * 0.35;
     ctx.fillStyle = "#ffffff";

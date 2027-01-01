@@ -1,6 +1,7 @@
 "use client";
 import { usePrefs } from "@/lib/client/prefs";
 import { useEditor } from "@/lib/editor/store";
+import { hasSign } from "@/lib/engine/beat-steps-sign-reel";
 import type { Watermark } from "@/lib/engine/types";
 import { Segmented, TextInput, Toggle } from "@/components/ui";
 
@@ -17,6 +18,7 @@ const POSITIONS: { value: Watermark["position"]; label: string }[] = [
 export function WatermarkFields() {
   const wm = useEditor((s) => s.project?.settings.watermark);
   const saved = usePrefs((s) => s.watermarkText);
+  const named = useEditor((s) => !!s.project && hasSign(s.project.clips));
   const set = (patch: Partial<Watermark>) =>
     S().update((d) => {
       const cur: Watermark = d.settings.watermark ?? { text: saved, corner: true, endCard: true, position: "tl" };
@@ -48,6 +50,11 @@ export function WatermarkFields() {
           {wm?.corner !== false && <Segmented size="sm" className="w-full" value={wm?.position ?? "tl"} onChange={(v) => set({ position: v })} options={POSITIONS} />}
           <Toggle label="End card (last 1.5 s, name in the middle)" checked={wm?.endCard !== false} onChange={(v) => set({ endCard: v })} />
         </>
+      )}
+      {on && named && (
+        <p className="text-[11px] text-muted" data-watermark-beside>
+          While your 3D name shows on the wall, this one steps aside.
+        </p>
       )}
       <p className="text-[10px] text-faint">Shown in the preview and in the saved video. Empty = no name.</p>
     </div>

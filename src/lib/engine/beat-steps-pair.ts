@@ -6,7 +6,7 @@
  */
 import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, type LayoutInput, leanStep, type Leg, onLeg, peakFor, QUIET, type Rail, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail, zoomOf } from "./beat-steps-path";
 import { heartAround } from "./beat-steps-shapes";
-import { aloneAtEnd, fromTheSide, outToTheSide } from "./beat-steps-sign-way";
+import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide } from "./beat-steps-sign-way";
 import { hashString } from "./random";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -63,14 +63,12 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   const middle = clamp(half / 2, r + 0.74, half - r - 0.7);
 
   const all = input.hits.filter((h) => h.at >= start - 1e-6 && h.at < end - 0.02);
-  const heart = look.ending === "none" ? [] : heartAround(Math.min(half * 2 * 1.12 * 0.86, 5.6));
-  let last = all.length - 1;
   const { sign } = input;
-  if ((heart.length || sign?.shape) && end - start > 5) {
-    const from = end - endingTime(end - start);
-    while (last > 0 && all[last].at > from) last--;
-  }
-  const withEnd = (heart.length > 0 || !!sign?.shape) && end - start > 5 && last >= 0;
+  const heart = look.ending === "none" || noShape(start, end, sign) ? [] : heartAround(Math.min(half * 2 * 1.12 * 0.86, 5.6));
+  let last = all.length - 1;
+  const endAt = heart.length || sign?.shape ? endFrom(start, end, sign, endingTime(end - start)) : null;
+  if (endAt != null) while (last > 0 && all[last].at > endAt) last--;
+  const withEnd = endAt != null && last >= 0;
   const hits = all.slice(0, last + 1);
   const { meet, who } = shareBeats(hits, input.drop, start);
 
@@ -175,9 +173,18 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   let ending: StepsLayout["ending"] = null;
   const low = Math.min(...was.map((w) => w?.y ?? 0));
   const done = was.map((w, b) => w ?? { at: start, x: sideOf(b as Who) * near, y: 0, fell: 9, met: false });
-  if (withEnd && !heart.length) {
+  if (sign && !hits.length) {
+    // Not one sound to land on, but a name to be seen: both roll all the time, and leave when the name comes.
+    for (const b of [0, 1] as const) {
+      const off = glide(b, start - 0.5, endAt ?? end + 0.5, sideOf(b) * (half + 0.5), 0);
+      if (endAt == null) continue;
+      const out = aloneAtEnd({ from: endAt, end, off, out: sign.out, view, side: sideOf(b), beats: [] });
+      legs[b].push(...out.legs);
+      ending = out.ending;
+    }
+  } else if (withEnd && !heart.length) {
     const lastAt = hits[last].at;
-    const calm = end - endingTime(end - start) - lastAt;
+    const calm = endAt - lastAt;
     const from = calm > 1.2 ? lastAt + calm : lastAt;
     const ends = ([0, 1] as const).map((b) => {
       const o = done[b];

@@ -12,7 +12,7 @@ import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
 import { mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
-import { aloneAtEnd, fromTheSide, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
+import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
 
@@ -348,14 +348,12 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const crop = hidden ? cropOf(hidden, ratio) : null;
   // The whole picture at the end, in a frame made of the steps.
   const whole = crop && fit(crop.ratio, Math.min(half * 2 * 1.12 * 0.84, 7), view * (floor ? (hidden!.text.trim() ? 0.48 : 0.56) : hidden!.text.trim() ? 0.6 : 0.66));
-  const shape = whole ? framePieces(whole.w, whole.h) : endingPieces(look, Math.min(half * 2 * 1.12 * 0.9, 6.4) * (input.sign?.shape ?? 1), view * (floor ? 0.58 : 0.66) * (input.sign?.shape ?? 1));
+  const shape = whole ? framePieces(whole.w, whole.h) : noShape(start, end, input.sign) ? [] : endingPieces(look, Math.min(half * 2 * 1.12 * 0.9, 6.4) * (input.sign?.shape ?? 1), view * (floor ? 0.58 : 0.66) * (input.sign?.shape ?? 1));
   // The ending starts on a beat: the last landing on a normal step.
   let last = all.length - 1;
-  if ((shape.length || input.sign?.shape) && end - start > 5) {
-    const from = end - endingTime(end - start);
-    while (last > 0 && all[last].at > from) last--;
-  }
-  const withEnd = (shape.length > 0 || !!input.sign?.shape) && end - start > 5 && last >= 0;
+  const endAt = shape.length || input.sign?.shape ? endFrom(start, end, input.sign, endingTime(end - start)) : null;
+  if (endAt != null) while (last > 0 && all[last].at > endAt) last--;
+  const withEnd = endAt != null && last >= 0;
   const hits = all.slice(0, last + 1);
 
   /* The steps: first where the ball hits them, then how they stand. */
@@ -434,6 +432,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   let y = 0;
   let color = Math.floor(rnd(seed, 2) * colors);
 
+  let ending: Ending | null = null;
+
   /* The way in */
   const first = hits[0];
   const slabs: Slab[] = [];
@@ -477,6 +477,14 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       else legs.push({ from, to: first.at, x0: x - dir * 1.3, y0: y + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
     }
     spots.push({ x, y });
+  } else if (input.sign) {
+    // Not one sound to land on, but a name to be seen: it rolls all the time, and leaves when the name comes.
+    const off = addRail(start - 0.5, endAt ?? end + 0.5, -dir * (half + 0.5), 0, dir);
+    if (endAt != null) {
+      const out = aloneAtEnd({ from: endAt, end, off, out: input.sign.out, view, side: off.x > 0 ? 1 : -1, beats: [] });
+      legs.push(...out.legs);
+      ending = out.ending;
+    }
   }
 
   /* From step to step: a few of them in one way, then another way. */
@@ -652,12 +660,11 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   });
 
   /* The end */
-  let ending: Ending | null = null;
   const lastStep = steps[steps.length - 1];
   const lastSpot = spots[spots.length - 1];
   const rollOff = (): 1 | -1 => (round && lastStep.round ? (-Math.sign(lastStep.x - lastSpot.x) as 1 | -1) || dir : Math.abs(lastSpot.x) > 0.4 ? (lastSpot.x > 0 ? -1 : 1) : dir);
   if (withEnd && lastStep && !shape.length) {
-    const calm = end - endingTime(end - start) - lastStep.at;
+    const calm = endAt - lastStep.at;
     const from = lastStep.at + (calm > 1.2 ? calm : 0);
     const off = calm > 1.2 ? glide(lastStep.at, from, lastSpot.x, lastSpot.y, rollOff()) : lastSpot;
     // (A moment later the steps are gone.)

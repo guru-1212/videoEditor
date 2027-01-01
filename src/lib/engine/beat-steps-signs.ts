@@ -6,7 +6,7 @@
  */
 import { view3, WALL3, type View3 } from "./beat-steps-3d";
 import { inPicture, onWall, seenAt, wallAt } from "./beat-steps-camera";
-import { ballAt, CAM_RATE, cameraAt, type LayoutInput, smooth, soften, type StepsLayout, VIEW, zoomOf } from "./beat-steps-path";
+import { ballAt, CAM_RATE, cameraAt, goesUp, type LayoutInput, smooth, soften, type StepsLayout, VIEW, zoomOf } from "./beat-steps-path";
 import type { SignRoom, SignSpot } from "./beat-steps-sign-way";
 import { floorOf, hiddenOf, pairOf, placeOf } from "./beat-steps-story";
 import type { BeatStepsLook, StepsSign, StepsSignStyle } from "./types";
@@ -43,12 +43,14 @@ const signShape = ({ style, text }: StepsSign): number => {
 const emblem = (style: StepsSignStyle) => (SHAPE[style] ?? 9) < 1.5;
 /** How far it stands out of the wall, for its width. */
 const DEEP = 0.13;
+/** So long (seconds) the camera takes back to its usual place. */
+const HOME = 2.6;
 /** So long it takes to grow out of the wall, and to go (seconds). */
 export const SIGN_GROWS = 0.4;
 const GOES = 0.3;
 /** Two landings of the ball fit under it. */
 const LOW_BALL = 0.83;
-/** The end of a reel this short has no room for a shape or a name. */
+/** A reel this short has no room for one on the way. */
 const SHORT = 5;
 
 /** The user's other words in the picture: from where to where (0..1 from the top), and when. */
@@ -65,6 +67,8 @@ interface Zone {
   right: number;
 }
 
+/** The whole picture, with a hair's breadth around the name. */
+const PICTURE: Zone = { top: 0.012, low: 0.988, left: 0.012, right: 0.988 };
 /** What Instagram doesn't cover with its own bars, and the title doesn't cover either. */
 function zoneOf(ratio: number, words: readonly Words[], from: number, to: number): Zone {
   const z = ratio < 0.8 ? { top: 0.085, low: 0.8, left: 0.05, right: 0.95 } : { top: 0.05, low: 0.95, left: 0.04, right: 0.96 };
@@ -152,60 +156,88 @@ function inside(v: View3, ratio: number, s: Pick<SignSpot, "x" | "y" | "w" | "h"
       }
   return true;
 }
-/** The whole picture, with a hair's breadth around the name. */
-const PICTURE: Zone = { top: 0.012, low: 0.988, left: 0.012, right: 0.988 };
-
 /* ------------------------------------------------------------------ */
 /* The start                                                           */
 /* ------------------------------------------------------------------ */
 
-/** So long (seconds) it should be seen at the start. */
+/** So long (seconds) it should be seen at the start, and so long at least. */
 const READ = 1;
-function atStart(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: number, words: readonly Words[], solids: readonly Solid[]): SignSpot | null {
+const LEAST = 0.6;
+/** A title in these first seconds leaves the name less room. */
+const FIRST = 3;
+/** Smaller names, seen from further away, with the ball lower in the picture: for a song that runs off at once. */
+interface Tries {
+  backs: number[];
+  sizes: number[];
+  low: number;
+}
+const USUAL: Tries = { backs: [1, 1.15, 1.3, 1.45], sizes: [1, 0.9, 0.8, 0.7, 0.6, 0.5], low: LOW_BALL };
+const HARD: Tries = { backs: [1, 1.25, 1.5, 1.75, 2], sizes: [0.9, 0.75, 0.6, 0.5, 0.4], low: 0.93 };
+
+/** `until`: other words matter to it up to then. */
+function atStart(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: number, words: readonly Words[], solids: readonly Solid[]): { spot: SignSpot | null; until: number } {
   // When something comes in front of it too early it hangs higher.
   const cam = l.cam.slice();
   let best: { spot: SignSpot; cam: Float32Array; hold: StepsLayout["hold"] } | null = null;
-  for (const gap of [0.14, 0.5, 1, 1.6]) {
-    l.cam.set(cam);
-    l.hold = undefined;
-    const spot = aboveSteps(l, look, sign, ratio, words, solids, gap);
-    if (spot && (!best || spot.to > best.spot.to + 0.1)) best = { spot, cam: l.cam.slice(), hold: l.hold };
-    if (!spot || (best && best.spot.to - l.start >= READ)) break;
+  const long = (s: SignSpot) => s.to - l.start;
+  let until = l.start + FIRST;
+  for (const tries of [USUAL, HARD]) {
+    for (const gap of [0.14, 0.5, 1, 1.6]) {
+      l.cam.set(cam);
+      l.hold = undefined;
+      const { spot, over } = aboveSteps(l, look, sign, ratio, words, solids, gap, tries);
+      until = Math.max(until, over);
+      if (!best || long(spot) > long(best.spot) + 0.1) best = { spot, cam: l.cam.slice(), hold: l.hold };
+      if (long(best.spot) >= READ) break;
+    }
+    if (best && long(best.spot) >= LEAST + 0.2) break;
   }
-  const seen = best && best.spot.to - l.start > 0.6;
+  const seen = best && long(best.spot) > LEAST;
   l.cam.set(seen ? best!.cam : cam);
   l.hold = seen ? best!.hold : undefined;
-  return seen ? best!.spot : null;
+  return { spot: seen ? best!.spot : null, until };
 }
 
 /** Above everything that stands there. The camera waits for it, as long as no landing is out of the picture. */
-function aboveSteps(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: number, words: readonly Words[], solids: readonly Solid[], gap: number): SignSpot | null {
-  const first = l.steps[0]?.at;
-  if (first == null) return null;
+function aboveSteps(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: number, words: readonly Words[], solids: readonly Solid[], gap: number, tries: Tries): { spot: SignSpot; over: number } {
+  // (Where nothing is landed on the ball only rolls.)
+  const first = l.steps[0]?.at ?? l.start + 2;
   const zoom = zoomOf(look);
   const n = Math.min(l.cam.length, Math.ceil(9 * CAM_RATE));
   const time = (i: number) => l.start + i / CAM_RATE;
   const usual = Array.from({ length: n }, (_, i) => cameraAt(l, time(i), zoom));
-  const zone = zoneOf(ratio, words, l.start, l.start + 3);
+  const zone = zoneOf(ratio, words, l.start, l.start + FIRST);
   const camera = look.camera ?? "tilt";
   const shape = signShape(sign);
   const seen = (i: number, y: number, back: number) => view3({ x: 0, y, view: usual[i].view * back }, camera, time(i) - l.start);
   /** The lowest the ball is in the next moment. */
   const lows = usual.map((_, i) => Math.min(...[0, 0.1, 0.2].flatMap((d) => ballsAt(l, time(i) + d).map((b) => b.y - l.r))));
   // (Where the camera is doesn't change what a height above it is in the picture.)
-  const limit = (i: number, back: number) => lows[i] - wallAt(seen(i, 0, back), ratio, 0.5, LOW_BALL, 0)[1];
+  const limit = (i: number, back: number) => lows[i] - wallAt(seen(i, 0, back), ratio, 0.5, tries.low, 0)[1];
 
   // (A rail begins higher than the first step.)
-  const begin = Math.max(l.steps[0].y, ...ballsAt(l, l.start).map((b) => b.y));
-  type Try = { spot: SignSpot; cam: number[]; back: number[]; score: number };
+  const begin = Math.max(l.steps[0]?.y ?? -Infinity, ...ballsAt(l, l.start).map((b) => b.y));
+  // (Up and down, some of the next steps stand higher than the first one.)
+  const climbs = goesUp(look) ? 6 : 2.2;
+  // It is back in its usual place before the name at the end is looked at, and before this is over.
+  const home1 = Math.min(HOME, l.ending ? (l.ending.from - l.start) * 0.6 : HOME);
+  const latest = Math.min(l.cam.length > n ? n - Math.ceil(HOME * CAM_RATE) - 14 : Infinity, l.ending ? Math.floor((l.ending.from - l.start - home1 - 0.1) * CAM_RATE) : Infinity);
+  /** The camera stands still as long as the ball stays in the picture, then it follows, and comes back to its usual place. */
+  const place = (go: { back: number; cam: number; goes: number }, i: number) => {
+    if (go.goes === n && (i >= latest || go.cam > limit(i, go.back))) go.goes = i;
+    const home = i < go.goes ? 0 : smooth((i - go.goes) / CAM_RATE / home1);
+    const back = lerp(go.back, 1, home);
+    return { y: lerp(i < go.goes ? go.cam : Math.min(go.cam, limit(i, back)), usual[i].y, home), back };
+  };
+  type Try = { spot: SignSpot; back: number; cam: number; score: number };
   let best: Try | null = null;
-  for (const back of [1, 1.15, 1.3, 1.45])
-    for (const k of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
+  for (const back of tries.backs)
+    for (const k of tries.sizes) {
       const v0 = seen(0, 0, back);
       const [left, right] = [wallAt(v0, ratio, 0, 0.25)[0], wallAt(v0, ratio, 1, 0.25)[0]];
       const high = wallAt(v0, ratio, 0.5, 0)[1] - wallAt(v0, ratio, 0.5, 1)[1];
       const most = emblem(sign.style) ? [0.72, 0.4] : [0.82, 0.26];
-      const w = Math.min((right - left) * Math.min(most[0] * sign.size, zone.right - zone.left - 0.06), high * most[1] * sign.size * shape) * k;
+      const w = Math.min((right - left) * Math.min(most[0] * sign.size, zone.right - zone.left - 0.06), high * most[1] * sign.size * shape, high * (zone.low - zone.top) * 0.94 * shape) * k;
       const h = w / shape;
       const x = (left + right) / 2;
       const topAt = wallAt(v0, ratio, 0.5, zone.top)[1];
@@ -219,60 +251,66 @@ function aboveSteps(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio:
           const b = hides(v, s);
           if (b.x1 > x - w / 2 - 0.15 && b.x0 < x + w / 2 + 0.15) low = Math.max(low, b.y1);
         };
-        for (const s of solids) if (s.y > begin - 4 && s.y < begin + 2.2) see(s);
+        for (const s of solids) if (s.y > begin - 4 && s.y < begin + climbs) see(s);
         for (let t = l.start; t < first + 0.9; t += 0.06) for (const b of ballsAt(l, t)) see(b);
         y = low + gap + h / 2;
         cam = y + h / 2 + 0.03 * h - topAt;
       }
-      // It stands still as long as the ball stays in the picture, then it follows, and comes back to its usual place.
-      const cams: number[] = [];
-      const backs: number[] = [];
-      let goes = -1;
-      let gone = -1;
-      for (let i = 0; i < n; i++) {
-        if (goes < 0 && cam > limit(i, back)) goes = i;
-        const home = goes < 0 ? 0 : smooth((i - goes) / CAM_RATE / 2.6);
-        const b = lerp(back, 1, home);
-        const held = goes < 0 ? cam : Math.min(cam, limit(i, b));
-        cams.push(lerp(held, usual[i].y, home));
-        backs.push(b);
-        if (gone < 0 && inPicture(seen(i, cams[i], b), ratio, x, y + h / 2, WALL3)[1] < Math.max(zone.top - 0.05, 0.02)) gone = i;
+      // So far it stays in the picture.
+      const go = { back, cam, goes: n };
+      let gone = 0;
+      for (const top = Math.max(zone.top - (words.length ? 0.01 : 0.05), 0.02); gone < n - 1; gone++) {
+        const at = place(go, gone);
+        if (inPicture(seen(gone, at.y, at.back), ratio, x, y + h / 2, WALL3)[1] < top) break;
       }
-      if (gone < 0) gone = n - 1;
       const T = gone / CAM_RATE;
-      const score = Math.min(T, 1.6) / 1.6 + 0.9 * k - (back - 1) * 0.4 - (goes >= 0 && time(goes) < first ? 0.6 : 0);
-      if (!best || score > best.score) best = { spot: { k: "start", x, y, w, h, from: l.start - 1, to: time(gone) }, cam: cams, back: backs, score };
+      const score = Math.min(T, 1.6) / 1.6 + 0.9 * k - (back - 1) * 0.4 - (go.goes < n && time(go.goes) < first ? 0.6 : 0);
+      if (!best || score > best.score) best = { spot: { k: "start", x, y, w, h, from: l.start - 1, to: time(gone) }, back, cam, score };
     }
-  const { spot, cam, back } = best!;
-  const smoothed = soften(soften(Float32Array.from(cam), 7), 5);
+  const { spot } = best!;
+  const go = { back: best!.back, cam: best!.cam, goes: n };
+  const ways = usual.map((_, i) => place(go, i));
+  const smoothed = soften(soften(Float32Array.from(ways, (w) => w.y), 7), 5);
   const still = new Float32Array(l.cam.length);
   const far = new Float32Array(l.cam.length).fill(1);
   for (let i = 0; i < n; i++) {
     l.cam[i] += smoothed[i] - usual[i].y;
-    far[i] = back[i];
+    far[i] = ways[i].back;
     still[i] = 1 - smooth((time(i) - spot.to - 0.1) / 1.3);
   }
   l.hold = { still, back: soften(far, 6) };
   // As it is really seen: it goes before anything comes in front of it, or the edge of the picture cuts it.
   const mine = near(solids, spot.y - spot.h / 2, spot.y + spot.h / 2);
   for (let pass = 0; pass < 12; pass++) {
-    const wide = [l.start, l.start + 0.5, l.start + 1].every((t) => t > spot.to || inside(seenAt(l, look, t, ratio).seen, ratio, spot, { ...PICTURE, top: 0, low: 1 }));
-    if (wide) break;
+    const fits = [l.start, l.start + 0.5, l.start + 1].every((t) => {
+      if (t > spot.to) return true;
+      const { seen } = seenAt(l, look, t, ratio);
+      return inside(seen, ratio, spot, PICTURE) && !covered(seen, ratio, spot, t, words);
+    });
+    if (fits) break;
     [spot.w, spot.h, spot.y] = [spot.w * 0.95, spot.h * 0.95, spot.y - spot.h * 0.025];
   }
-  spot.to = lastFree(l, look, ratio, spot, mine, l.start, spot.to);
-  return spot;
+  const over = spot.to + GOES + 0.1;
+  spot.to = lastFree(l, look, ratio, spot, mine, words, l.start, spot.to);
+  return { spot, over };
 }
 
 /** Until when the whole name is seen from `from` on, with time to go before it is not. */
-function lastFree(l: StepsLayout, look: BeatStepsLook, ratio: number, s: SignSpot, solids: readonly Solid[], from: number, to: number): number {
-  for (let t = from; t < to + GOES; t += 1 / CAM_RATE) if (!free(l, look, ratio, s, solids, t)) return Math.max(from, t - GOES);
+function lastFree(l: StepsLayout, look: BeatStepsLook, ratio: number, s: SignSpot, solids: readonly Solid[], words: readonly Words[], from: number, to: number): number {
+  for (let t = from; t < to + GOES; t += 1 / CAM_RATE) if (!free(l, look, ratio, s, solids, t, words)) return Math.max(from, t - GOES);
   return to;
 }
+/** Words of the user lie over it now. */
+function covered(v: View3, ratio: number, s: SignSpot, t: number, words: readonly Words[]): boolean {
+  const now = words.filter((w) => w.from <= t && w.to > t);
+  if (!now.length) return false;
+  const y = [-0.5, 0.5].flatMap((a) => [-0.5, 0.5].map((b) => inPicture(v, ratio, s.x + a * s.w, s.y + b * s.h, WALL3)[1]));
+  return now.some((w) => Math.min(...y) < w.low && Math.max(...y) > w.top);
+}
 /** Nothing is in front of it, and it is all in the picture. */
-function free(l: StepsLayout, look: BeatStepsLook, ratio: number, s: SignSpot, solids: readonly Solid[], t: number, zone = PICTURE): boolean {
+function free(l: StepsLayout, look: BeatStepsLook, ratio: number, s: SignSpot, solids: readonly Solid[], t: number, words: readonly Words[] = [], zone = PICTURE): boolean {
   const { seen } = seenAt(l, look, t, ratio);
-  if (!inside(seen, ratio, s, zone)) return false;
+  if (!inside(seen, ratio, s, zone) || covered(seen, ratio, s, t, words)) return false;
   const b = box(s.x, s.y, s.w, s.h);
   // (The steps are gone when the shape at the end is there.)
   const steps = l.ending && t > l.ending.from + 0.36 ? [] : solids;
@@ -350,11 +388,13 @@ function atEnd(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: numb
   e.view *= more;
   const v = seenAt(l, look, l.end, ratio).seen;
   spot.x = wallAt(v, ratio, 0.5, inPicture(v, ratio, 0, spot.y, WALL3)[1])[0];
+  // A camera that sways must not cut it either.
+  for (let pass = 0; pass < 8 && ![e.done, (e.done + l.end) / 2, l.end].every((t) => inside(seenAt(l, look, t, ratio).seen, ratio, spot, PICTURE)); pass++) [spot.w, spot.h] = [spot.w * 0.95, spot.h * 0.95];
   // It comes as soon as the way is free, or when the shape is nearly there.
   const mine = near(solids, spot.y - spot.h / 2, spot.y + spot.h / 2);
   const least = e.pieces.length ? lerp(e.from, e.done, 0.66) : e.from + 0.4;
   let from = l.end;
-  while (from - 1 / CAM_RATE > least && free(l, look, ratio, spot, mine, from - 1 / CAM_RATE)) from -= 1 / CAM_RATE;
+  while (from - 1 / CAM_RATE > least && free(l, look, ratio, spot, mine, from - 1 / CAM_RATE, words)) from -= 1 / CAM_RATE;
   spot.from = from;
   return l.end - from > 0.7 ? spot : null;
 }
@@ -394,7 +434,7 @@ function onTheWay(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: n
         if (w < sizes[2] * 0.88 * wide) continue;
         const s: SignSpot = { k: "way", x, y, w, h: w / shape, from: 0, to: 0 };
         const mine = near(solids, s.y - s.h / 2, s.y + s.h / 2);
-        const ok = (k: number) => k * STEP + l.start < end && k > 0 && free(l, look, ratio, s, mine, l.start + k * STEP, zone);
+        const ok = (k: number) => k * STEP + l.start < end && k > 0 && free(l, look, ratio, s, mine, l.start + k * STEP, words, zone);
         if (!ok(i)) continue;
         let [a, b] = [i, i];
         while (i - a < 30 && ok(a - 1)) a--;
@@ -419,16 +459,24 @@ function onTheWay(l: StepsLayout, look: BeatStepsLook, sign: StepsSign, ratio: n
 
 /* ------------------------------------------------------------------ */
 
-/** Hangs the name into a reel that is laid out, and turns the camera to it. */
-export function hangSigns(l: StepsLayout, input: LayoutInput, words: readonly Words[] = []): void {
+/** From when to when. */
+export type Times = readonly (readonly [number, number])[];
+
+/** Hangs the name into a reel that is laid out, and turns the camera to it. Gives back at which times other words matter to it. */
+export function hangSigns(l: StepsLayout, input: LayoutInput, words: readonly Words[] = []): Times {
   const sign = signOf(input.look);
-  if (!sign || !l.steps.length) return;
+  if (!sign || !l.legs.length) return [];
   const { look, ratio } = input;
   const solids = solidsOf(l, look);
   const end = sign.where === "start" ? null : atEnd(l, look, sign, ratio, words, solids);
-  const start = sign.where === "end" ? null : atStart(l, look, sign, ratio, words, solids);
+  const { spot: start, until } = sign.where === "end" ? { spot: null, until: l.start } : atStart(l, look, sign, ratio, words, solids);
   const way = sign.way && l.end - l.start > SHORT ? onTheWay(l, look, sign, ratio, words, solids, start?.to ?? l.start - 2) : [];
   l.signs = [start, ...way, end].filter((s): s is SignSpot => !!s);
+  if (sign.way) return [[-Infinity, Infinity]];
+  const times: [number, number][] = [];
+  if (sign.where !== "end") times.push([l.start, until]);
+  if (sign.where !== "start" && l.ending) times.push([l.ending.from, Infinity]);
+  return times;
 }
 
 /** How much of a name has come out of the wall, 0..1 (a little more as it arrives). */

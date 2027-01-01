@@ -29,6 +29,18 @@ export interface SignSpot {
   to: number;
 }
 
+/** The last seconds belong to a shape only in a reel longer than this; a name alone at the end needs less. */
+const SHAPE_FROM = 5;
+const NAME_FROM = 2.6;
+/** In a short reel the name comes without the shape. */
+export const noShape = (start: number, end: number, sign: SignRoom | null | undefined) => !!sign?.shape && end - start <= SHAPE_FROM;
+/** When the end begins at the earliest, or null: no end but the last jump. `shape`: one was chosen. */
+export function endFrom(start: number, end: number, sign: SignRoom | null | undefined, usual: number): number | null {
+  const time = end - start;
+  if (time > SHAPE_FROM) return end - usual;
+  return sign?.shape && time >= NAME_FROM ? end - Math.max(1.2, time * 0.34) : null;
+}
+
 /** Into the picture from the side, and down onto the first step at (x, y). */
 export function fromTheSide(from: number, to: number, x: number, y: number, dir: 1 | -1, out: number): Leg {
   const x0 = -dir * out;
