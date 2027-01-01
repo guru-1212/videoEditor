@@ -18,6 +18,19 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.75",
+    title: "You choose which beats the ball strikes",
+    items: [
+      {
+        id: "75-heavy",
+        title: "Heavy: steps only on the strong sounds, rolling in between",
+        what: "You see every sound of your song as a bar. Drag the white line (dB): a sound that reaches it gets a step, and below it the ball rolls on the rail until the next strong one. Drag the two dots to choose the pitch (Hz): deep for the kick drum, middle for voices and guitar, high for hi-hats. The ball still strikes exactly on the sound.",
+        test: ["Home › Beat Steps: add a song and tap “Heavy” under “The ball lands on”.", "Drag the white line up: there are fewer steps and more rolling. Drag it down: there are more steps.", "Tap Deep, Middle and High, or drag the two dots, and listen with “Hear it”.", "For a reel you made before: open Style and tap “Heavy” there. The app listens to an older song once more, which can take a moment."],
+        help: "steps-heavy",
+      },
+    ],
+  },
+  {
     version: "1.0.74",
     title: "The steps are already there, and a size for the video",
     items: [

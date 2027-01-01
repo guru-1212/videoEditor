@@ -10,6 +10,7 @@ import { hasSubjects } from "@/lib/engine/shot-look";
 import { addGlowLayer, glowClips, syncGlow } from "@/lib/engine/beat-glow";
 import { syncTalk } from "@/lib/engine/talk-fit";
 import { refreshSteps, staleSteps, stepsClips } from "@/lib/engine/beat-steps";
+import { knowsPitch, withBands } from "@/lib/engine/beat-steps-heavy";
 import { produce, type Draft } from "immer";
 import { create } from "zustand";
 import { api, ApiError, uploadFile } from "@/lib/client/api";
@@ -343,15 +344,28 @@ export const useEditor = create<Editor>()((set, get) => {
 
   /** A "Beat Steps" reel whose song was listened to before the app could hear every note: the job that listens again. */
   let noteJob: { id: string; asset: string } | null = null;
+  /** Being asked for, and songs where it didn't work (they are tried again when the app is opened the next time). */
+  let hearing = false;
+  /** Goes up when a reel is left: an answer for the one before isn't taken for the next. */
+  let opened = 0;
+  const notHeard = new Set<string>();
+  /** Every note is known, and for "Heavy" also how deep or high each of them is. */
+  const allHeard = (p: Project) => !!p.analysis?.notes && (p.steps?.on !== "heavy" || !p.analysis.notes.length || knowsPitch(p.analysis.notes));
   async function hearNotes() {
     const p = get().project;
-    if (!(p?.steps || p?.water) || !p.audioAssetId || p.analysisStatus !== "done" || !p.analysis || p.analysis.notes || !get().assets[p.audioAssetId]) return;
+    if (hearing || noteJob || !(p?.steps || p?.water) || !p.audioAssetId || p.analysisStatus !== "done" || !p.analysis || allHeard(p) || !get().assets[p.audioAssetId] || notHeard.has(p.audioAssetId)) return;
+    hearing = true;
+    const now = opened;
     try {
       const job = await api.analyze(p.id, p.audioAssetId, p.beatSettings.sensitivity, p.beatSettings.manualBpm);
+      if (now !== opened) return;
       noteJob = { id: job.id, asset: p.audioAssetId };
       get().trackJob(job);
     } catch {
       /* The reel works as before; it is tried again when it is opened the next time. */
+      notHeard.add(p.audioAssetId);
+    } finally {
+      if (now === opened) hearing = false;
     }
   }
   /** Only the notes are taken over: beats moved, added or deleted by hand stay as they are. */
@@ -359,7 +373,17 @@ export const useEditor = create<Editor>()((set, get) => {
     noteJob = null;
     const p = get().project;
     const notes = (job.result?.analysis as BeatAnalysis | undefined)?.notes;
-    if (!notes || !(p?.steps || p?.water) || !p.analysis || p.analysis.notes || p.audioAssetId !== asset) return;
+    if (!notes || (notes.length && !knowsPitch(notes))) notHeard.add(asset);
+    // Another song by now: that one may have to be listened to as well.
+    if (p && p.audioAssetId !== asset) return void hearNotes();
+    if (!notes || !(p?.steps || p?.water) || !p.analysis) return;
+    if (p.analysis.notes) {
+      // Only their pitch was missing: the notes themselves stay as they were, and so does the reel with every other choice.
+      if (!p.analysis.notes.length || knowsPitch(p.analysis.notes)) return;
+      get().update((d) => void (d.analysis!.notes = withBands(p.analysis!.notes!, notes)), { history: false });
+      if (p.steps?.on === "heavy" && knowsPitch(get().project!.analysis!.notes)) get().notify("Your song is ready: deep and high sounds can be told apart now", "ok");
+      return;
+    }
     const count = (x: Project | null) => (x ? stepsClips(x.clips)[0]?.fx?.steps?.song.hits.length : undefined) ?? 0;
     const before = count(p);
     get().update((d) => void (d.analysis!.notes = notes), { history: false });
@@ -445,6 +469,10 @@ export const useEditor = create<Editor>()((set, get) => {
           clearTimeout(t);
           pollers.delete(id);
         }
+      // (The song of this reel is listened to again when it is opened the next time.)
+      noteJob = null;
+      hearing = false;
+      opened++;
       if (saveTimer) clearTimeout(saveTimer);
       set({ ...initial });
     },
@@ -462,6 +490,7 @@ export const useEditor = create<Editor>()((set, get) => {
       next = syncGlow(next, p);
       commitProject(next, opts?.history !== false);
       if (next.clips !== p.clips) placeLights();
+      if (next.steps?.on === "heavy" && next.steps !== p.steps) void hearNotes();
     },
 
     setClips(fn) {
@@ -491,7 +520,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const { past, project, future } = get();
       if (!past.length || !project) return;
       const prev = past[past.length - 1];
-      set({ past: past.slice(0, -1), future: [project, ...future].slice(0, HISTORY_LIMIT), project: keepVolatile(prev, project), saveState: "dirty" });
+      set({ past: past.slice(0, -1), future: [project, ...future].slice(0, HISTORY_LIMIT), project: heardAgain(keepVolatile(prev, project), prev), saveState: "dirty" });
       pruneSelection();
       hearAgain(project);
       scheduleSave();
@@ -500,7 +529,7 @@ export const useEditor = create<Editor>()((set, get) => {
       const { past, project, future } = get();
       if (!future.length || !project) return;
       const next = future[0];
-      set({ future: future.slice(1), past: [...past, project], project: keepVolatile(next, project), saveState: "dirty" });
+      set({ future: future.slice(1), past: [...past, project], project: heardAgain(keepVolatile(next, project), next), saveState: "dirty" });
       pruneSelection();
       hearAgain(project);
       scheduleSave();
@@ -725,6 +754,11 @@ export const useEditor = create<Editor>()((set, get) => {
             if (e instanceof ApiError && e.status === 404) {
               pollers.delete(job.id);
               exporting.delete(job.id);
+              if (noteJob?.id === job.id) {
+                notHeard.add(noteJob.asset);
+                noteJob = null;
+                set((s) => ({ jobs: { ...s.jobs, [job.id]: { ...job, status: "canceled" } } }));
+              }
             }
             else get().trackJob(job); // transient: keep polling
           }
@@ -882,6 +916,10 @@ export const useEditor = create<Editor>()((set, get) => {
     set((s) => ({ selection: s.selection.filter((id) => ids.has(id)) }));
   }
 });
+
+/** A step back (or forward) to before the song's pitch was known: with it, "Heavy" lands on other sounds than it did then. */
+const heardAgain = (now: Project, then: Project): Project =>
+  now.steps?.on === "heavy" && now.analysis && now.analysis !== then.analysis && then.analysis ? { ...now, clips: refreshSteps(now) } : now;
 
 /** Undo/redo must not roll back server-driven state (analysis results). */
 function keepVolatile(target: Project, current: Project): Project {

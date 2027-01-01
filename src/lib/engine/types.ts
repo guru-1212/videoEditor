@@ -622,18 +622,32 @@ export interface BeatStepsSong {
   drop: number | null;
   /** How loud the song is, one letter per 0.1 s from second 0 (see encodeLevels). */
   level: string;
+  /** "Heavy": where nothing is landed on for longer than this (seconds) the ball rolls on a rail. Missing = only in long pauses. */
+  roll?: number;
 }
 
 /**
  * What the ball lands on. "auto": every beat and every clear sound between them; "all": also the softest
- * ones; "beats": only the beat; "half": every second beat; "strong": only the strong beats.
+ * ones; "beats": only the beat; "half": every second beat; "strong": only the strong beats; "heavy": only
+ * the sounds that are loud enough in the pitch the user chose, and between them it rolls.
  */
-export type StepsOn = "auto" | "all" | "beats" | "half" | "strong";
+export type StepsOn = "auto" | "all" | "beats" | "half" | "strong" | "heavy";
+
+/** Which sounds get a step in "heavy". */
+export interface StepsHeavy {
+  /** dB against the loudest sound of the song in this pitch (0 or less): from here on it is a landing. */
+  line: number;
+  /** The pitch that is listened to, in Hz. */
+  low: number;
+  high: number;
+}
 
 /** The setup of a "Beat Steps" reel. */
 export interface BeatStepsSetup {
   look: BeatStepsLook;
   on: StepsOn;
+  /** What the user set for "heavy". It is kept while another choice is on. */
+  heavy?: StepsHeavy;
   /** Words at the top of the reel; empty = none. */
   title: string;
   /** The ready look it started from (only to show which one is chosen). */
@@ -1078,8 +1092,9 @@ export interface BeatAnalysis {
   rolls?: { start: number; end: number; strength: number }[];
   /** Bass hits (kicks, 808s) with strength 0..1 (= how sure). Missing in analyses made before. */
   bass?: { time: number; strength: number }[];
-  /** Every sound that starts: drums, but also notes and soft or very fast ones. Missing in analyses made before. */
-  notes?: { time: number; strength: number }[];
+  /** Every sound that starts: drums, but also notes and soft or very fast ones. Missing in analyses made before.
+   * `bands`: how loud each of them is in every pitch (see beat-steps-heavy.ts); missing in analyses made before. */
+  notes?: { time: number; strength: number; bands?: string }[];
   params: { sensitivity: number; manualBpm: number | null };
   analyzedAt: string;
 }

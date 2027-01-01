@@ -29,6 +29,7 @@ import { findRolls } from "../../engine/buildups";
 import { detectBassHits, markBassBeats } from "./bass";
 import { beatSounds } from "./instruments";
 import { findNotes } from "./notes";
+import { addBands } from "./pitch";
 import { buildSections, energyBoundaries, mergeBoundaries, MIN_SECTION_S, segmentBoundaries, snapToDownbeats, type Section } from "./sections";
 
 export const SCHEMA_VERSION = 1;
@@ -114,7 +115,7 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, opts: 
   };
 
   report(12, "Listening for every note");
-  const notes = findNotes(y, sr);
+  const notes = addBands(y, sr, findNotes(y, sr));
 
   if (y.length < N_FFT) {
     let loud = false;

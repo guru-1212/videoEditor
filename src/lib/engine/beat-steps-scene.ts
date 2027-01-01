@@ -76,7 +76,7 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene
     if (drop == null && song.drop != null && song.drop >= p.from && song.drop < p.to) drop = put(song.drop);
   }
   const pair = !!pairOf(steps);
-  const input: LayoutInput = { hits, drop: steps.burst || steps.almost || pair ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio };
+  const input: LayoutInput = { hits, drop: steps.burst || steps.almost || pair ? drop : null, start, end, look: steps, seed: clip.gen?.seed ?? clip.id, ratio, ...(song.roll != null && { roll: song.roll }) };
   const layout = placeOf(steps) ? layoutPlace(input) : pair ? layoutPair(input) : layoutSteps(input);
   const art = artOf(steps);
   if (art) layout.art = hangArt(layout, art, Math.min(3.4, (layout.view * ratio) / 2), input.seed);
