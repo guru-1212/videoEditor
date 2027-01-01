@@ -157,10 +157,11 @@ const toLook = async () => {
 };
 const checked = (id) => d.locator(`[data-steps-choice="${id}"]`).getAttribute("aria-checked");
 /** How many of 100 dots of a frame are the green field of the photo. */
+// (A green light tube has more blue in it than the spot.)
 const green = (mp4, t) => {
   const px = ff("-ss", String(t), "-i", mp4, "-frames:v", "1", "-vf", "scale=108:192:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-");
   let n = 0;
-  for (let i = 0; i < px.length; i += 3) if (px[i + 1] > 110 && px[i + 1] > px[i] * 1.8 && px[i + 1] > px[i + 2] * 1.6) n++;
+  for (let i = 0; i < px.length; i += 3) if (px[i + 1] > 110 && px[i + 1] > px[i] * 1.8 && px[i + 1] > px[i + 2] * 2.9) n++;
   return Math.round((n / (px.length / 3)) * 1000) / 10;
 };
 

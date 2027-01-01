@@ -140,6 +140,8 @@ export class Scene3D implements Steps3D {
     return made.texture;
   }
 
+  private lamp: T.SpotLight | null = null;
+
   private paper(kind: StepsWall): WallPaper {
     let p = this.papers.get(kind);
     if (!p) this.papers.set(kind, (p = kind === "brick" ? bricks() : kind === "wood" ? planks(8) : kind === "grid" ? neonGrid() : kind === "hearts" ? hearts() : plaster()));
@@ -155,7 +157,7 @@ export class Scene3D implements Steps3D {
     let m = this.walls.get(kind);
     const size = 34;
     if (!m) {
-      const p = this.paper(kind);
+      const p = kind === "smooth" ? null : this.paper(kind);
       let g: T.BufferGeometry;
       if (kind === "curtain") {
         // Heavy cloth in folds: they repeat every 6 units.
@@ -167,16 +169,16 @@ export class Scene3D implements Steps3D {
         }
         g.computeVertexNormals();
       } else g = new T.PlaneGeometry(size, size);
-      const mat = new T.MeshStandardMaterial({ roughness: kind === "curtain" ? 0.7 : p.roughness, metalness: kind === "grid" ? 0.35 : 0 });
+      const mat = new T.MeshStandardMaterial({ roughness: kind === "curtain" ? 0.7 : (p?.roughness ?? 0.92), metalness: kind === "grid" ? 0.35 : 0 });
       const uv = g.attributes.uv;
       const [w, h] = kind === "curtain" ? [36, size] : [size, size];
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / p.units[0], (uv.getY(i) * h) / p.units[1]);
-      if (kind !== "curtain") {
+      if (p) for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / p.units[0], (uv.getY(i) * h) / p.units[1]);
+      if (p && kind !== "curtain") {
         mat.map = p.map;
         mat.bumpMap = p.bump;
         mat.bumpScale = p.depth;
       }
-      if (p.glow) {
+      if (p?.glow) {
         mat.emissiveMap = p.glow;
         mat.emissive.set(0xffffff);
       }
@@ -185,7 +187,7 @@ export class Scene3D implements Steps3D {
       this.walls.set(kind, m);
       this.scene.add(m);
     }
-    const [ux, uy] = kind === "curtain" ? [6, 1] : this.paper(kind).units;
+    const [ux, uy] = kind === "curtain" ? [6, 1] : kind === "smooth" ? [1, 1] : this.paper(kind).units;
     // It goes along with the camera in whole tiles, so it seems to stand still.
     m.position.set(Math.round(f.cam.x / ux) * ux, Math.round(f.cam.y / uy) * uy, WALL3);
     if (kind === "grid") {
@@ -203,7 +205,7 @@ export class Scene3D implements Steps3D {
    */
   private prepare(f: Frame3) {
     const rail = f.look.rail ?? "ladder";
-    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" ? ["tube", "glass"] : [f.look.step];
+    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" || f.look.step === "plate" ? [f.look.step, "glass"] : [f.look.step];
     const key = `${f.look.step}|${rail}|${f.look.wall}|${f.look.ball}|${!!f.look.decor}`;
     if (this.warm.has(key)) return;
     this.warm.add(key);
@@ -248,6 +250,28 @@ export class Scene3D implements Steps3D {
     return p.scale;
   }
 
+  /** Between the plates the ball itself throws the long shadows, away from it. Made when a look first needs it: one light more means new shaders. */
+  private fromBall(f: Frame3) {
+    const b = f.look.step === "plate" ? f.ball : null;
+    if (!this.lamp) {
+      if (!b) return;
+      const l = (this.lamp = new T.SpotLight(0x969eff, 0, 9, 1.28, 0.55, 1.1));
+      l.castShadow = true;
+      l.shadow.mapSize.set(1024, 1024);
+      l.shadow.bias = -0.002;
+      l.shadow.normalBias = 0.04;
+      l.shadow.radius = 9;
+      l.shadow.camera.near = 0.06;
+      this.scene.add(l, l.target);
+    }
+    const l = this.lamp;
+    l.visible = f.look.step === "plate";
+    l.intensity = b ? (5 + 3 * f.level + 3.7 * b.hot) * f.look.ballGlow : 0;
+    if (!b) return;
+    l.position.set(b.x, b.y, -b.r - 0.08);
+    l.target.position.set(b.x, b.y, WALL3);
+  }
+
   draw(f: Frame3): CanvasImageSource | null {
     if (this.lost || this.gl.getContext().isContextLost()) {
       // Never a video that is flat from the middle on.
@@ -288,7 +312,8 @@ export class Scene3D implements Steps3D {
       s.map = null;
     }
     // Long tubes throw long shadows: lighter ones, or the wall would be full of them.
-    s.intensity = look.step === "tube" ? 0.26 : 1;
+    s.intensity = look.step === "tube" ? 0.26 : look.step === "plate" ? 0.3 : look.step === "tile" ? 0.62 : 1;
+    this.fromBall(f);
     const wide = cam.view * 0.72;
     Object.assign(s.camera, { left: -wide, right: wide, top: wide, bottom: -wide, near: 1, far: 32 });
     s.camera.updateProjectionMatrix();
@@ -326,7 +351,7 @@ export class Scene3D implements Steps3D {
     // The rails: built once for each, thrown away when they are long gone.
     for (const x of this.rails.values()) for (const o of x.objects) o.root.visible = false;
     for (const x of f.rails) {
-      const kind = `${look.rail ?? "ladder"}${f.r.toFixed(3)}`;
+      const kind = `${look.rail ?? "ladder"}${f.r.toFixed(3)}${f.metal ?? ""}`;
       let made = this.rails.get(x.rail);
       if (made && made.kind !== kind) {
         made.objects.forEach((o) => (scene.remove(o.root), o.dispose()));
@@ -335,7 +360,7 @@ export class Scene3D implements Steps3D {
       }
       if (!made) this.rails.set(x.rail, (made = { objects: [], kind, used: 0 }));
       made.used = this.frame;
-      if (!made.objects[x.part]) scene.add((made.objects[x.part] = makeRail(x, f.r, look.rail ?? "ladder")).root);
+      if (!made.objects[x.part]) scene.add((made.objects[x.part] = makeRail(x, f.r, look.rail ?? "ladder", f.metal)).root);
       made.objects[x.part].set(x);
     }
     for (const [k, x] of this.rails)

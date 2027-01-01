@@ -377,6 +377,7 @@ export const BALL_COLORS: Record<StepsBall, BeatStepsLook["ballColors"]> = {
   rainbow: ["#ff3f7e", "#ffd23c", "#38c8ff"],
   bubble: ["#cfeaff", "#8fd0ff", "#ffd0f4"],
   pearl: ["#fff4ee", "#ffd6e6", "#d6e6ff"],
+  cricket: ["#8f0f18", "#ff8a6a", "#f4ecdd"],
   gem: ["#c2274a", "#ff6a86", "#ffe3ea"],
 };
 

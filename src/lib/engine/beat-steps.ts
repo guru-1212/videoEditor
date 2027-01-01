@@ -16,7 +16,7 @@ import { validCut } from "./cuts";
 import { chooseSongWindow, type GenerateOptions, type GenerateResult } from "./generator";
 import { makeClip, meanEnergy, syntheticBeats, TRACK_IDS } from "./project";
 import { BASE_TEXT } from "./text-templates";
-import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit } from "./types";
+import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit, type StepsWay } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -86,6 +86,9 @@ const SOFT_RAINBOW = ["#f08aa8", "#f0cf85", "#7fd0b0", "#7fb8e8", "#b49ae6"];
 export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook> }[] = [
   { id: "tubes", name: "Light tubes", look: { ball: "gem", ballColors: BALL_COLORS.gem, step: "tube", rail: "pins", camera: "wide", colors: tones("play"), hits: ["light"], wallColor: "#6c748a", bright: 0.43, art: newArt("pets") } },
   { id: "calm", name: "Calm tubes", look: { ball: "gem", ballColors: ["#c98a3a", "#ffc873", "#fff3dc"], step: "tube", rail: "pins", camera: "wide", colors: tones("calm"), hits: ["light"], wallColor: "#56668e", bright: 0.41, glow: 0.58, art: newArt("love") } },
+  { id: "updown", name: "Up & down", look: { ball: "cricket", ballColors: BALL_COLORS.cricket, ballGlow: 0.1, trail: 0, step: "tile", way: "updown", rail: "curve", camera: "high", colors: ["#ffa21a"], tile: { dark: ["#7a140c", "#6e3212", "#1c0c0c"], shine: "#ff5a1e", metal: "#8a4a2a" }, hits: ["light"], wall: "smooth", wallColor: "#8f6548", glow: 0.55 } },
+  { id: "updowncool", name: "Up & down, cool", look: { ball: "cricket", ballColors: BALL_COLORS.cricket, ballGlow: 0.1, trail: 0, step: "tile", way: "updown", rail: "curve", camera: "high", colors: ["#8fc4ff", "#a9a2ff", "#8fe0cc"], tile: { dark: ["#1d2c50", "#16343c", "#10131f"], shine: "#4a78e0", metal: "#8e99b3" }, hits: ["light"], wall: "smooth", wallColor: "#56658a", glow: 0.55 } },
+  { id: "plates", name: "Curved plates", look: { ball: "swirl", ballColors: ["#2f6dff", "#43e0d2", "#ffd84a"], ballGlow: 0.28, trail: 0.1, step: "plate", rail: "curve", camera: "deep", colors: ["#c94fd8", "#45c45a", "#e0cf45", "#4f5ae0", "#e0a05a"], hits: ["light"], wall: "smooth", wallColor: "#5a5c64", bright: 0.3, glow: 0.5 } },
   { id: "chrome", name: "Chrome", look: {} },
   { id: "stage", name: "On stage", look: { ball: "gold", ballColors: BALL_COLORS.gold, step: "band", colors: ["#f08ab4", "#f0d080", "#7fd6da", "#b49ae6"], hits: ["light", "sparks", "notes"], wall: "curtain", wallColor: "#7a2440", bright: 0.42, decor: true, ending: "note" } },
   { id: "neon", name: "Neon night", look: { ball: "lightning", ballColors: BALL_COLORS.lightning, step: "neon", rail: "pipe", hits: ["light", "sparks", "lightning"], wall: "grid", wallColor: "#4a5fb0", bright: 0.36 } },
@@ -122,17 +125,23 @@ export const GLOW_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook
 
 export const looksOf = (style: BeatStepsLook["style"]) => (style === "3d" ? STEP_LOOKS : GLOW_LOOKS);
 
+/** The way the user has chosen for the ball, also while "up and down" takes its place. */
+export const ownWay = (l: BeatStepsLook): StepsWay => (l.way === "updown" ? l.wayWas : l.way) ?? "mix";
+export const upDown = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ way: "updown", wayWas: ownWay(l) });
+
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: l.way ?? "mix", style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place });
 /** The user's own photos on the wall stay there; ready drawings belong to the look. */
 const artFor = (l: BeatStepsLook, next: BeatStepsLook["art"]): Partial<BeatStepsLook> => ({ art: next ? { ...next, photos: l.art?.photos ?? [], ...(l.art?.set === "mine" && l.art.photos.length > 0 && { set: "mine" }) } : l.art ? { ...l.art, on: l.art.on && l.art.photos.length > 0 } : null });
+/** Nothing hangs on the smooth wall; the user's photos are kept for the other ones. */
+export const bare = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ art: l.art ? { ...l.art, on: false } : null });
 /** Of two people on two balls the first one stays as well. */
 const firstOfTwo = (l: BeatStepsLook): Partial<BeatStepsLook> => (l.pair?.on && l.ball === "photo" ? { ball: l.ball, ballColors: l.ballColors } : {});
 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...artFor(look, p.look.art), ...firstOfTwo(look) };
+  const next = { ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) };
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
@@ -159,10 +168,16 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
   const set = one(STEP_COLORS).colors;
   if (look.style === "3d") {
     const room = one(ROOMS);
-    const ball = one(["chrome", "gold", "rainbow", "bubble", "pearl", "gem", "swirl", "lightning", "fire", "ice", "disco"] as const);
+    const ball = one(["chrome", "gold", "rainbow", "bubble", "pearl", "gem", "cricket", "swirl", "lightning", "fire", "ice", "disco"] as const);
     const art = artFor(look, pick() > 0.6 && room.wall !== "sky" ? newArt(one(DRAWN_SETS)) : null);
     // Between light tubes: a plain wall, and the camera that sees deep into them.
-    if ((room.wall === "plain" || room.wall === "color") && pick() > 0.5)
+    const plain = room.wall === "plain" || room.wall === "color";
+    // Up and down between small tiles, or between curved plates, in front of one smooth colour.
+    if (plain && pick() > 0.6) {
+      const up = pick() > 0.35;
+      return { ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], ballGlow: 0.25, trail: 0.1, step: up ? "tile" : "plate", ...(up && upDown(look)), rail: "curve", camera: up ? "high" : "deep", colors: set, hits: ["light"], wall: "smooth", wallColor: one(ROOMS[0].colors), dropColor: set[0], bright: 0.38, mood: "none", ending, ...bare(look), ...firstOfTwo(look) };
+    }
+    if (plain && pick() > 0.5)
       return { ...BASE, ...kept, ball, ballColors: BALL_COLORS[ball], step: "tube", rail: "pins", camera: "wide", colors: set, hits: ["light"], wall: room.wall, wallColor: one(room.colors), dropColor: set[0], bright: 0.36, mood: "none", ending, ...artFor(look, look.hidden?.on && look.hidden.photo ? null : newArt(one(DRAWN_SETS))), ...firstOfTwo(look) };
     // Things you strike belong to a wall of a room, lines of light to a dark one.
     const step = one(

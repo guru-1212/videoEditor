@@ -44,6 +44,10 @@ export interface Block3 {
   n: number;
   /** 0..1: how far it has come out of the wall. */
   out?: number;
+  /** A tile: its colour until it is hit, and the light it throws on the wall. */
+  dark?: Rgb;
+  shine?: Rgb;
+  metal?: Rgb;
 }
 
 export interface Rail3 {
@@ -119,6 +123,8 @@ export interface Frame3 {
   t: number;
   /** How loud the song is, 0..1. */
   level: number;
+  /** Of arms and rails, where the look has its own. */
+  metal?: Rgb;
   blocks: Block3[];
   rails: Rail3[];
   panel?: Panel3 | null;
@@ -164,7 +170,7 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
   // From the side, from above, and turned like a phone held at a slant (radians).
   let [side, above, roll, near] = [0, 0.32, 0, 1];
   // How far away it stands, in heights of the picture.
-  const deep = camera === "wide" ? 1.08 : 1.95;
+  const deep = camera === "wide" ? 1.08 : camera === "deep" ? 0.86 : 1.95;
   if (camera === "tilt") [side, above, roll, near] = [-0.6, 0.36, -0.1, 1.1];
   else if (camera === "close") [side, above, roll, near] = [-0.5, 0.4, -0.07, 0.72];
   else if (camera === "swing") {
@@ -172,6 +178,8 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
     [side, above, roll, near] = [0.72 * a, 0.34 + 0.06 * Math.cos((t * Math.PI * 2) / 9), 0.09 * a, 1.1];
   }
   else if (camera === "wide") [side, above] = [0, 0.02];
+  else if (camera === "deep") [side, above, roll] = [0.1 * Math.sin(t / 2.1), 0.02, 0.09 * Math.sin(t / 2.7)];
+  else if (camera === "high") [side, above, roll] = [-0.34, 1.02, -0.13];
   const mid = (a: number, b: number) => a + (b - a) * straight;
   if (camera !== "wide") [side, above, roll, near] = [mid(side, -0.12), mid(above, 0.24), mid(roll, 0), mid(near, 1.02)];
   const dist = cam.view * deep * near;
@@ -192,10 +200,10 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
 /** The camera that stands straight in front of a photo. */
 export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], fov: 2 * Math.atan(1 / (2 * 1.95)) });
 
-const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl" };
-const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc" };
+const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl", cricket: "swirl" };
+const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc", plate: "disc", tile: "glass" };
 /** The flat picture of something that exists only in 3D. */
 export function flatLook(look: BeatStepsLook): BeatStepsLook {
-  const wall = look.wall === "curtain" || look.wall === "wood" || look.wall === "hearts" ? "color" : look.wall === "grid" ? "plain" : look.wall;
+  const wall = look.wall === "curtain" || look.wall === "wood" || look.wall === "hearts" ? "color" : look.wall === "grid" || look.wall === "smooth" ? "plain" : look.wall;
   return { ...look, wall, ball: FLAT_BALL[look.ball] ?? look.ball, step: FLAT_STEP[look.step] ?? look.step };
 }

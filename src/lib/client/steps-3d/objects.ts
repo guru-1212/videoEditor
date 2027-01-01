@@ -2,7 +2,7 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { WALL3, type Block3, type Rail3 } from "@/lib/engine/beat-steps-3d";
-import { TUBE_R } from "@/lib/engine/beat-steps-path";
+import { PLATE_W, TUBE_R } from "@/lib/engine/beat-steps-path";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import type { StepsKind, StepsRail } from "@/lib/engine/types";
 import { lightRow, planks, rainbowMetal, softDot, windowView, type WallPaper } from "./textures";
@@ -191,8 +191,170 @@ function makeTube(): StepObject {
   };
 }
 
+/** Matt black, for the arms of the plates. */
+const coal = () => (coalMat ??= std({ color: 0x0c0c0f, roughness: 0.5, metalness: 0.3, envMapIntensity: 0.25 }));
+let coalMat: Std | null = null;
+
+/** A long plate with round corners, bent up at both long sides. Its middle lies at y = 0, its length along z. */
+const plateShape = () =>
+  geo("plate", () => {
+    const [W, L, H, BEND, ROUND] = [PLATE_W / 2, 1.55, 0.03, 0.12, 0.16];
+    const [N, M] = [16, 20];
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (const side of [1, -1]) {
+      const first = pos.length / 3;
+      for (let j = 0; j <= M; j++) {
+        const z = -L + (2 * L * j) / M;
+        const e = Math.max(0, Math.abs(z) - (L - ROUND));
+        const half = W - (ROUND - Math.sqrt(Math.max(0, ROUND * ROUND - e * e)));
+        for (let i = 0; i <= N; i++) {
+          const u = -1 + (2 * i) / N;
+          const rim = Math.max(0, Math.abs(u) - 0.9) / 0.1;
+          pos.push(u * half, BEND * ((u * half) / W) ** 2 + side * H * (1 - 0.35 * rim * rim), z);
+        }
+      }
+      for (let j = 0; j < M; j++)
+        for (let i = 0; i < N; i++) {
+          const a = first + j * (N + 1) + i;
+          const c = a + N + 1;
+          if (side > 0) idx.push(a, c, a + 1, a + 1, c, c + 1);
+          else idx.push(a, a + 1, c, a + 1, c + 1, c);
+        }
+    }
+    // The rim between the two faces.
+    const under = (M + 1) * (N + 1);
+    const edge = (n: number, at: (i: number) => number) => {
+      for (let i = 0; i < n; i++) {
+        const [a, b] = [at(i), at(i + 1)];
+        idx.push(a, b, a + under, b, b + under, a + under);
+      }
+    };
+    edge(M, (i) => (M - i) * (N + 1) + N);
+    edge(M, (i) => i * (N + 1));
+    edge(N, (i) => M * (N + 1) + i);
+    edge(N, (i) => N - i);
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  });
+
+const bentArm = (key: string, pts: [number, number, number][], r: number) => geo(key, () => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map((p) => new T.Vector3(...p)), false, "catmullrom", 0.35), 40, r, 12));
+/** Where the middle of a plate is, in front of the ball's way. */
+const PLATE_Z = 0.55;
+
+/** A long curved plate on two bent black arms: nearly black until its beat, then one full colour. */
+function makePlate(): StepObject {
+  const root = new T.Group();
+  const body = new T.Group();
+  const mat = new T.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.1, clearcoatRoughness: 0.35, side: T.DoubleSide });
+  const plate = shadow(new T.Mesh(plateShape(), mat));
+  plate.position.z = PLATE_Z;
+  const stand = new T.Group();
+  const w = WALL3;
+  const ways: [number, number, number][][] = [
+    [[0, -0.5, w], [0, -0.5, w + 0.32], [0, -0.42, w + 0.75], [0, -0.2, -0.45], [0, -0.06, -0.3]],
+    [[0, -0.3, w], [0, -0.34, w + 0.5], [0, -0.34, -0.2], [0, -0.28, 0.5], [0, -0.05, 0.85]],
+  ];
+  ways.forEach((pts, i) => {
+    const foot = shadow(new T.Mesh(geo("plate-foot", () => new T.SphereGeometry(0.115, 18, 12)), coal()));
+    foot.position.set(...pts[0]);
+    foot.scale.z = 0.55;
+    const end = pts[pts.length - 1];
+    const knob = shadow(new T.Mesh(geo("plate-knob", () => new T.SphereGeometry(0.085, 16, 12)), coal()));
+    knob.position.set(...end);
+    const screw = new T.Mesh(cylinder(0.05, 0.1, 14), coal());
+    screw.position.set(0, 0, end[2]);
+    stand.add(shadow(new T.Mesh(bentArm(`plate-arm${i}`, pts, 0.048), coal())), foot, knob, screw);
+  });
+  const light = addsLight();
+  const halo = new T.Mesh(geo("tube-halo", () => new T.PlaneGeometry(1, 1)), light);
+  halo.scale.setScalar(6);
+  halo.position.set(0, -0.1, WALL3 + 0.03);
+  body.add(plate, stand);
+  root.add(halo, body);
+  const c = new T.Color();
+  return {
+    root,
+    set(b) {
+      setColor(c, b.c);
+      const on = Math.min(1, b.lit * 4);
+      root.position.set(b.x, b.y, 0);
+      body.position.z = (1 - (b.out ?? 1)) * (WALL3 - 1.4);
+      body.rotation.z = b.tilt;
+      body.scale.setScalar(Math.max(0.001, b.size));
+      stand.visible = b.arms;
+      mat.envMapIntensity = 0.16 + 0.3 * on;
+      mat.clearcoat = 0.35 * on;
+      mat.emissive.copy(c);
+      mat.emissiveIntensity = 0.6 * b.lit;
+      mat.color.set(0x17181c).lerp(INK.copy(c).multiplyScalar(0.34), on);
+      halo.visible = b.lit > 0.01;
+      light.color.copy(c).multiplyScalar(0.06 * b.lit);
+    },
+  };
+}
+
+/** A small square tile on one short arm, struck from the side it looks to: dark until its beat, then it glows, and the wall behind it. */
+function makeTile(): StepObject {
+  const root = new T.Group();
+  const body = new T.Group();
+  const mat = new T.MeshPhysicalMaterial({ roughness: 0.38, metalness: 0.05, clearcoat: 0.5, clearcoatRoughness: 0.25, envMapIntensity: 0.6 });
+  const plate = shadow(new T.Mesh(undefined, mat));
+  const metal = std({ metalness: 0.75, roughness: 0.38 });
+  const screw = std({ color: 0x2a1410, metalness: 0.5, roughness: 0.5 });
+  const stand = new T.Group();
+  const foot = shadow(new T.Mesh(geo("tile-foot", () => new T.SphereGeometry(0.1, 18, 12)), metal));
+  foot.position.set(0, -0.34, WALL3 + 0.02);
+  const knob = shadow(new T.Mesh(geo("tile-knob", () => new T.SphereGeometry(0.062, 14, 10)), metal));
+  knob.position.set(0, -0.09, -0.1);
+  stand.add(shadow(new T.Mesh(bentArm("tile-arm", [[0, -0.34, WALL3], [0, -0.34, WALL3 + 0.5], [0, -0.3, -0.42], [0, -0.05, -0.1]], 0.036), metal)), foot, knob);
+  const screws = [-1, 1].map((side) => ({ side, m: new T.Mesh(cylinder(0.036, 0.16, 12), screw) }));
+  const light = addsLight();
+  const halo = new T.Mesh(geo("tube-halo", () => new T.PlaneGeometry(1, 1)), light);
+  halo.scale.setScalar(4.4);
+  halo.position.set(0, -0.1, WALL3 + 0.03);
+  body.add(plate, stand, ...screws.map((s) => s.m));
+  root.add(halo, body);
+  const [c, dark] = [new T.Color(), new T.Color()];
+  let shape = "";
+  return {
+    root,
+    set(b) {
+      const is = `tile${near(b.len, 0.03)},${near(b.h, 0.03)},${near(b.d, 0.03)}`;
+      if (is !== shape) {
+        shape = is;
+        plate.geometry = geo(is, () => new RoundedBoxGeometry(near(b.len, 0.03), near(b.h, 0.03), near(b.d, 0.03), 4, 0.035));
+        for (const s of screws) s.m.position.set(s.side * b.len * 0.24, 0, s.side * b.d * 0.1);
+      }
+      root.position.set(b.x, b.y, 0);
+      body.position.z = b.z + (1 - (b.out ?? 1)) * (WALL3 - 0.5);
+      body.rotation.z = b.tilt;
+      body.scale.setScalar(Math.max(0.001, b.size));
+      stand.visible = b.arms;
+      for (const s of screws) s.m.visible = b.arms;
+      setColor(c, b.c);
+      const on = Math.min(1, b.lit * 4);
+      if (b.dark) setColor(dark, b.dark);
+      else dark.copy(c).multiplyScalar(0.16);
+      mat.color.copy(dark).lerp(INK.copy(c).multiplyScalar(0.3), on);
+      mat.emissive.copy(c);
+      mat.emissiveIntensity = 0.66 * b.lit;
+      setColor(metal.color, b.metal ?? SILVER);
+      // (The shape at the end stands close together: there the glow would add up.)
+      halo.visible = b.lit > 0.01 && b.arms;
+      setColor(light.color, b.shine ?? b.c).multiplyScalar(0.085 * b.lit);
+    },
+  };
+}
+const SILVER: Rgb = [142, 153, 179];
+
 export function makeStep(kind: StepsKind): StepObject {
   if (kind === "tube") return makeTube();
+  if (kind === "plate") return makePlate();
+  if (kind === "tile") return makeTile();
   const root = new T.Group();
   const body = new T.Group();
   root.add(body);
@@ -466,7 +628,7 @@ export interface RailObject {
 
 const DOTS = 64;
 
-export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject {
+export function makeRail(r: Rail3, radius: number, kind: StepsRail, tone?: Rgb): RailObject {
   const root = new T.Group();
   const p = r.rail.parts[r.part];
   const long = Math.max(0.2, (p.b - p.a) * r.rail.length);
@@ -534,6 +696,22 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
     line(Math.cos(from) * R, Math.sin(from) * R, 0.045, bright);
     line(Math.cos(to) * R, Math.sin(to) * R, 0.045, bright);
     pin(R * 0.5, -R * 0.85);
+  } else if (kind === "curve") {
+    // Two thin rods on a pin near each end, with round feet on the wall.
+    if (tone) setColor(metal.color, tone);
+    metal.metalness = 0.8;
+    metal.roughness = 0.3;
+    const off = radius + 0.02;
+    line(off, 0.17, 0.03, metal);
+    line(off, -0.19, 0.03, metal);
+    const between = Math.max(1, Math.round(long / 2.2));
+    for (let i = 0; i <= between; i++) {
+      const q = at(0.1 + (0.8 * i) / between);
+      const [x, y] = [q.x + q.nx * (off + 0.05), q.y + q.ny * (off + 0.05)];
+      add(new T.CylinderGeometry(0.032, 0.032, 0.17 - WALL3, 10).rotateX(Math.PI / 2).translate(x, y, (0.17 + WALL3) / 2), metal);
+      add(new T.SphereGeometry(0.1, 16, 12).scale(1, 1, 0.6).translate(x, y, WALL3 + 0.02), metal);
+      add(new T.SphereGeometry(0.055, 12, 10).translate(x, y, 0.17), metal);
+    }
   } else if (kind === "pins") {
     // Two thin rods, and behind the ball a row of needles whose heads light up as it passes.
     metal.color.set(0x8a8e98);
@@ -601,7 +779,7 @@ export function makeRail(r: Rail3, radius: number, kind: StepsRail): RailObject 
       for (const m of [bright, metal]) if (m.emissiveMap) setColor(m.emissive, f.c);
       toward(bright.color, 0x222222, f.c, 0.7);
       bright.emissiveIntensity = 3.4;
-      metal.emissiveIntensity = kind === "pipe" ? 0 : 1.6;
+      metal.emissiveIntensity = kind === "pipe" ? 0 : kind === "curve" ? 0.16 : 1.6;
       const n = root.userData.beads as { beads: T.InstancedMesh; halos: T.InstancedMesh; count: number } | undefined;
       if (n) {
         metal.emissiveIntensity = 0.12;

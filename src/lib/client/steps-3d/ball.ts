@@ -1,7 +1,7 @@
 /** One ball of the 3D "Beat Steps" scene, with its shine, its light and the trail behind it. */
 import * as T from "three";
 import { setColor } from "./objects";
-import { ballSkin, canvas2d, fromCanvas, softDot } from "./textures";
+import { ballSkin, canvas2d, cricketSkin, fromCanvas, softDot } from "./textures";
 import type { Frame3 } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import type { BeatStepsLook } from "@/lib/engine/types";
@@ -9,6 +9,9 @@ import type { BeatStepsLook } from "@/lib/engine/types";
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 /** Adds light without making a see-through picture (sky, own video) any less see-through. */
 export const ADDS = { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, depthWrite: false, transparent: true } as const;
+
+const ACROSS = new T.Vector3(1, 0, 0);
+const AWAY = new T.Vector3(0, 0, 1);
 
 export class Ball {
   readonly root = new T.Group();
@@ -18,6 +21,7 @@ export class Ball {
   private balls = new Map<string, { m: T.Mesh; mat: T.MeshPhysicalMaterial }>();
   private halo = new T.Sprite(new T.SpriteMaterial({ map: softDot(), ...ADDS, premultipliedAlpha: true, toneMapped: false }));
   private trail = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ vertexColors: true, ...ADDS, side: T.DoubleSide, toneMapped: false }));
+  private leather: { key: string; map: T.Texture; bump: T.Texture } | null = null;
   private photo: { key: string; map: T.Texture } | null = null;
 
   constructor() {
@@ -36,7 +40,7 @@ export class Ball {
     let made = this.balls.get(b.kind);
     if (!made) {
       const k = b.kind;
-      const g = k === "disco" ? new T.SphereGeometry(1, 22, 13).toNonIndexed() : k === "ice" ? new T.IcosahedronGeometry(1, 1) : new T.SphereGeometry(1, 56, 40);
+      const g = k === "disco" ? new T.SphereGeometry(1, 22, 13).toNonIndexed() : k === "ice" ? new T.IcosahedronGeometry(1, 1) : k === "cricket" ? seamed() : new T.SphereGeometry(1, 56, 40);
       if (k === "disco") g.computeVertexNormals();
       if (k === "photo") {
         // The picture lies on the front half, seen from the camera.
@@ -50,6 +54,7 @@ export class Ball {
         : k === "ice" ? { roughness: 0.04, metalness: 0.15, flatShading: true, transparent: true, opacity: 0.86, clearcoat: 1 }
         : k === "bubble" ? { roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.42, iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620, clearcoat: 1 }
         : k === "pearl" ? { roughness: 0.18, metalness: 0.25, iridescence: 0.9, iridescenceIOR: 1.5, iridescenceThicknessMinimum: 220, iridescenceThicknessMaximum: 420, clearcoat: 1, clearcoatRoughness: 0.08 }
+        : k === "cricket" ? { roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.75, bumpScale: 3.2, emissive: 0xffffff }
         : { roughness: 0.16, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 },
       );
       if (k === "bubble") mat.envMapIntensity = 2.4;
@@ -85,6 +90,21 @@ export class Ball {
         mat.needsUpdate = true;
       }
       mat.emissiveIntensity = (b.kind === "rainbow" ? 0.6 : 1.1) * look.ballGlow * (0.75 + 0.5 * f.level) + 1.5 * hot;
+    } else if (b.kind === "cricket") {
+      // (Its second colour is only its light.)
+      const key = `${look.ballColors[0]}${look.ballColors[2]}`;
+      if (this.leather?.key !== key) {
+        this.leather?.map.dispose();
+        this.leather?.bump.dispose();
+        this.leather = { key, ...cricketSkin(look) };
+        for (const t of [this.leather.map, this.leather.bump]) t.anisotropy = 8;
+      }
+      if (mat.map !== this.leather.map) {
+        mat.map = mat.emissiveMap = this.leather.map;
+        mat.bumpMap = this.leather.bump;
+        mat.needsUpdate = true;
+      }
+      mat.emissiveIntensity = 0.05 + 0.1 * hot;
     } else if (b.kind === "photo") {
       if (b.photo && this.photo?.key !== b.photoKey) {
         const ctx = canvas2d(512, 512);
@@ -120,7 +140,12 @@ export class Ball {
     this.body.position.set(b.x, b.y - b.r * b.flat * 0.8, 0);
     this.body.scale.set(b.r * (1 + b.flat * 0.5), b.r * (1 - b.flat), b.r * (1 + b.flat * 0.5));
     if (b.kind === "photo") m.rotation.set(0, b.swing, Math.sin(b.tumble) * 0.12);
-    else {
+    else if (b.kind === "cricket") {
+      // It spins along its seam, as when it is bowled: the stitches run, and are always seen.
+      m.rotation.set(0, b.tumble * 1.6, 0);
+      m.rotateOnWorldAxis(ACROSS, 0.34 + 0.2 * Math.sin(b.tumble * 0.9));
+      m.rotateOnWorldAxis(AWAY, 0.55 - b.roll * 0.5);
+    } else {
       m.rotation.set(0, 0, 0);
       m.rotateOnWorldAxis(new T.Vector3(1, 0, 0), b.tumble);
       m.rotateOnWorldAxis(new T.Vector3(0, 0, 1), -b.roll);
@@ -168,4 +193,16 @@ export class Ball {
     g.setIndex(idx);
     this.trail.geometry = g;
   }
+}
+
+/** A ball with a raised band around its middle. */
+function seamed(): T.BufferGeometry {
+  const g = new T.SphereGeometry(1, 96, 90);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k = 1 + 0.03 * clamp((0.24 - Math.abs(Math.asin(clamp(p.getY(i), -1, 1)))) / 0.05, 0, 1);
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k);
+  }
+  // (Not computeVertexNormals: it would leave a line where the sphere closes. The band is low enough for the old ones.)
+  return g;
 }

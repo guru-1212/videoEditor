@@ -224,6 +224,51 @@ export function hearts(): WallPaper {
 /* Balls                                                               */
 /* ------------------------------------------------------------------ */
 
+const SEAM: Rgb = [40, 6, 8];
+const LEATHER: Rgb = [26, 2, 5];
+const THREAD: Rgb = [150, 120, 100];
+/** Heights of the rows of stitches beside the join, in radians. */
+const ROWS = [0.062, 0.128, 0.194];
+/** A real cricket ball: grained leather in the first colour, and around it a raised seam with three rows of stitches on each side in the third. */
+export function cricketSkin(look: Pick<BeatStepsLook, "ballColors">): { map: Texture; bump: Texture } {
+  const [A, , C] = look.ballColors.map(rgb);
+  const [w, h] = [1024, 512];
+  const map: Rgb[] = new Array(w * h);
+  const bump: number[] = new Array(w * h);
+  const dark = mix(A, LEATHER, 0.3);
+  const stitches = 86;
+  for (let y = 0, i = 0; y < h; y++) {
+    const lat = Math.PI / 2 - ((y + 0.5) / h) * Math.PI;
+    const far = Math.abs(lat);
+    const band = clamp((0.235 - far) / 0.02, 0, 1);
+    const join = clamp((0.016 - far) / 0.007, 0, 1);
+    for (let x = 0; x < w; x++, i++) {
+      const lon = ((x + 0.5) / w) * TAU;
+      const [px, py, pz] = [Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon)];
+      const grain = noise3(px * 46, py * 46, pz * 46) - 0.5;
+      const worn = noise3(px * 3 + 2, py * 3, pz * 3) - 0.35;
+      const vein = noise3(px * 15, py * 15 + 5, pz * 15) - 0.5;
+      let c = mix(A, LEATHER, clamp(0.1 + 0.34 * worn + 0.24 * grain + 0.14 * vein, 0, 0.6));
+      let z = 0.45 + 0.16 * grain + 0.1 * vein + 0.12 * band - 0.3 * join;
+      if (band > 0) c = mix(c, dark, band * 0.6);
+      if (join > 0) c = mix(c, SEAM, join * 0.9);
+      for (let n = 0; n < ROWS.length; n++) {
+        const d = (far - ROWS[n]) / 0.03;
+        if (Math.abs(d) > 1.1) continue;
+        // Each stitch leans a little, and the rows are out of step.
+        const s = (((lon / TAU) * stitches + Math.sign(lat) * d * 0.16 + n * 0.5) % 1 + 1) % 1;
+        const q = Math.hypot(Math.max(0, Math.abs(s - 0.5) - 0.2) / 0.17, Math.max(0, Math.abs(d) - 0.35) / 0.55);
+        const k = clamp((1 - q) * 3.2, 0, 1);
+        if (k > 0) c = mix(c, mix(C, THREAD, clamp(q - 0.25, 0, 1) * 0.7), k);
+        z += 0.36 * k;
+      }
+      map[i] = c;
+      bump[i] = clamp(z, 0, 1);
+    }
+  }
+  return { map: fromCanvas(paint(w, h, (_x, _y, i) => map[i]), true), bump: fromCanvas(paint(w, h, (_x, _y, i) => bump[i]), false) };
+}
+
 /** The pattern that runs around a ball, and how much of it glows by itself. */
 export function ballSkin(look: Pick<BeatStepsLook, "ball" | "ballColors">): { map: Texture; glow: Texture } {
   const [A, B, C] = look.ballColors.map(rgb);

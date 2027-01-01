@@ -18,6 +18,40 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.72",
+    title: "The ball goes up too, a cricket ball, and curved plates",
+    items: [
+      {
+        id: "72-up",
+        title: "Up & down: the ball strikes tiles above it",
+        what: "The ball no longer only falls. It strikes a tile below, flies up against one above, and goes off the side of others, every strike on its beat. Many strikes are from below, in slow and in fast songs. Tiles are dark until they are hit, then they stay lit. In quiet parts the ball rolls down curved rails.",
+        test: ["Home › Beat Steps: add a song and go to Look.", "Tap “Up & down”, then “Hear it”: watch the ball go up and strike on the beat.", "Tap “Up & down, cool” for soft blue, lilac and mint."],
+        help: "steps-up",
+      },
+      {
+        id: "72-cricket",
+        title: "A real cricket ball",
+        what: "Red leather with a raised white seam and its stitches. It spins along the seam as it flies. It can go with every look.",
+        test: ["In Look open Ball and tap “Cricket ball”.", "The colours of its leather, light and seam can be changed below."],
+        help: "steps-up",
+      },
+      {
+        id: "72-plates",
+        title: "New theme: Curved plates",
+        what: "Long curved plates on bent black arms in front of a dark wall. Each one is almost black until its beat, then it takes its colour and keeps it. The ball gives a cool light and long soft shadows.",
+        test: ["In Look tap “Curved plates”.", "For other colours: Steps › Colours of the steps."],
+        help: "steps-up",
+      },
+      {
+        id: "72-wall",
+        title: "A wall in one plain colour",
+        what: "“Smooth, one colour” has no pattern and no pictures. Choose any colour for it. Your own photos aren’t lost: hang them up again under Scene.",
+        test: ["In Look open Wall, tap “Smooth, one colour”, and choose a colour."],
+        help: "steps-up",
+      },
+    ],
+  },
+  {
     version: "1.0.71",
     title: "Light tubes, softer looks, and saving by itself",
     items: [

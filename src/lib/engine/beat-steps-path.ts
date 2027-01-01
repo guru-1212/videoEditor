@@ -11,6 +11,7 @@
 import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
+import { mirrorTile, throwBall, type Tile, TILE_H, tileGap } from "./beat-steps-throw";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit } from "./types";
 
@@ -36,6 +37,9 @@ export const WORD_H = 0.54;
 export const BALL_R = 0.46;
 /** Radius of a tube that stands out of the wall. The ball hits its side. */
 export const TUBE_R = 0.35;
+/** Width of a curved plate, and how thick it is. It is hit like a tube. */
+export const PLATE_W = 0.92;
+const PLATE_H = 0.1;
 /** Without a beat for longer than this (seconds) the ball glides on a rail. */
 export const QUIET = 1.3;
 /** Notes that come faster than this (seconds) are a staircase. */
@@ -65,8 +69,10 @@ export interface Step extends StepHit {
   air?: boolean;
   /** Two balls: which of them lands here. */
   who?: 0 | 1;
-  /** A tube: (x, y) is its middle, and `tilt` only says from where the ball hits it. */
+  /** A tube or a curved plate: (x, y) is its middle, and `tilt` only says from where the ball hits it. */
   round?: boolean;
+  /** A small square tile: it can face any way, also down, and stays lit. */
+  tile?: boolean;
 }
 
 /** One stretch of the way, from one landing to the next. */
@@ -286,18 +292,33 @@ function through(from: number, to: number, x0: number, y0: number, hole: Slab, p
   return { from, to, x0, y0, x1: x0 + (hole.x - x0) / s, y1, peak };
 }
 
+/** The ball also goes up: from tile to tile. (A tower and a near fall need steps it can lie on.) */
+export const goesUp = (look: BeatStepsLook) => look.style === "3d" && look.step === "tile" && look.way === "updown" && !look.almost && !look.floor?.on && !look.pair?.on && !look.place?.on;
+
+/** A bigger ball has no room between tiles above and below it. */
+export const UP_SIZE = 1.05;
+
+/** Ways off the last tile onto a rail: how high it jumps first, how far down and how far to the side the rail begins. */
+const LEAVE = { peak: [0.05, 0.35, 0.7, 1.1, 1.6], down: [1.05, 1.7, 2.6, 3.4, 4.4, 5.4], far: [0.55, 0.9, 1.5, 2.2, 3, 0.3, 0], pull: 24 };
+
 /** The time the ending takes, for a reel this long. */
 export const endingTime = (seconds: number) => clamp(seconds * 0.16, 1.8, 4.2);
 
 export function layoutSteps(input: LayoutInput): StepsLayout {
-  const { start, end, look, ratio } = input;
+  const { start, end, look } = input;
+  // The live picture is a pixel wider or lower than 9:16. A way that is found by trying must not change with that.
+  const ratio = goesUp(look) ? Math.round(input.ratio * 80) / 80 : input.ratio;
   const seed = hashString(input.seed);
   const view = ratio < 1 ? VIEW : 7.6;
   const half = Math.min(3.4, (view * ratio) / 2);
   const reach = Math.max(0.5, half - 1.12);
   /** Between two rows of tubes: the ball is smaller there, and always goes from one side to the other. */
-  const round = look.step === "tube" && look.style === "3d";
-  const r = BALL_R * clamp(look.ballSize, 0.5, 1.6) * (round ? 0.74 : 1);
+  const plate = look.step === "plate";
+  const round = (look.step === "tube" || plate) && look.style === "3d";
+  const tile = look.step === "tile" && look.style === "3d";
+  // (Every size of the ball is another way between the tiles: only some, so the slider stays quick.)
+  const ball = goesUp(look) ? clamp(Math.round(look.ballSize * 10 - 0.5) / 10 + 0.05, 0.55, UP_SIZE) : clamp(look.ballSize, 0.5, 1.6);
+  let r = BALL_R * ball * (round || tile ? 0.74 : 1);
   /** How far from the middle the ball can hit a tube. */
   const lane = Math.max(0.4, half - r - TUBE_R * 2 - 0.12);
   const colors = Math.max(1, look.colors.length);
@@ -332,8 +353,58 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     legs.push({ from, to, x0: a.x, y0: a.y, x1: b.x, y1: b.y, peak: 0, rail });
     return { x: b.x, y: b.y, dir: (b.hx < 0 ? -1 : 1) as 1 | -1 };
   };
+  /** The tiles the ball must not touch, the last one as it will stand when the ball leaves it this way. */
+  const standing = (out: Leg): Tile[] => {
+    const tiles = steps.map((k) => ({ x: k.x, y: k.y, nx: -Math.sin(k.tilt), ny: Math.cos(k.tilt), len: k.len }));
+    const into = legs[legs.length - 1];
+    if (into && into.to === out.from && !into.rail && tiles.length && steps[steps.length - 1].at === out.from) {
+      const [a, b] = [onLeg(into, out.from), onLeg(out, out.from)];
+      tiles.push(mirrorTile(out.x0, out.y0, a.vx, a.vy, b.vx, b.vy, r, tiles.pop()!.len));
+    }
+    return tiles;
+  };
+  /** Where the ball has been near its last tile, without the way to it: turned for the way out, the tile must not stand there. */
+  const been = (x0: number, y0: number) => {
+    const at: { x: number; y: number }[] = [];
+    for (const l of legs.slice(0, -1)) {
+      if (Math.min(l.y0, l.y1) > y0 + 4 || Math.max(l.y0, l.y1) < y0 - 4) continue;
+      for (let t = l.from; t < l.to; t += 0.02) {
+        const p = l.rail ? l.rail.at(l.rail.k(t)) : onLeg(l, t);
+        if (Math.abs(p.y - y0) < 1.2 && Math.abs(p.x - x0) < 1.2) at.push(p);
+      }
+    }
+    return (own: Tile | undefined) => (own ? at.reduce((m, p) => Math.min(m, tileGap(own, p.x, p.y) - r), 9) : 9);
+  };
   /** From a landing onto a rail. Off a tube it first falls clear of it. */
   const glide = (from: number, to: number, x0: number, y0: number, side: 1 | -1) => {
+    if (goesUp(look) && to - from > 1) {
+      // Tiles stand all around it: of some ways down, to both sides, the one with the most room.
+      let best = { s: side, x: x0, y: y0, T: 0.34, peak: 0.05, room: -9 };
+      const earlier = been(x0, y0);
+      const tries = LEAVE.peak.flatMap((peak) => LEAVE.down.flatMap((down) => LEAVE.far.flatMap((far) => [side, -side as 1 | -1].map((s) => ({ peak, down, far, s })))));
+      for (const { peak, down, far, s } of tries) {
+        const T = Math.sqrt((2 * peak) / LEAVE.pull) + Math.sqrt((2 * (peak + down)) / LEAVE.pull);
+        if (T > (to - from) * 0.6) continue;
+        const edge = Math.max(reach, half - r - 0.25);
+        const [x, y] = [clamp(x0 + s * far, -edge, edge), y0 - down];
+        // (From the side of the picture it rolls back in.)
+        const roll = (Math.abs(x) > reach * 0.9 ? -Math.sign(x) : s) as 1 | -1;
+        const fall: Leg = { from, to: from + T, x0, y0, x1: x, y1: y, peak };
+        const tiles = standing(fall);
+        let room = earlier(tiles[tiles.length - 1]);
+        const see = (p: { x: number; y: number }) => {
+          for (const k of tiles) if (Math.abs(k.y - p.y) < 1.2) room = Math.min(room, tileGap(k, p.x, p.y) - r);
+        };
+        for (let t = 0.02; t < T && room > best.room; t += 0.02) see(onLeg(fall, from + t));
+        if (room <= best.room + 0.01) continue;
+        const rail = windingRail(from + T, to, x, y, roll, reach);
+        for (let t = from + T; t < to && room > best.room; t += 0.03) see(rail.at(rail.k(t)));
+        if (room > best.room + 0.01) best = { s: roll, x, y, T, peak, room };
+        if (best.room > 0.04) break;
+      }
+      legs.push({ from, to: from + best.T, x0, y0, x1: best.x, y1: best.y, peak: best.peak });
+      return addRail(from + best.T, to, best.x, best.y, best.s);
+    }
     if (!round || to - from < 0.7) return addRail(from, to, x0, y0, side);
     const [x1, y1] = [x0 + side * 0.55, y0 - 1.05];
     legs.push({ from, to: from + 0.34, x0, y0, x1, y1, peak: 0.05 });
@@ -389,7 +460,7 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   }
 
   /* From step to step: a few of them in one way, then another way. */
-  const way = look.way ?? "mix";
+  const way = (look.way === "updown" ? look.wayWas : look.way) ?? "mix";
   let figure: "zigzag" | "walls" | "stairs" = way === "stairs" ? "stairs" : "zigzag";
   let left = 8;
   let middle = round ? clamp(x - dir * 0.36, 0.5 - lane, lane - 0.5) : 0;
@@ -403,7 +474,15 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   // The step it is held on is on one side, so there is room to the edge and beyond it.
   const roomy = (i: number, at: number) => (edge?.first === i ? Math.max(Math.abs(at), EDGE + 0.8 - reach, 0.5) * (at < 0 ? -1 : 1) : at);
   let miss: Miss | null = null;
-  for (let i = 1; i < hits.length; i++) {
+  /** Up and down, from tile to tile: that way is found in beat-steps-throw.ts. */
+  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed, half, r, come: [...legs], leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
+  if (thrown) {
+    r = thrown.r;
+    legs.push(...thrown.legs);
+    rails.push(...thrown.rails);
+    spots.push(...thrown.spots.slice(1));
+  }
+  for (let i = thrown ? hits.length : 1; i < hits.length; i++) {
     const [was, h] = [hits[i - 1], hits[i]];
     const dt = h.at - was.at;
     if (edge && i === edge.first + 1) {
@@ -469,6 +548,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       drop = clamp(0.34 + 1.85 * dt, 0.58, 2.1) * lerp(0.96, 1.06, rnd(seed, 11, i));
       // Room above the board it hangs on: it hops to its edge under the tube before.
       if (edge?.first === i) drop = Math.max(drop, 1.25);
+      // After fast notes the ball crosses in wider jumps: deep enough to pass under the plate before.
+      if (plate && dt < 0.3 && (hits[i + 1]?.at ?? 0) - h.at > dt * 1.4) drop += 0.34;
       y -= drop;
       legs.push({ from: was.at, to: h.at, x0, y0, x1: x, y1: y, peak: 0.01 + 0.09 * dt * h.p });
       spots.push({ x, y });
@@ -534,13 +615,19 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       steps.push({ ...h, word, x: miss.x - (miss.side * len) / 2, y: spots[i].y - high / 2 - r, tilt: 0, len, h: high, color, strong: false });
       return;
     }
+    if (thrown) {
+      const k = thrown.tiles[i];
+      steps.push({ ...h, word, x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny), len: k.len, h: TILE_H, color, strong: h.p >= 0.78, tile: true });
+      return;
+    }
     if (round) {
-      const best = leanStep(legs, h.at, spots[i], { len: TUBE_R * 2, height: TUBE_R * 2, r, half, word: false, round: true });
-      steps.push({ ...h, word, ...best, len: TUBE_R * 2, h: TUBE_R * 2, color, strong: h.p >= 0.78, round: true });
+      const [wideBy, highBy] = plate ? [PLATE_W, PLATE_H] : [TUBE_R * 2, TUBE_R * 2];
+      const best = leanStep(legs, h.at, spots[i], { len: wideBy, height: highBy, r, half, word: false, round: true });
+      steps.push({ ...h, word, ...best, len: wideBy, h: highBy, color, strong: h.p >= 0.78, round: true });
       return;
     }
     const best = leanStep(legs, h.at, spots[i], { len, height, r, half, word: !!word });
-    steps.push({ ...h, word, ...best, len, h: height, color, strong: h.p >= 0.78 });
+    steps.push({ ...h, word, ...best, len, h: height, color, strong: h.p >= 0.78, ...(tile && { tile: true }) });
   });
 
   /* The end */
@@ -610,8 +697,38 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       const ground: Slab = { y: off.y - 3.4, x: holeOf(floor.n) * wide, gap, up: false };
       slabs.push(ground);
       legs.push(through(off.at, Math.max(end, off.at + 0.5), off.x, off.y, ground, Math.min(peak, 0.4)));
-    } else
-    legs.push({ from: off.at, to: Math.max(end, off.at + 1), x0: off.x, y0: off.y, x1: off.x + off.dir * 1.2, y1: off.y - view, peak });
+    } else {
+      const fly = (side: number, by: number, up: number): Leg => ({ from: off.at, to: Math.max(end, off.at + 1), x0: off.x, y0: off.y, x1: off.x + side * by, y1: off.y - view, peak: up });
+      let out = fly(off.dir, 1.2, peak);
+      if (thrown) {
+        // Tiles stand below it too: of some ways out the first that is free, or the one with the most room.
+        let most = -9;
+        const earlier = been(off.x, off.y);
+        search: for (const up of [peak, 0.3, 1.3, 0.05, 2])
+          for (const by of [1.2, 2, 2.8, 0.7, 3.6, 4.6, 0.3])
+            for (const side of [off.dir, -off.dir]) {
+              const leg = fly(side, by, up);
+              const tiles = standing(leg);
+              let room = earlier(tiles[tiles.length - 1]);
+              for (let t = leg.from; t < leg.to && room > most; t += 0.02) {
+                const p = onLeg(leg, t);
+                for (const k of tiles) if (Math.abs(k.y - p.y) < 2) room = Math.min(room, tileGap(k, p.x, p.y) - r);
+              }
+              if (room > most) [most, out] = [room, leg];
+              if (most > -0.01) break search;
+            }
+      }
+      legs.push(out);
+    }
+  }
+
+  if (thrown && lastStep) {
+    // Now it is known how the ball leaves the last tile.
+    const out = legAfter(legs, lastStep.at);
+    const rail = out?.rail?.at(0);
+    const [a, b] = [onLeg(legs[legs.indexOf(out!) - 1], lastStep.at), out && onLeg(out, lastStep.at)];
+    const k = rail ? { x: lastSpot.x + Math.sign(rail.hx) * rail.hy * (r + TILE_H / 2), y: lastSpot.y - Math.abs(rail.hx) * (r + TILE_H / 2), nx: -Math.sign(rail.hx) * rail.hy, ny: Math.abs(rail.hx) } : b && mirrorTile(lastSpot.x, lastSpot.y, a.vx, a.vy, b.vx, b.vy, r, lastStep.len);
+    if (k) Object.assign(lastStep, { x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny) });
   }
 
   /* The camera: the ball's way without its jumps, smoothed over the seconds before and after. */
@@ -625,11 +742,13 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     const l = legs[li];
     if (!l) continue;
     const q = clamp((t - l.from) / Math.max(1e-3, l.to - l.from), 0, 1);
-    const p = l.rail ? l.rail.at(l.rail.k(t)) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
+    const p = l.rail ? l.rail.at(l.rail.k(t)) : thrown && l.way ? l.way(q) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
     wayY[i] = first && t < first.at && !l.rail && !(floor && floor.n > 1 && rails.some((r) => r.from < first.at)) ? Math.min(p.y, spots[0].y + 1.2) : p.y;
     wayX[i] = p.x;
   }
-  const cam = soften(soften(wayY, 12), 9);
+  let cam = soften(soften(wayY, thrown ? 20 : 12), thrown ? 14 : 9);
+  // Up and down again is not followed, as long as the ball stays in the picture.
+  if (thrown) cam = soften(cam.map((y, i) => clamp(y + view * 0.03, wayY[i] - view * 0.2, wayY[i] + view * 0.34)), 6);
   const camX = soften(soften(wayX, 26), 18);
   // The picture's middle lies under the ball: more of what comes is seen than of what was.
   for (let i = 0; i < n; i++) {
@@ -738,7 +857,8 @@ function roomAround(legs: Leg[], at: number, s: { x: number; y: number; tilt: nu
     if (!l || t < l.from || l.rail) continue;
     const p = onLeg(l, t);
     const [dx, dy] = [p.x - s.x, p.y - s.y];
-    if (round) {
+    // (A plate is flat.)
+    if (round && h >= len) {
       least = Math.min(least, Math.hypot(dx, dy) - len / 2);
       continue;
     }

@@ -12,7 +12,7 @@ import { artAt } from "./beat-steps-art";
 import { dot3, flatLook, frontView, steps3D, view3, WALL3, type Art3, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
-import { ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H } from "./beat-steps-path";
+import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H } from "./beat-steps-path";
 import { cropTo, floorOf, hiddenOf, pairOf, piecesAt, placeOf, secondLook, stepColors } from "./beat-steps-story";
 import { placesIn } from "./beat-steps-place";
 import { resetCtx, sideSurface, type Ctx, type Surface, type SurfaceFactory } from "./canvas";
@@ -705,8 +705,11 @@ const STAYS = 0.36;
 /** Seconds before its beat at which a step comes out of the wall. */
 const AHEAD = 2.4;
 
+/** Plates and tiles are there long before: the way goes past them, up and down. */
+const aheadOf = (kind: StepsKind) => (kind === "tile" || kind === "plate" ? 6 : AHEAD);
+
 /** How far each ball is pressed flat by a landing. */
-const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.15, fire: 0.16, ice: 0.04, disco: 0.04, photo: 0.05, chrome: 0.05, gold: 0.05, rainbow: 0.13, bubble: 0.17, pearl: 0.07, gem: 0.05 };
+const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.15, fire: 0.16, ice: 0.04, disco: 0.04, photo: 0.05, chrome: 0.05, gold: 0.05, rainbow: 0.13, bubble: 0.17, pearl: 0.07, gem: 0.05, cricket: 0.03 };
 
 /** The ball bursts at the drop and is back after this many seconds. */
 const REBORN = 0.42;
@@ -755,13 +758,13 @@ function wordOn(l: StepsLayout, i: number, t: number): string | undefined {
 function glowOf(l: StepsLayout, i: number, t: number, strength: number): number {
   const s = felt(l, i, t);
   const since = t - s.at;
-  // A tube is dark until its beat, and then it stays on.
-  if (s.round) return since < 0 ? 0 : Math.min(1, (0.66 + 0.34 * Math.exp(-since / FADE)) * (0.5 + 0.5 * strength));
+  // A tube (or a plate, or a tile) is dark until its beat, and then it stays on.
+  if (s.round || s.tile) return since < 0 ? 0 : Math.min(1, (0.66 + 0.34 * Math.exp(-since / FADE)) * (0.5 + 0.5 * strength));
   const lit = since >= 0 ? (0.62 + 0.38 * s.p) * Math.exp(-since / FADE) + STAYS : 0.16 * smooth(1 + since / 0.3);
   return Math.min(1, lit * (0.55 + 0.45 * strength));
 }
 /** Where the ball needs something flat (two balls, the shape at the end, the edge it hangs on) there is glass instead of a tube. */
-const boardOf = (kind: StepsKind, s?: Step): StepsKind => (kind === "tube" && !s?.round ? "glass" : kind);
+const boardOf = (kind: StepsKind, s?: Step): StepsKind => ((kind === "tube" || kind === "plate") && !s?.round ? "glass" : kind);
 /** How much of the big light of the drop is seen: all of it at full strength, less when the hits are set softer. */
 const soften = (look: BeatStepsLook, power: number) => (look.soft ? Math.min(1, 0.35 + 0.65 * power) : 1);
 /** It gives way under the ball and swings back. */
@@ -784,6 +787,22 @@ function closeUp(l: StepsLayout, t: number): { x: number; y: number; view: numbe
   return n ? { x: lerp(cam.x, x / n, k), y: lerp(cam.y, y / n - 1.1, k), view: cam.view } : cam;
 }
 
+const PLATE_METAL: Rgb = [21, 21, 26];
+const TILE_METAL: Rgb = [142, 153, 179];
+const INK: Rgb = [16, 18, 26];
+const tones = new WeakMap<BeatStepsLook, { dark: Rgb[]; shine?: Rgb; metal: Rgb }>();
+/** The colours of the tiles besides their own: as the look says, or made from the steps' colours. */
+function tileTones(look: BeatStepsLook) {
+  let t = tones.get(look);
+  if (!t) {
+    // (Of two balls each has its own colour.)
+    const own = pairOf(look) ? null : look.tile;
+    t = own?.dark.length ? { dark: own.dark.map(rgb), shine: rgb(own.shine), metal: rgb(own.metal) } : { dark: [...stepColors(look).map((c) => mix(rgb(c), INK, 0.78)), INK], metal: TILE_METAL };
+    tones.set(look, t);
+  }
+  return t;
+}
+
 /** Everything the 3D scene shows at this moment. */
 function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv, W: number, H: number, view: View3, cam: { x: number; y: number; view: number }, level: number, colors: Rgb[], seed: number, cur: number): Frame3 {
   const l = scene.layout;
@@ -791,17 +810,19 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const e = l.ending && t >= l.ending.from ? l.ending : null;
   const colorOf = (s: { color: number }) => colors[s.color % colors.length];
   const blocks: Block3[] = [];
+  const tile = look.step === "tile" ? tileTones(look) : null;
+  const ahead = aheadOf(look.step);
   if (!l.place && (!e || t < e.from + 0.5))
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
       if (s.on != null || Math.abs(s.y - cam.y) > cam.view * 1.1) continue;
       const since = t - s.at;
-      const out = s.at - AHEAD < l.start ? 1 : smooth((since + AHEAD) / 0.5);
+      const out = s.at - ahead < l.start ? 1 : smooth((since + ahead) / 0.5);
       if (out <= 0 || (since > BREAKS && s.strong && look.hits.includes("break"))) continue;
       const going = e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1;
       const last = felt(l, i, t);
       const dip = dipOf(last, t - last.at);
-      blocks.push({ kind: boardOf(look.step, s), out, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: 1, tilt: s.tilt, c: colorOf(s), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !!wordOn(l, i, t) && BOARDS.has(boardOf(look.step, s)), small: false, n: i });
+      blocks.push({ kind: boardOf(look.step, s), out, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: tile ? s.len : 1, tilt: s.tilt, c: colorOf(s), ...(tile && { dark: tile.dark[(i * 7 + (i >> 2)) % tile.dark.length], shine: tile.shine, metal: tile.metal }), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !!wordOn(l, i, t) && BOARDS.has(boardOf(look.step, s)), small: false, n: i });
     }
   if (e) endingBlocks(e, colors, t, 1, seed).forEach((b, n) => blocks.push({ kind: look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step), x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
 
@@ -829,7 +850,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
     // Two lights next to each other when they meet: the faces must stay visible.
     const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p) * power * (l.legs2 ? (s.at === l.drop ? 0.4 : 0.7) : 1);
     // (A tube lights the wall it comes out of.)
-    if (q > 0.01) lights.push(s.round ? { x: s.x, y: s.y - 0.45, z: -0.75, c: colorOf(s), power: 0.4 * q, reach: 5 } : { x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
+    if (q > 0.01) lights.push(s.tile ? { x: s.x - Math.sin(s.tilt) * 0.8, y: s.y + Math.cos(s.tilt) * 0.8, z: -0.5, c: tile?.shine ?? colorOf(s), power: 0.2 * q, reach: 5 } : s.round ? { x: s.x, y: s.y - 0.45, z: -0.75, c: colorOf(s), power: 0.4 * q, reach: 5 } : { x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
   }
   if (e) for (const b of e.beats) if (t >= b.at && t - b.at < 1.5) lights.push({ x: 0, y: e.y - (l.legs2 ? 2 : 0), z: 1, c: l.legs2 ? mix(colors[0], colors[1], 0.5) : colors[0], power: (l.legs2 ? 0.5 : 1.2) * Math.exp(-(t - b.at) * 3.4) * (0.4 + 0.6 * b.p) * power, reach: 11 });
   const sinceDrop = look.burst && l.drop != null && t >= l.drop ? t - l.drop : -1;
@@ -879,7 +900,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const other = pair ? secondLook(look, pair) : null;
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, t: t - l.start, level, blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
 }
 /** What hangs on the wall now, with the user's own photos. */
 function pictures(l: StepsLayout, clip: Clip, t: number, env: RenderEnv, cam: { y: number; view: number }): Art3[] {
@@ -946,6 +967,14 @@ function solidWords(ctx: Ctx, base: Eye, kind: StepsKind, s: Step, c: Rgb, lit: 
     const x = clamp(s.x, cam.x - room, cam.x + room);
     const top = s.y - s.h / 2 - 0.1;
     const at = (k: number, y: number) => base.px(x + (k * wide) / 2, y, z);
+    stepWords(ctx, [at(-1, top), at(1, top), at(1, top - high), at(-1, top - high)], s.word!, 0.45 + 0.55 * lit, a, mix(c, WHITE, 0.6 + 0.4 * lit), c);
+    return;
+  }
+  if (s.tile) {
+    // Upright on the side the ball doesn't come from: a tile can face down.
+    const high = lines(s.word!).length > 1 ? WORD_H * 1.35 : WORD_H;
+    const top = Math.cos(s.tilt) < 0 ? s.y + 0.5 + high : s.y - 0.5;
+    const at = (k: number, y: number) => base.px(s.x + k * 0.75, y, 0.5);
     stepWords(ctx, [at(-1, top), at(1, top), at(1, top - high), at(-1, top - high)], s.word!, 0.45 + 0.55 * lit, a, mix(c, WHITE, 0.6 + 0.4 * lit), c);
     return;
   }
@@ -1202,6 +1231,8 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
   if (rails > 0.01 && !picture) for (const r of l.rails) if (t > r.from - AHEAD && t < r.to + 3) drawRail(ctx, eye, r, t, l, level, colors, seed, rails);
   const glowBy = clamp(look.glow, 0, 1.5);
   if (!l.place && (!e || t < e.from + 0.5)) {
+    // Tiles stand close, above and below: each word is seen only around its own beat.
+    const up = goesUp(look);
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
       if (s.on != null || Math.abs(s.y - cam.y) > cam.view) continue;
@@ -1214,7 +1245,7 @@ function drawScene(target: Surface, scene: StepsScene, asked: BeatStepsLook, cli
       }
       if (picture) {
         const word = wordOn(l, i, t);
-        if (word) solidWords(ctx, eye, boardOf(look.step, s), { ...s, word }, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1), cam);
+        if (word) solidWords(ctx, eye, boardOf(look.step, s), { ...s, word }, colorOf(s), glowOf(l, i, t, glowBy), out * (e ? clamp(1 - (t - e.from) / 0.35, 0, 1) : 1) * (up ? smooth((since + 0.45) / 0.3) * (1 - smooth((since - 1.1) / 0.5)) : 1), cam);
         continue;
       }
       // Pieces of the last shape take over from here.

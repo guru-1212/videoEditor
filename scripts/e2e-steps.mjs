@@ -239,10 +239,10 @@ try {
   }
   await choose("look-chrome");
   const all = {
-    Ball: ["gem", "gold", "rainbow", "bubble", "pearl", "lightning", "fire", "ice", "disco", "swirl", "chrome"],
-    Steps: ["tube", "rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal", "chrome"],
+    Ball: ["cricket", "gem", "gold", "rainbow", "bubble", "pearl", "lightning", "fire", "ice", "disco", "swirl", "chrome"],
+    Steps: ["tile", "plate", "tube", "rainbow", "band", "glass", "piano", "drum", "guitar", "bars", "wood", "neon", "disc", "laser", "crystal", "chrome"],
     Hits: ["notes", "waves", "break", "lightning", "powder", "powder"],
-    Wall: ["brick", "curtain", "grid", "hearts", "wood", "color", "sky", "plain"],
+    Wall: ["smooth", "brick", "curtain", "grid", "hearts", "wood", "color", "sky", "plain"],
     Scene: ["snow", "petals", "dust", "confetti", "rain", "bubbles", "none"],
     End: ["star", "note", "name", "none", "heart"],
   };
@@ -261,8 +261,8 @@ try {
       await d.locator("[data-steps-tab=steps]").getByText(w, { exact: true }).first().tap();
       await page.waitForTimeout(150);
     }
-    if (name === "Steps") for (const id of ["rail-pipe", "rail-pins", "rail-ladder"]) await choose(id);
-    if (name === "Scene") for (const id of ["camera-front", "camera-swing", "camera-close", "camera-wide", "camera-tilt"]) {
+    if (name === "Steps") for (const id of ["rail-pipe", "rail-pins", "rail-curve", "rail-ladder"]) await choose(id);
+    if (name === "Scene") for (const id of ["camera-front", "camera-swing", "camera-close", "camera-wide", "camera-deep", "camera-high", "camera-tilt"]) {
       await choose(id);
       await page.waitForTimeout(300);
     }
@@ -373,6 +373,38 @@ try {
   ok(green > 60, `the photo is on the ball in the MP4 (${green} green dots)`);
   [1.5, at, wide.seconds - 1].forEach((t, i) => ff("-ss", String(t), "-i", wide.mp4, "-frames:v", "1", "-vf", "scale=640:-1", path.join(tmp, `w${i}.png`)));
   ff(...[0, 1, 2].flatMap((i) => ["-i", path.join(tmp, `w${i}.png`)]), "-filter_complex", "vstack=inputs=3", path.join(outDir, "steps-13-wide.png"));
+
+  step("Up and down: the ball strikes tiles above it");
+  await start();
+  await d.locator("input[type=file]").first().setInputFiles(song);
+  await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
+  await ready();
+  await next.click();
+  await next.click();
+  await d.locator("canvas[data-steps-preview=on]").waitFor();
+  await d.getByRole("button", { name: "Reel", exact: true }).or(d.getByRole("radio", { name: "Reel", exact: true })).first().tap();
+  for (const l of ["plates", "updowncool", "updown"]) {
+    await choose(`look-${l}`);
+    await page.waitForTimeout(900);
+    await shot(`13-${l}`);
+  }
+  let now = (await saved()).steps.look;
+  ok(now.step === "tile" && now.way === "updown" && now.ball === "cricket" && now.wall === "smooth" && !now.art?.on, "the look has its tiles, its way, the cricket ball and the plain wall");
+  await tab("Steps");
+  await choose("step-glass");
+  now = (await saved()).steps.look;
+  ok(now.way === "mix" && now.camera === "tilt" && now.rail === "ladder", "other steps go back to the usual way, camera and rail");
+  await choose("step-tile");
+  now = (await saved()).steps.look;
+  ok(now.way === "updown" && now.camera === "high" && now.rail === "curve", "and the tiles bring theirs back");
+  await choose("look-updown");
+  await tab("End");
+  await choose("end-heart");
+  await makeIt();
+  await watch();
+  const upReel = await exportReel("steps-up.mp4");
+  ok(/^Up-down_\d{4}-/.test(named) && Math.abs(upReel.seconds - 15) < 0.1, `${named}, made in ${upReel.took.toFixed(1)} s`);
+  ff("-i", upReel.mp4, "-vf", "fps=5,scale=150:-1,tile=15x5", "-frames:v", "1", path.join(outDir, "steps-13-up.png"));
 
   step("Inside the phone app: light tubes, saved to the gallery without a tap");
   // Stands for the Android app around the page.

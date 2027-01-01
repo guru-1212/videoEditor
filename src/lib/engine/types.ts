@@ -441,17 +441,17 @@ export interface BeatGlowSong {
 
 /* "Beat Steps" reels ------------------------------------------------- */
 
-export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl" | "gem";
-/** "tube": long glowing tubes that stand out of the wall, the ball goes to and fro between them; "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
-export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band" | "tube";
+export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl" | "gem" | "cricket";
+/** "plate": long curved plates on two arms, hit like the tubes; "tile": small square tiles that the ball strikes from every side; "tube": long glowing tubes that stand out of the wall, the ball goes to and fro between them; "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
+export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band" | "tube" | "plate" | "tile";
 /** What a hit does. "light": it lights up the wall. */
 export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder" | "notes";
-/** What is behind the ball. "video": the reel's own video or photo, kept faint. */
-export type StepsWall = "plain" | "brick" | "color" | "sky" | "video" | "curtain" | "grid" | "hearts" | "wood";
+/** What is behind the ball. "smooth": one colour and nothing else; "video": the reel's own video or photo, kept faint. */
+export type StepsWall = "plain" | "brick" | "color" | "sky" | "video" | "curtain" | "grid" | "hearts" | "wood" | "smooth";
 /** What the ball rolls on where nothing is played. */
-export type StepsRail = "ladder" | "pipe" | "pins";
-/** "wide": close in front of the wall, so everything that stands out of it is seen deep. */
-export type StepsCamera = "front" | "tilt" | "swing" | "close" | "wide";
+export type StepsRail = "ladder" | "pipe" | "pins" | "curve";
+/** "wide": close in front of the wall, so everything that stands out of it is seen deep; "deep": closer still, for the long plates; "high": from above, a little turned. */
+export type StepsCamera = "front" | "tilt" | "swing" | "close" | "wide" | "deep" | "high";
 /** "mine": only the user's own photos. */
 export type StepsArtSet = "pets" | "love" | "music" | "space" | "mine";
 /** Little pictures on the wall, like stickers. */
@@ -469,7 +469,18 @@ export type StepsEnding = "heart" | "name" | "logo" | "note" | "star" | "none";
 /** A small black-and-white picture: one string per row, "#" = filled. */
 export type StepsGrid = string[];
 
-export type StepsWay = "mix" | "zigzag" | "stairs";
+/** "updown": against tiles above, below and beside it (only with "tile", in 3D). */
+export type StepsWay = "mix" | "zigzag" | "stairs" | "updown";
+
+/** What the "tile" steps look like besides their own colours. */
+export interface StepsTile {
+  /** The colours they have until they are hit, in turn. */
+  dark: string[];
+  /** The light they throw on the wall. */
+  shine: string;
+  /** Arms, feet and the curved rail. */
+  metal: string;
+}
 
 /** How a "Beat Steps" reel looks. */
 export interface BeatStepsLook {
@@ -500,8 +511,12 @@ export interface BeatStepsLook {
   step: StepsKind;
   /** How the ball goes down: from side to side, on staircases, or both in turn. Missing = "mix". */
   way?: StepsWay;
+  /** The user's own way, while "updown" takes its place. */
+  wayWas?: StepsWay;
   /** The steps take these colours in turn. */
   colors: string[];
+  /** Missing = made from `colors`. */
+  tile?: StepsTile | null;
   /** 0..1.5: how strongly the steps light up. */
   glow: number;
   hits: StepsHitFx[];

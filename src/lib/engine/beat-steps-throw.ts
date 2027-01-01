@@ -1,0 +1,544 @@
+/**
+ * The "Up & down" way of a "Beat Steps" reel: the ball strikes a tile, flies up against the underside of
+ * one above it, comes down on the next, and goes off the side of a third. Every strike is on its beat.
+ *
+ * Between two beats it flies freely under ONE gravity for the whole reel, so nothing looks pulled along.
+ * Where it must be at the next beat decides how it leaves this one, and a tile stands the way a mirror
+ * does between the two ways. Of many tries the ones are kept where the ball goes through no tile and no
+ * tile covers another; when every way is blocked it goes some beats back and tries others. The number of
+ * tries is limited by counting, never by the clock, so a reel is the same on every phone. Pure.
+ */
+import { onLeg, rnd, type Leg, type Rail } from "./beat-steps-path";
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+
+/** Side of a square tile (fast notes have smaller ones), and how thick it is. */
+export const TILE = 0.68;
+const TILE_MIN = 0.5;
+export const TILE_H = 0.13;
+/** Without a beat for longer than this (seconds) it rides on curved rails. */
+const RIDE = 1.3;
+/** Ways that are followed at the same time, and how many ways on are tried from each. */
+const KEEP = 7;
+const TRIES = 24;
+/** Ways over a long time without a beat: few of them are free, so more are tried. */
+const RIDES = 80;
+/** A whole way is planned again when the ball still goes into a tile, or hardly goes up: with a smaller ball, if need be. */
+const SIZES = [1, 0.99, 0.86, 0.74];
+/** As much of a way (at least) should be strikes from below. */
+const ENOUGH = 0.18;
+/** Hits that may be planned once more each time (and how many more for each hit there is). */
+const SPARE = 40;
+const SPARE_EACH = 1;
+/** The air a ball should have between itself and a tile it doesn't hit. */
+const AIR = 0.05;
+/** The rods of a rail need this much more room than the ball. */
+const ROD = 0.13;
+
+/** A tile: its middle, the way its struck face looks (nx, ny), and its side. */
+export interface Tile {
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  len: number;
+}
+
+export interface Throw {
+  /** One for every hit. */
+  tiles: Tile[];
+  /** The ball's middle at every hit. */
+  spots: { x: number; y: number }[];
+  /** From the first hit to the last. */
+  legs: Leg[];
+  rails: Rail[];
+  /** The ball's radius: smaller than asked for where fast notes leave no room. */
+  r: number;
+  /** How much is in its way when it leaves the last tile. */
+  boxed: number;
+  /** How far the ball goes into a tile at the worst place. */
+  deep: number;
+}
+
+export interface ThrowInput {
+  /** When it strikes, in the reel's seconds. */
+  at: number[];
+  seed: number;
+  /** Half the width of the picture, and the ball's radius. */
+  half: number;
+  r: number;
+  /** The way to the first hit. */
+  come: Leg[];
+  /** How the ball leaves the last tile, as far as it is known. */
+  leave(x: number): { vx: number; vy: number };
+}
+
+/** A free flight. */
+interface Fly {
+  from: number;
+  to: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+/** A piece of a circle the ball rolls along. */
+interface Arc {
+  from: number;
+  to: number;
+  cx: number;
+  cy: number;
+  radius: number;
+  /** The way it goes at its start (radians), and how far it turns. */
+  a0: number;
+  turn: number;
+  /** Speed at both ends. */
+  v0: number;
+  v1: number;
+  length: number;
+}
+/** One way up to a hit: where the ball is, how fast it comes, and everything before. */
+interface State {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  score: number;
+  /** How much ball and tiles are in each other's way until here. */
+  bad: number;
+  /** From where the last tile was struck: 1 = from above, -1 = from below, 0 = from a side. */
+  kind: number;
+  /** Strikes since the last one from below. */
+  wait: number;
+  prev: State | null;
+  tile: Tile | null;
+  flies: Fly[];
+  arcs: Arc[];
+  /** Places on the way from the hit before: x, y, how much more room it needs there. */
+  pts: number[];
+  /** All of it lies between these. */
+  top: number;
+  low: number;
+  left: number;
+  right: number;
+}
+
+/** From where a tile is struck: 1 = from above, -1 = from below, 0 = from a side. */
+export const faceOf = (ny: number): 1 | 0 | -1 => (ny < -0.5 ? -1 : ny > 0.5 ? 1 : 0);
+
+/** The tile that turns a ball coming with (ax, ay) so that it leaves with (bx, by). `x`, `y`: the ball's middle. */
+export function mirrorTile(x: number, y: number, ax: number, ay: number, bx: number, by: number, r: number, len: number): Tile {
+  const l = Math.hypot(bx - ax, by - ay) || 1;
+  const [nx, ny] = [(bx - ax) / l, (by - ay) / l];
+  return { x: x - nx * (r + TILE_H / 2), y: y - ny * (r + TILE_H / 2), nx, ny, len };
+}
+
+/** How far a point is from a tile (less than 0 = inside). */
+export function tileGap(k: Tile, x: number, y: number): number {
+  const [dx, dy] = [x - k.x, y - k.y];
+  const a = Math.abs(dx * k.ny - dy * k.nx) - k.len / 2;
+  const b = Math.abs(dx * k.nx + dy * k.ny) - TILE_H / 2;
+  return a > 0 && b > 0 ? Math.sqrt(a * a + b * b) : Math.max(a, b);
+}
+
+const along = (a: Arc, k: number) => {
+  const h = a.a0 + a.turn * k;
+  const q = Math.sign(a.turn);
+  return { x: a.cx + q * Math.sin(h) * a.radius, y: a.cy - q * Math.cos(h) * a.radius, hx: Math.cos(h), hy: Math.sin(h) };
+};
+
+function railOf(a: Arc): Rail {
+  const T = a.to - a.from;
+  const gain = (a.v1 - a.v0) / (2 * T);
+  return {
+    from: a.from,
+    to: a.to,
+    length: a.length,
+    at: (k) => along(a, clamp(k, 0, 1)),
+    k(t) {
+      const s = clamp(t - a.from, 0, T);
+      return clamp((a.v0 * s + gain * s * s) / a.length, 0, 1);
+    },
+    time(k) {
+      const s = clamp(k, 0, 1) * a.length;
+      return a.from + (Math.abs(gain) < 1e-4 ? s / a.v0 : (-a.v0 + Math.sqrt(Math.max(0, a.v0 * a.v0 + 4 * gain * s))) / (2 * gain));
+    },
+    // The ball is pressed outwards: the rods run outside its turn.
+    parts: [{ a: 0, b: 1, side: a.turn > 0 ? 1 : -1 }],
+  };
+}
+
+/** The reel's gravity (units/s²): less in a slow song, so that the ball still gets up to a tile above in time. */
+export function gravityOf(at: number[]): number {
+  const gaps = at.slice(1).map((t, i) => t - at[i]).filter((g) => g > 0.3 && g < RIDE).sort((a, b) => a - b);
+  const mid = gaps[gaps.length >> 1] ?? 0.5;
+  return mid > 0.8 ? 3.9 / (mid * mid) : clamp(5.2 / (mid * mid), 7.5, 14);
+}
+
+const kept = new Map<string, Throw>();
+
+export function throwBall(o: ThrowInput): Throw {
+  const last = o.come[o.come.length - 1];
+  const out = o.leave(1);
+  const key = [o.seed, o.half, o.r, last?.x0, last?.y0, last?.x1, last?.y1, last?.from, out.vx, out.vy, ...o.at].join();
+  let made = kept.get(key);
+  if (!made) {
+    // (Sliders for light and colour change nothing here: no need to work it out again.)
+    if (kept.size > 11) kept.delete(kept.keys().next().value!);
+    // A ball must fit between one fast note and the next.
+    let quick = 9;
+    for (let i = 4; i < o.at.length; i++) quick = Math.min(quick, (o.at[i] - o.at[i - 4]) / 4);
+    const most = Math.min(o.r, Math.max(0.17, 2.45 * quick));
+    /** What is wrong with a way: into a tile is worst, then no room to leave at the end, then too little up. */
+    const fault = (k: Throw) => {
+      const under = k.tiles.filter((x) => faceOf(x.ny) < 0).length / Math.max(1, k.tiles.length);
+      return (k.deep > 0.06 ? 1 + k.deep : 0) + (k.boxed > 0.02 ? 0.2 + Math.min(0.5, k.boxed) : 0) + (k.tiles.length > 6 ? Math.max(0, ENOUGH - under) : 0);
+    };
+    for (let i = 0; i < SIZES.length && (!made || fault(made) > 0); i++) {
+      const one = work({ ...o, r: most * SIZES[i], seed: (o.seed + i * 7919) | 0 });
+      if (!made || fault(one) < fault(made)) made = one;
+    }
+    kept.set(key, made!);
+  }
+  return made!;
+}
+
+function work({ at, seed, half, r, come, leave }: ThrowInput): Throw {
+  const count = at.length;
+  if (!count) return { tiles: [], spots: [], legs: [], rails: [], r, boxed: 0, deep: 0 };
+  const G = gravityOf(at);
+  const lane = Math.max(0.5, half - 0.75);
+  let n = 0;
+  const ran = () => rnd(seed, 501, n++);
+
+  const place = (f: Fly, t: number): [number, number] => {
+    const s = t - f.from;
+    return [f.x + f.vx * s, f.y + f.vy * s - (G * s * s) / 2];
+  };
+  const gap = (i: number) => (i >= 0 && i + 1 < count ? at[i + 1] - at[i] : 9);
+  const size = at.map((_, i) => lerp(TILE_MIN, TILE, clamp((Math.min(gap(i - 1), gap(i)) - 0.14) / 0.16, 0, 1)));
+
+  // How far down it should be at each hit: further in fast parts, where many tiles need room.
+  const line = [0];
+  for (let i = 1; i < count; i++) {
+    const [a, b] = [Math.max(0, i - 3), Math.min(count - 1, i + 3)];
+    const rate = (b - a) / Math.max(0.2, at[b] - at[a]);
+    const T = gap(i - 1);
+    line.push(line[i - 1] - T * (T > RIDE ? 1.5 : 0.5 + 0.27 * Math.min(8, rate)));
+  }
+  const begin = come.length ? onLeg(last(come), at[0]) : { x: 0, y: 0, vx: 1, vy: -6 };
+  const side = begin.x < 0 ? -1 : 1;
+  /** The way as a whole winds from side to side, so it never comes back over itself. */
+  const middle = (y: number) => lane * 0.5 * Math.sin(((begin.y - y) / 5.4) * Math.PI * 2 + side);
+
+  const trace = (flies: Fly[], arcs: Arc[]): number[] => {
+    const v: number[] = [];
+    flies.forEach((f, k) => {
+      const m = Math.max(3, Math.ceil((f.to - f.from) / 0.03));
+      for (let q = k ? 0 : 1; q <= m; q++) {
+        const [x, y] = place(f, f.from + ((f.to - f.from) * q) / m);
+        v.push(x, y, 0);
+      }
+      const a = arcs[k];
+      if (a)
+        for (let q = 0; q <= 10; q++) {
+          const p = along(a, q / 10);
+          v.push(p.x, p.y, ROD);
+        }
+    });
+    return v;
+  };
+  const bounds = (s: State) => {
+    s.top = s.right = -Infinity;
+    s.low = s.left = Infinity;
+    for (let i = 0; i < s.pts.length; i += 3) {
+      const [x, y] = [s.pts[i], s.pts[i + 1]];
+      if (y > s.top) s.top = y;
+      if (y < s.low) s.low = y;
+      if (x > s.right) s.right = x;
+      if (x < s.left) s.left = x;
+    }
+  };
+
+  const far = TILE * 0.55 + r + 0.2;
+  /** How much a way goes through a tile. Where it strikes it itself (`near` points at the start, or before the end) only going in counts. */
+  const through = (k: Tile, pts: number[], near: number): number => {
+    let bad = 0;
+    for (let i = 0; i < pts.length; i += 3) {
+      const dy = pts[i + 1] - k.y;
+      if (dy > far || dy < -far) continue;
+      const dx = pts[i] - k.x;
+      if (dx > far || dx < -far) continue;
+      const d = tileGap(k, pts[i], pts[i + 1]) - r - pts[i + 2];
+      if (d < -0.02) bad -= d;
+      else if (d < AIR && !(near < 0 ? i >= pts.length + near * 3 : i < near * 3)) bad += (AIR - d) * 0.3;
+    }
+    return bad;
+  };
+  /** How much the tile of `s` and the way on from it are in the way of everything before, and the other way round. */
+  const near = (k: Tile, s: { top: number; low: number; left: number; right: number }) => k.y - far < s.top && k.y + far > s.low && k.x - far < s.right && k.x + far > s.left;
+  const clash = (s: State, tile: Tile, c: { pts: number[]; top: number; low: number; left: number; right: number }): number => {
+    const { pts, top } = c;
+    let bad = through(tile, pts, 4);
+    for (let i = 0; i < pts.length; i += 3) bad += Math.max(0, Math.abs(pts[i]) - (half - r - 0.05));
+    for (let q: State | null = s, first = true; q; q = q.prev, first = false) {
+      // (Hopeless already: how much more doesn't matter.)
+      if (bad > 1) break;
+      if (near(tile, q)) bad += through(tile, q.pts, first ? -4 : 0);
+      const k = q.tile;
+      if (!k) continue;
+      if (Math.abs(k.y - tile.y) < 1) {
+        const same = Math.abs(k.nx * tile.nx + k.ny * tile.ny);
+        bad += Math.max(0, ((k.len + tile.len) / 2) * (1.15 - 0.21 * same) - Math.hypot(k.x - tile.x, k.y - tile.y));
+      }
+      if (near(k, c)) bad += through(k, pts, 0);
+      if (k.y > Math.max(top, tile.y) + 7) break;
+    }
+    return bad;
+  };
+  /** The next tile will stand about where the ball is flying to: is there still room for it? */
+  const crowded = (c: State): number => {
+    const v = Math.hypot(c.vx, c.vy) || 1;
+    const k = mirrorTile(c.x, c.y, c.vx / v, c.vy / v, 0, 0, r, TILE_MIN);
+    let bad = through(k, c.pts, -5);
+    for (let q: State | null = c; q; q = q.prev) {
+      if (q !== c && near(k, q)) bad += through(k, q.pts, 0);
+      const o = q.tile;
+      if (!o) continue;
+      if (Math.hypot(o.x - k.x, o.y - k.y) < TILE * 0.9) bad += 0.15;
+      if (o.y > k.y + 7) break;
+    }
+    return bad;
+  };
+  /** Seen from above, tiles next to each other would cover each other: they like some room. */
+  const close = (s: State, tile: Tile): number => {
+    const want = (1.25 * tile.len) / TILE;
+    let cost = 0;
+    for (let q: State | null = s, m = 0; q && m < 14; q = q.prev, m++)
+      if (q.tile) cost += Math.max(0, want - Math.hypot(q.tile.x - tile.x, (q.tile.y - tile.y) * 0.9));
+    return cost;
+  };
+
+  /** The tile for leaving with (vx, vy), and how good that looks; null when the ball would only brush it. */
+  const turned = (s: State, vx: number, vy: number, len: number): { tile: Tile; cost: number } | null => {
+    if (Math.hypot(vx - s.vx, vy - s.vy) < 0.6) return null;
+    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, vx, vy, r, len);
+    const [a, b] = [Math.hypot(s.vx, s.vy) || 1e-3, Math.hypot(vx, vy) || 1e-3];
+    const into = -(tile.nx * s.vx + tile.ny * s.vy) / a;
+    const away = (tile.nx * vx + tile.ny * vy) / b;
+    if (into < 0.3 || away < 0.25) return null;
+    return { tile, cost: 0.35 * Math.abs(Math.log(b / a)) + Math.max(0, 0.5 - into) + Math.max(0, 0.45 - away) };
+  };
+
+  /** A long time without a beat: falls, curved rails and little jumps, the last one just in time. */
+  const ride = (s: State, from: number, T: number): { flies: Fly[]; arcs: Arc[] } | null => {
+    const rails = Math.max(1, Math.round((T - 0.35) / 0.95));
+    const out = ran() < 0.5 ? 1 : -1;
+    const [a, b, c, d] = [ran(), ran(), ran(), ran()];
+    /** Which way each rail turns when there is room on both sides. */
+    const ways = ran();
+    const go = (k: number) => {
+      const [flies, arcs]: [Fly[], Arc[]] = [[], []];
+      let f: Fly = { from, to: from + 0.36 + 0.12 * a, x: s.x, y: s.y, vx: out * (1.3 + 1.6 * b), vy: 0.2 + 1.3 * c };
+      for (let i = 0; i < rails; i++) {
+        flies.push(f);
+        const [x, y] = place(f, f.to);
+        const vy = f.vy - G * (f.to - f.from);
+        const a0 = Math.atan2(vy, f.vx);
+        const v0 = Math.hypot(f.vx, vy);
+        // It is caught along the way it falls, and sent to the side where there is room.
+        const ahead = Math.sign(f.vx);
+        const on = x * ahead < (Math.floor(ways * 2 ** (i + 1)) % 2 ? 0.1 : -0.35) * half ? ahead : -ahead;
+        const turn = (on > 0 ? 0.02 : -Math.PI - 0.02) - a0;
+        const q = Math.sign(turn);
+        const radius = (Math.abs(turn) > 1.9 ? 0.74 : 1.25) * (0.75 + 0.25 * k);
+        const length = radius * Math.abs(turn);
+        const v1 = Math.max(0.9, (v0 + 2.1 + 0.7 * d) / k - v0);
+        const arc: Arc = { from: f.to, to: f.to + (2 * length) / (v0 + v1), cx: x - q * Math.sin(a0) * radius, cy: y + q * Math.cos(a0) * radius, radius, a0, turn, v0, v1, length };
+        arcs.push(arc);
+        const e = along(arc, 1);
+        f = { from: arc.to, to: arc.to + 0.36 * k, x: e.x, y: e.y, vx: e.hx * v1, vy: e.hy * v1 };
+      }
+      flies.push(f);
+      return { flies, arcs, to: f.to };
+    };
+    // Slower or faster as a whole, until it is there on the beat.
+    let [lo, hi] = [0.6, 1.9];
+    if (go(hi).to < from + T || go(lo).to > from + T) return null;
+    for (let i = 0; i < 16; i++) {
+      const k = (lo + hi) / 2;
+      if (go(k).to < from + T) lo = k;
+      else hi = k;
+    }
+    const g = go(hi);
+    const f = g.flies[g.flies.length - 1];
+    f.to = from + T;
+    return f.to - f.from > 0.18 ? g : null;
+  };
+
+  const start: State = { x: begin.x, y: begin.y, vx: begin.vx, vy: begin.vy, score: 0, bad: 0, kind: 0, wait: 0, prev: null, tile: null, flies: [], arcs: [], pts: [], top: 0, low: 0, left: 0, right: 0 };
+  for (const l of come) for (let t = Math.max(l.from, at[0] - 2.5); t <= l.to; t += 0.03) {
+    const p = l.rail ? l.rail.at(l.rail.k(t)) : onLeg(l, t);
+    start.pts.push(p.x, p.y, l.rail ? ROD : 0);
+  }
+  if (!start.pts.length) start.pts.push(begin.x, begin.y, 0);
+  bounds(start);
+
+  let list: State[] = [start];
+  const past: State[][] = [];
+  const again = new Array<number>(count).fill(0);
+  let worst = 0;
+  let spare = SPARE + SPARE_EACH * count;
+  for (let i = 0; i + 1 < count; i++) {
+    past[i] = list;
+    const T = gap(i);
+    const after = gap(i + 1);
+    const fall = (G * T * T) / 2;
+    const next: State[] = [];
+    // Nothing to spare any more: to the end with fewer ways.
+    const few = spare <= 0;
+    for (const s of list) {
+      const kids: State[] = [];
+      const take = (flies: Fly[], arcs: Arc[]) => {
+        const m = turned(s, flies[0].vx, flies[0].vy, size[i]);
+        if (!m) return;
+        const f = flies[flies.length - 1];
+        const [x, y] = place(f, f.to);
+        const vy = f.vy - G * (f.to - f.from);
+        const kind = faceOf(m.tile.ny);
+        const mid = (line[i] + line[i + 1]) / 2 + begin.y;
+        let score = s.score - m.cost + 0.4 * ran();
+        score -= 1.1 * Math.max(0, Math.abs((y + s.y) / 2 - mid) - 0.45);
+        score -= 0.8 * Math.max(0, Math.abs((x + s.x) / 2 - middle(mid)) - 0.5);
+        // Up, down, and now and then off a side.
+        if (kind < 0) score += 3 * clamp(T / 0.28, 0.35, 1);
+        else if (kind > 0) score -= s.kind > 0 ? 0.7 : 0;
+        else score += s.kind === 0 ? -0.7 : 0.2;
+        if (Math.abs(x - s.x) < 0.4) score -= 0.5;
+        // Against an underside: only when it can get off it again in time, and never at the very end.
+        if (vy > 0) score += i + 2 === count ? -8 : after > RIDE ? -0.4 : (G * after * after) / 2 + 0.5 * after > 3.6 ? -4 : 0.6 + Math.min(4, 0.5 * s.wait);
+        score -= 2.6 * close(s, m.tile);
+        kids.push({ x, y, vx: f.vx, vy, score, bad: s.bad, kind, wait: kind < 0 ? 0 : s.wait + 1, prev: s, tile: m.tile, flies, arcs, pts: [], top: 0, low: 0, left: 0, right: 0 });
+      };
+      if (T > RIDE)
+        for (let k = 0; k < RIDES; k++) {
+          const g = ride(s, at[i], T);
+          if (g) take(g.flies, g.arcs);
+        }
+      if (!kids.length)
+        for (let k = 0; k < TRIES; k++) {
+          // How much higher the next spot must be for the ball to be still rising there.
+          const rise = fall + 0.3 + 0.5 * T;
+          const wide = clamp(0.5 + 3.4 * T, 0.6, 2.7);
+          const dx = clamp(s.x + (ran() * 2 - 1) * wide, -lane, lane) - s.x;
+          const dy =
+            k % 2 === 0 && rise < 3.4 && s.vy < 0
+              ? Math.min(3.7, rise + ran() * 0.9)
+              : s.vy > 0
+                ? -(fall + 0.15 + 0.4 * T) - ran() * (0.9 + 1.6 * T)
+                : lerp(-clamp(0.5 + 2.6 * T, 0.7, 3.4), Math.min(0.5, rise * 0.5), ran());
+          if (Math.hypot(dx, dy) < 0.55) continue;
+          take([{ from: at[i], to: at[i + 1], x: s.x, y: s.y, vx: dx / T, vy: dy / T + (G * T) / 2 }], []);
+        }
+      // Only the best ones are looked at closely, until three of them are free.
+      kids.sort((a, b) => b.score - a.score);
+      const seen: State[] = [];
+      let free = 0;
+      for (const c of kids) {
+        c.pts = trace(c.flies, c.arcs);
+        bounds(c);
+        const bad = clash(s, c.tile!, c);
+        c.bad += bad;
+        c.score -= 60 * bad + (bad > 0.015 ? 4 : 0) + 7 * crowded(c);
+        seen.push(c);
+        if ((bad < 0.01 && ++free >= 3) || (few && seen.length >= 8)) break;
+      }
+      seen.sort((a, b) => b.score - a.score);
+      next.push(...seen.slice(0, 3));
+    }
+    if (!next.length) {
+      // Never stuck: straight back where it came from.
+      const s = list[0];
+      const f: Fly = { from: at[i], to: at[i + 1], x: s.x, y: s.y, vx: -clamp(s.vx, -2, 2) * 0.6 || 0.5, vy: s.vy > 0 ? -2 : 3 };
+      const [x, y] = place(f, f.to);
+      const tile = mirrorTile(s.x, s.y, s.vx, s.vy, f.vx, f.vy, r, size[i]);
+      const c: State = { x, y, vx: f.vx, vy: f.vy - G * T, score: s.score - 50, bad: s.bad + 1, kind: faceOf(tile.ny), wait: s.wait + 1, prev: s, tile, flies: [f], arcs: [], pts: trace([f], []), top: 0, low: 0, left: 0, right: 0 };
+      bounds(c);
+      next.push(c);
+    }
+    next.sort((a, b) => b.score - a.score);
+    list = [];
+    for (const c of next) {
+      if (list.length >= (few ? KEEP / 2 : KEEP)) break;
+      // (Two that end in the same place are one.)
+      if (!list.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 0.14 && q.prev!.prev === c.prev!.prev)) list.push(c);
+    }
+    const now = Math.min(...list.map((c) => c.bad));
+    if (now > worst + 0.015 && again[i] < 9 && spare > 0) {
+      const back = Math.max(0, i - 2 - again[i]++);
+      spare -= i - back;
+      list = past[back];
+      worst = Math.min(...list.map((c) => c.bad));
+      i = back - 1;
+      continue;
+    }
+    worst = now;
+  }
+
+  /* The last tile: for the way the ball leaves it. */
+  let best: { s: State; tile: Tile; score: number; box: number } | null = null;
+  /** How much is in the way of a ball that goes down from here, on the best of some ways. */
+  const boxed = (s: State): number => {
+    let least = 9;
+    for (const vx of [-4.5, -2.5, -1, 1, 2.5, 4.5])
+      for (const vy of [1, 4.5]) {
+        const c: State = { ...s, tile: null, pts: [] };
+        for (let t = 0.06; t < 0.9; t += 0.03) c.pts.push(s.x + vx * t, s.y + vy * t - 12 * t * t, 0);
+        bounds(c);
+        let bad = 0;
+        for (let i = 0; i < c.pts.length; i += 3) bad += Math.max(0, Math.abs(c.pts[i]) - (half - r - 0.05));
+        for (let q: State | null = s; q && bad < least; q = q.prev) if (q.tile && near(q.tile, c)) bad += through(q.tile, c.pts, 0);
+        least = Math.min(least, bad);
+      }
+    return least;
+  };
+  for (const s of list) {
+    const v = leave(s.x);
+    const tile = mirrorTile(s.x, s.y, s.vx, s.vy, v.vx, v.vy, r, size[count - 1]);
+    const box = boxed(s);
+    const score = s.score - 60 * clash(s, tile, { pts: [s.x, s.y, 0], top: s.y, low: s.y, left: s.x, right: s.x }) - (s.vy > 0 ? 20 : 0) - 30 * box;
+    if (!best || score > best.score) best = { s, tile, score, box };
+  }
+
+  const chain: State[] = [];
+  for (let q: State | null = best!.s; q; q = q.prev) chain.unshift(q);
+  const made: Throw = { tiles: [...chain.slice(1).map((c) => c.tile!), best!.tile], spots: chain.map((c) => ({ x: c.x, y: c.y })), legs: [], rails: [], r, boxed: 0, deep: 0 };
+  made.boxed = best!.box;
+  for (const c of chain)
+    for (const k of made.tiles)
+      if (k.y - far < c.top && k.y + far > c.low) {
+        // (Looked at more closely than while it was searched.)
+        for (const f of c.flies) for (let t = f.from; t < f.to; t += 0.01) made.deep = Math.max(made.deep, r - tileGap(k, ...place(f, t)));
+        for (const a of c.arcs) for (let q = 0; q <= 1; q += 0.05) made.deep = Math.max(made.deep, r - tileGap(k, along(a, q).x, along(a, q).y));
+      }
+  for (const c of chain)
+    c.flies.forEach((f, i) => {
+      const T = f.to - f.from;
+      const [x1, y1] = place(f, f.to);
+      const way = (q: number) => {
+        const [x, y] = place(f, f.from + q * T);
+        return { x, y };
+      };
+      made.legs.push({ from: f.from, to: f.to, x0: f.x, y0: f.y, x1, y1, peak: 0, way });
+      const a = c.arcs[i];
+      if (!a) return;
+      const rail = railOf(a);
+      const [p, q] = [rail.at(0), rail.at(1)];
+      made.rails.push(rail);
+      made.legs.push({ from: a.from, to: a.to, x0: p.x, y0: p.y, x1: q.x, y1: q.y, peak: 0, rail });
+    });
+  return made;
+}
+
+const last = <T,>(list: T[]): T => list[list.length - 1];

@@ -13,10 +13,10 @@ import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
 import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
 import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
-import { layVideo, looksOf, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { bare, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, upDown, withPreset } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
-import { endingTime } from "@/lib/engine/beat-steps-path";
+import { endingTime, goesUp, UP_SIZE } from "@/lib/engine/beat-steps-path";
 import { hiddenOf, pairOf, placeOf } from "@/lib/engine/beat-steps-story";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { flatLook } from "@/lib/engine/beat-steps-3d";
@@ -122,6 +122,9 @@ const WAYS: { value: StepsWay; label: string; title: string }[] = [
   { value: "zigzag", label: "Side to side", title: "Right and down, left and down" },
   { value: "stairs", label: "Stairs", title: "Down a staircase, then back the other way" },
 ];
+
+/** Only the small tiles can be struck from below. */
+const UP: (typeof WAYS)[number] = { value: "updown", label: "Up & down", title: "Against tiles above, below and beside it" };
 
 /* ------------------------------------------------------------------ */
 /* The look                                                            */
@@ -259,19 +262,20 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
           </Grid>
           {look.ball === "photo" && <PickPicture id="photo" busy={busy} label={photo ? "Another photo or logo" : "Choose a photo or logo"} onPick={(f) => void photoBall(f)} />}
           <div className="flex gap-3">
-            {(look.ball === "photo" ? ["Behind it", "Ring"] : ["chrome", "gold", "pearl", "bubble"].includes(look.ball) ? ["Ball", "Its light"] : ["Ball", "Pattern", "Pattern 2"]).map((label, i) => (
+            {(look.ball === "photo" ? ["Behind it", "Ring"] : ["chrome", "gold", "pearl", "bubble"].includes(look.ball) ? ["Ball", "Its light"] : look.ball === "cricket" ? ["Leather", "Its light", "Seam"] : ["Ball", "Pattern", "Pattern 2"]).map((label, i) => (
               <Color key={label} label={label} value={look.ballColors[i]} onChange={(v) => set((l) => void (l.ballColors[i] = v))} />
             ))}
           </div>
-          {slider("Ball size", "ballSize", 0.6, 1.5, 0.85)}
+          {slider("Ball size", "ballSize", 0.6, goesUp(look) ? UP_SIZE : 1.5, 0.85)}
           {slider("Ball glow", "ballGlow", 0, 1.5, 0.5)}
           {slider("Light trail", "trail", 0, 1.5, 0.55)}
         </div>
       )}
       {tab === "steps" && (
         <div className="space-y-4" data-steps-tab="steps">
-          <Field label="The ball’s way down" hint="fast notes are always stairs">
-            <Segmented<StepsWay> className="w-full [&>button]:h-9" value={look.way ?? "mix"} onChange={(way) => put({ way })} options={WAYS} />
+          <Field label="The ball’s way down" hint={goesUp(look) ? undefined : "fast notes are always stairs"}>
+            <Segmented<StepsWay> className="w-full [&>button]:h-9" value={solid && look.step === "tile" ? (look.way ?? "mix") : ownWay(look)} onChange={(way) => put(way === "updown" ? upDown(look) : { way })} options={solid && look.step === "tile" ? [UP, ...WAYS] : WAYS} />
+            {look.way === "updown" && look.step === "tile" && solid && !goesUp(look) && <p className="mt-1 text-[11px] text-faint">With two balls, the tower, “Almost falls” or your own place the ball only goes down.</p>}
           </Field>
           <Grid label="Steps">
             {some(KINDS).map((k) => (
@@ -301,7 +305,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
                     aria-label={c.name}
                     aria-pressed={on}
                     data-steps-colors={c.id}
-                    onClick={() => put({ colors: [...c.colors] })}
+                    onClick={() => put({ colors: [...c.colors], ...(look.tile && { tile: null }) })}
                     className={cn("flex h-11 items-center gap-1 rounded-lg border px-2", on ? "border-accent bg-accent-soft" : "border-line bg-panel-2 hover:border-line-2")}
                   >
                     {c.colors.map((x) => (
@@ -313,7 +317,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
             </div>
             <div className="flex items-end gap-2">
               {look.colors.map((c, i) => (
-                <Color key={i} label={`${i + 1}`} value={c} onChange={(v) => set((l) => void (l.colors[i] = v))} />
+                <Color key={i} label={`${i + 1}`} value={c} onChange={(v) => set((l) => void ((l.colors[i] = v), l.tile && (l.tile = null)))} />
               ))}
               {look.colors.length > 1 && (
                 <IconButton size="lg" label="One colour less" onClick={() => set((l) => void l.colors.pop())}>
@@ -321,7 +325,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
                 </IconButton>
               )}
               {look.colors.length < 5 && (
-                <IconButton size="lg" label="One colour more" onClick={() => set((l) => void l.colors.push(["#4dffc3", "#ffd23c", "#ff5c9a", "#7fe3ff"][l.colors.length % 4]))}>
+                <IconButton size="lg" label="One colour more" onClick={() => set((l) => void (l.colors.push(["#4dffc3", "#ffd23c", "#ff5c9a", "#7fe3ff"][l.colors.length % 4]), l.tile && (l.tile = null)))}>
                   <Plus size={16} />
                 </IconButton>
               )}
@@ -380,7 +384,9 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
                 solid={solid}
                 onClick={() => {
                   const [color, bright] = solid ? [(w as (typeof WALLS)[number]).color3, (w as (typeof WALLS)[number]).bright3] : [(w as (typeof WALLS)[number]).color, (w as (typeof WALLS)[number]).bright ?? 0.35];
-                  if (look.wall !== w.id) put({ wall: w.id, ...(color && { wallColor: color }), bright });
+                  if (look.wall === w.id) return;
+                  // (Nothing at all hangs on the smooth wall; the user's photos are kept for later.)
+                  put({ wall: w.id, ...(color && { wallColor: color }), bright, ...(w.id === "smooth" && { decor: false, ...bare(look) }) });
                 }}
               >
                 {w.id === "video" && <Play size={20} className="absolute inset-0 m-auto text-white drop-shadow" />}
@@ -543,11 +549,20 @@ function OwnFile({ id }: { id: string }) {
   );
 }
 
-/** Tubes need their own camera and rail to look right; other steps go back to the usual ones. */
+const STEP_SETTING: Partial<Record<BeatStepsLook["step"], Partial<BeatStepsLook>>> = {
+  tube: { camera: "wide", rail: "pins" },
+  plate: { camera: "deep", rail: "curve" },
+  tile: { camera: "high", rail: "curve" },
+};
+/** Tubes, plates and tiles need their own camera and rail to look right; other steps go back to the usual ones. */
 function stepWith(look: BeatStepsLook, step: BeatStepsLook["step"]): Partial<BeatStepsLook> {
-  if (look.style !== "3d") return { step };
-  if (step === "tube") return { step, camera: "wide", rail: "pins" };
-  return look.step === "tube" ? { step, ...(look.camera === "wide" && { camera: "tilt" }), ...(look.rail === "pins" && { rail: "ladder" }) } : { step };
+  // Only the ball between tiles goes up; then the user's own way comes back.
+  const way = look.way === "updown" && { way: ownWay(look) };
+  if (look.style !== "3d") return { step, ...way };
+  const own = STEP_SETTING[step];
+  if (own) return { step, ...own, ...(step === "tile" ? upDown(look) : way) };
+  const was = STEP_SETTING[look.step];
+  return was ? { step, ...(look.camera === was.camera && { camera: "tilt" }), ...(look.rail === was.rail && { rail: "ladder" }), ...way } : { step, ...way };
 }
 
 /** Stickers on the wall: a ready set, the user's own photos between them, or nothing. */

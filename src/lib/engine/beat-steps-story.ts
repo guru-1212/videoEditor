@@ -29,7 +29,12 @@ export const newHidden = (photo: string | null = null, ratio = 0.75): StepsHidde
 export const newPlace = (photo: string | null = null, ratio = 0.75): StepsPlace => ({ on: true, photo, ratio, spots: [] });
 export const newPair = (): StepsPair => ({ on: true, photo: null, color: "#ff6fa8", text: "" });
 /** The look as the second ball has it. Without a photo of its own it is not the first one's photo again. */
-export const secondLook = (look: BeatStepsLook, pair: StepsPair): BeatStepsLook => ({ ...look, ...((pair.photo || look.ball === "photo") && { ball: "photo", photo: pair.photo }), ballColors: [look.ballColors[0], pair.color, look.ballColors[2]] });
+export const secondLook = (look: BeatStepsLook, pair: StepsPair): BeatStepsLook => ({
+  ...look,
+  ...((pair.photo || look.ball === "photo") && { ball: "photo", photo: pair.photo }),
+  // (Leather shows only its first colour: the second ball is in its own.)
+  ballColors: [look.ball === "cricket" && !pair.photo ? pair.color : look.ballColors[0], pair.color, look.ballColors[2]],
+});
 /** The colours of the steps: with two balls each has its own. */
 export function stepColors(look: BeatStepsLook): string[] {
   const pair = pairOf(look);
