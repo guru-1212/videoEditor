@@ -82,6 +82,8 @@ export interface ToyHit {
   p?: number;
   /** 1 = a whole swing, near 0 = a tap. Missing = as large as the time between its notes allows. */
   swing?: number;
+  /** The bat goes down at once, instead of staying up for a moment: the ball comes back there. */
+  away?: boolean;
 }
 
 export interface ToySpec {
@@ -282,7 +284,8 @@ export function makeToy(spec: ToySpec): Toy {
     knots.push({ t: t + dt, k: turned(mix(s.k, s.over, size, max(size, small * far * 0.8))) });
     const sign = s.low ? 1 : -1;
     hit.w = sign * min(fast, (2.4 * size * whole) / dt, (2.4 * abs(hit.k.turn - last.k.turn)) / (t - last.t));
-    if (then > AGAIN) {
+    if (then > AGAIN && s.h.away) ready(t + 0.5);
+    else if (then > AGAIN) {
       const end = knots[knots.length - 1].k;
       knots.push({ t: t + WHEN.hold, k: { ...end, turn: end.turn - sign * 0.06 } });
       ready(t + lerp(0.8, WHEN.ready, small));

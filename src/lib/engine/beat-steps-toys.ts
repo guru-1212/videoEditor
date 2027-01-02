@@ -88,7 +88,7 @@ const PACE = 4;
 const SLOW = 2.7;
 /** The largest figures there are; where rails need room, too; and between very fast notes. */
 const LARGE = 1;
-const LARGE_RAILS = 0.9;
+const LARGE_RAILS = 0.84;
 const LARGE_FAST = 0.74;
 /** Ways that are followed at the same time, ways on that are thought of from each, how many of them are looked at closely, and how many free ones are enough. */
 const KEEP = 9;
@@ -308,7 +308,8 @@ function* look(o: ToysInput, key: string): Search {
     // When they stand in each other's way they are placed again, a little smaller. (Each time costs as much again: not often.)
     const long = o.at.filter((t, i) => i && t - o.at[i - 1] > max(ROLL, o.ride ?? RIDE)).length;
     const size = o.at.length ? sizeFor(o.at, 2 * o.half - 0.3, long ? LARGE_RAILS : (last(o.at as number[]) - o.at[0]) / o.at.length < 0.26 ? LARGE_FAST : LARGE) : LARGE;
-    let left = min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
+    // (Asked once more, because of a few rails: the way was found already, half as many will do.)
+    let left = (o.jump?.length ? 0.5 : 1) * min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
     for (let i = 0; i < 6; i++) {
       // (Where it finds no room at all it is given up early, as long as enough looks are left for another one.)
       const more = i < 5 && left > 45 * o.at.length + 1500;
@@ -316,7 +317,7 @@ function* look(o: ToysInput, key: string): Search {
       left -= used;
       // (Larger ones are better, as long as hardly anything is in their way.)
       if (one && (!made || one.bad + 0.9 * (1 - one.scale / size) < made.bad + 0.9 * (1 - made.scale / size))) made = one;
-      if (made && (made.bad < 0.1 || left < 20 * o.at.length)) break;
+      if (made && (made.bad < (i ? 0.25 : 0.1) || left < 20 * o.at.length)) break;
     }
     // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
     for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
@@ -441,7 +442,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
           const [bx, by, bz] = [row[j + 3] - ax, row[j + 4] - ay, row[j + 5] - az];
           const k = clamp(((px - ax) * bx + (py - ay) * by + (pz - az) * bz) / (bx * bx + by * by + bz * bz), 0, 1);
           const gap = hypot(px - ax - k * bx, py - ay - k * by, pz - az - k * bz) - 0.1 - ballR;
-          if (gap < (mine == null ? 0.03 : 0)) bad += 0.1 + (0.03 - gap);
+          if (gap < (mine == null ? 0.05 : 0.01)) bad += 0.1 + (0.05 - gap);
         }
         const head = hypot(px - row[j + 6], py - row[j + 7], pz - row[j + 8]) - 0.33 - ballR;
         if (head < 0) bad += 0.06 - head;
@@ -491,6 +492,9 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       if (stays || (taps && angleOf(hit, old.f) > SOFT[1])) soft(old.f);
       // It has its place already: can it reach the ball there?
       const a = angleOf(hit, old.f);
+      // The ball must leave the blade, not run along it.
+      const [vx, vy] = [(out.pts[4] - out.pts[0]) / (out.pts[6] - out.pts[2]), (out.pts[5] - out.pts[1]) / (out.pts[6] - out.pts[2])];
+      const along = stays ? 0 : max(0, 1.4 - vx * hit.nx - vy * hit.ny);
       if (!any && (a < -20 || a > (taps ? 150 : 126))) return null;
       const gone = armsFor(old.at, old.f, scale, r / scale, old.deep, hit, a);
       if (!any && gone > 0.03) return null;
@@ -498,9 +502,9 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       const swing = both(old.swing, moved(shot.swing, old.at, old.f, scale));
       const rest = taps ? old.prev : without(s.fig, s.again);
       const fig: Fig = { ...old, swing, around: both(old.body, swing), hits: [...old.hits, hit], shots: [...old.shots, shot], own: [...old.own, i], prev: rest };
-      let bad = 2 * max(0, gone - 0.03) + (stays ? 0 : through(out, fig, at[i])) + (taps ? 0 : through(s.way, fig, at[i]));
+      let bad = 2 * max(0, gone - 0.03) + 0.1 * max(0, along - 0.6) + (stays ? 0 : through(out, fig, at[i])) + (taps ? 0 : through(s.way, fig, at[i]));
       for (let q = rest, k = 0; q && k < 20; q = q.prev, k++) bad += through(out, q, meets(q));
-      return { fig, cost: 40 * max(0, gone - 0.002) + 0.06 * front, bad };
+      return { fig, cost: 40 * max(0, gone - 0.002) + 0.06 * front + 9 * along, bad };
     }
     let good: Stand | null = null;
     const deep = rnd(seed, 91, i) * 2 - 1;
@@ -510,6 +514,8 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
         if (abs(angleOf(hit, f)) > 150) continue;
         soft(f);
       }
+      /** So slowly the ball comes onto the blade when it is turned up for a tap: it must not come from behind. */
+      const slow = stays ? max(0, 1.6 + s.vx * hit.nx + s.vy * hit.ny) : 0;
       const a = angleOf(hit, f);
       if (!any && (a < -108 || a > (stays ? 140 : 126))) continue;
       // One that hits again stands so that it reaches the ball whichever way it goes next.
@@ -517,7 +523,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       const body = bodyBox(feet, scale, o.room);
       const shot = shotFor(a, o.p[i]);
       const swing = moved(shot.swing, feet, f, scale);
-      let [cost, bad] = [max(0, abs(a - 35) - 70) * 0.012, 0];
+      let [cost, bad] = [max(0, abs(a - 35) - 70) * 0.012 + 5 * slow, 0.1 * max(0, slow - 0.8)];
       if (stays) {
         const gone = armsFor(feet, f, scale, r / scale, deep, hit, a);
         if (!any && gone > 0.03) continue;
@@ -608,7 +614,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
     /** So often it got stuck near here: then it doesn't matter so much how beautiful the way is. */
     let stuck = 0;
     for (let k = i; k < min(n, i + 6); k++) stuck = max(stuck, again[k]);
-    const turny = 35 / (1 + 0.7 * stuck);
+    const turny = 140 / (1 + 0.7 * stuck);
     for (let any = 0; any < 2 && !next.length; any++)
       for (const s of list) {
         yield;
@@ -660,7 +666,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
             // (After some taps it goes off nearly level: that is all a bat in this place can do.)
             const y = s.y + (stay && T < 0.27 ? lerp(-0.75, 0.3, ran()) : high ? lerp(0.3, 2.5, ran()) : -lerp(0.15, 1.4 + 2.9 * min(1, T * 1.3), ran()));
             const [dx, dy] = [x - s.x, y - s.y];
-            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], -1, 6 * abs(hypot(dx, 0.8 * dy) - far) + (high === up ? 0 : up ? 12 : 1.4) + (sign(dx) === turn ? 0 : 5) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.58) : 0) + (much > 0.75 ? 2 : 5) * max(0, abs(x) / edge - 0.5) + (goOn ? 12 : 0), sign(dx), high);
+            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], -1, 6 * abs(hypot(dx, 0.8 * dy) - far) + (high === up ? 0 : up ? 12 : 1.4) + (sign(dx) === turn ? 0 : 5) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.54) : 0) + (much > 0.75 ? 2 : 5) * max(0, abs(x) / edge - 0.5) + (goOn ? 12 : 0), sign(dx), high);
           }
         }
         // Back to somebody who has hit it before: most often up again, or across to the other side.
@@ -671,7 +677,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
             const [dx, dy] = [h.x + (ran() - 0.5) * 0.06 * scale - s.x, h.y + (ran() - 0.5) * 0.06 * scale - s.y];
             const way = hypot(dx, 0.8 * dy);
             if (dy > 2.8 || way < 0.8 || dy < -2.5) continue;
-            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], q.own[0], 2 * abs(way - wide) + (rnd(seed, 57, i) < BACK_TO ? -6 : 8) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.58) : 0), sign(dx), dy > 0.25);
+            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], q.own[0], 2 * abs(way - wide) + (rnd(seed, 57, i) < BACK_TO ? -6 : 8) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.54) : 0), sign(dx), dy > 0.25);
           }
         const figs: Fig[] = [];
         for (let q = s.fig, k = 0; q && k < 22; q = q.prev, k++) figs.push(q);
@@ -785,8 +791,10 @@ function swingOf(q: Pick<Fig, "at" | "f" | "deep" | "hits">, pts: readonly numbe
   const near: number[] = [];
   for (let i = 0; i < pts.length; i += 4) if (abs(pts[i] - q.at[0]) < 2 * scale && abs(pts[i + 1] - q.at[1] - 0.8 * scale) < 2 * scale) near.push(i);
   let best: { toy: Toy; least: number } | null = null;
-  for (let soft = 1, k = 0; k < 7; soft *= 0.76, k++) {
-    const toy = makeToy({ hits: q.hits.map((h) => ({ ...h, speed: h.speed! * soft, swing: swingFor(h.p!) * soft })), r, scale, f: q.f, feet: [...q.at], deep: q.deep, seed });
+  for (let k = 0; k < 11; k++) {
+    // (In the end it takes the bat down at once: the ball falls where it would be.)
+    const [soft, away] = k < 7 ? [0.76 ** k, false] : [[0.58, 0.33, 0.19, 0.1][k - 7], true];
+    const toy = makeToy({ hits: q.hits.map((h) => ({ ...h, speed: h.speed! * soft, swing: swingFor(h.p!) * soft, ...(away && { away }) })), r, scale, f: q.f, feet: [...q.at], deep: q.deep, seed });
     let least = 1;
     for (const i of near) {
       const t = pts[i + 2];

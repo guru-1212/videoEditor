@@ -1,0 +1,287 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { newSteps, sampleClips, setNow, STEP_LOOKS, surprise, withFigure, withPreset, withSet, withStep, withWear } from "@/lib/engine/beat-steps";
+import { FIGURES, figureOf, MIXED_FIGURES, newToys, roomForToys, slotsOf, toysOf, wearOf } from "@/lib/engine/beat-steps-figures";
+import { ballAt, cameraAt, onLeg } from "@/lib/engine/beat-steps-path";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
+import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG } from "@/lib/engine/beat-steps-toy-pose";
+import { apart, placeBetween } from "@/lib/engine/beat-steps-toys";
+import type { BeatStepsLook } from "@/lib/engine/types";
+
+/** Any number between 0 and 1, always the same one. */
+const some = (i: number) => {
+  const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453;
+  return v - Math.floor(v);
+};
+const SEC = 16;
+function song(gap: (i: number) => number, roll?: number) {
+  const hits: { t: number; p: number }[] = [];
+  for (let t = 0.6, i = 0; t < SEC - 0.4; t += gap(i++)) hits.push({ t, p: 0.3 + 0.65 * some(i) });
+  return { assetId: "s", from: 0, hits, drop: null, level: "f".repeat(SEC * 10 + 2), ...(roll && { roll }) };
+}
+const SONGS = {
+  even: song(() => 0.5),
+  slow: song(() => 1),
+  mixed: song((i) => [0.5, 0.25, 0.25, 0.5, 0.15, 0.15, 0.2, 0.5, 1][i % 9]),
+  fast: song(() => 0.207),
+  heavy: song((i) => [0.5, 1.2, 0.5, 1.4, 0.35, 0.35, 0.8][i % 7], 0.65),
+};
+const TOYS: BeatStepsLook = { ...withPreset(newSteps().look, "toys"), ending: "none" };
+function reel(name: keyof typeof SONGS, more: Partial<BeatStepsLook> = {}, seed = "a", ratio = 9 / 16) {
+  const clips = sampleClips({ ...TOYS, ...more }, SONGS[name], SEC, seed);
+  return stepsScene(clips[0], clips, ratio).layout;
+}
+const cases: [string, keyof typeof SONGS, Partial<BeatStepsLook>, string, number][] = [
+  ["an even song", "even", {}, "a", 9 / 16],
+  ["a slow song", "slow", {}, "b", 9 / 16],
+  ["a song with everything", "mixed", {}, "c", 9 / 16],
+  ["very fast notes", "fast", {}, "a", 9 / 16],
+  ["heavy beats with rails", "heavy", {}, "a", 9 / 16],
+  ["the bee, which is wider", "mixed", { toys: newToys("bee") }, "b", 9 / 16],
+  ["the dinosaur", "even", { toys: newToys("dino") }, "d", 9 / 16],
+  ["the king in a square", "mixed", { toys: newToys("king") }, "a", 1],
+  ["the ghost in a wide picture", "heavy", { toys: newToys("ghost") }, "b", 16 / 9],
+  ["zoomed out, and a star", "mixed", { zoom: 0.5, ending: "star" }, "d", 9 / 16],
+];
+
+describe.each(cases)("figures hit the ball: %s", (_name, which, more, seed, ratio) => {
+  const l = reel(which, more, seed, ratio);
+  const { list, scale } = l.toys!;
+  const players = list.filter((q) => q.own.length);
+  const until = l.ending?.from ?? l.end;
+
+  it("hits every beat with the middle of the blade", () => {
+    expect(l.steps.length).toBe(SONGS[which].hits.filter((h) => h.t <= until + 1e-6).length);
+    for (const s of l.steps) {
+      const toy = list[s.toy!];
+      const b = ballAt(l, s.at)!;
+      const q = bladeAt(toy, s.at);
+      // The ball's middle is its radius in front of the blade's middle.
+      expect(Math.hypot(q.x + q.n[0] * l.r - b.x, q.y + q.n[1] * l.r - b.y)).toBeLessThan(0.012);
+      expect(Math.min(...toy.hits.map((h) => Math.abs(h.t - s.at)))).toBeLessThan(1e-6);
+    }
+  });
+
+  it("keeps the hands on the bat", () => {
+    for (const toy of players)
+      for (const h of toy.hits) {
+        const k = bonesAt(toy, h.t);
+        for (const [arm, at] of [[k.foreL, RIG.bat.hands[0]], [k.foreR, RIG.bat.hands[1]]] as const) {
+          const [x, y] = onBone(k.bat, 0, at);
+          expect(Math.abs(Math.hypot(arm.at[0] - x, arm.at[1] - y))).toBeLessThan(0.6);
+        }
+      }
+  });
+
+  it("never touches a body, and no other bat comes near", () => {
+    let [deep, looks, other] = [0, 0, 9];
+    for (let t = l.steps[0].at - 0.3; t < until - 0.05; t += 0.02) {
+      const b = ballAt(l, t);
+      if (!b) continue;
+      for (const q of list) {
+        if (Math.abs(q.at[1] + 0.7 * q.scale - b.y) > 2.2 || Math.abs(q.at[0] - b.x) > 1.7) continue;
+        const gap = ballGap(q, t, b);
+        if (q.hits.some((h) => Math.abs(h.t - t) < 0.3)) {
+          looks++;
+          // (A moment after a soft tap the ball may come down past the end of the bat.)
+          if (gap < -0.05) deep++;
+        }
+        else other = Math.min(other, gap);
+      }
+    }
+    expect(deep / looks).toBeLessThan(0.004);
+    expect(other).toBeGreaterThan(-0.005);
+  });
+
+  it("leaves clear wall between the figures, and round the rails", () => {
+    const bodies = list.map((q) => bodyBox(q.at, q.scale));
+    let least = 9;
+    bodies.forEach((a, i) => bodies.slice(i + 1).forEach((b) => (least = Math.min(least, apart(a, b)))));
+    expect(least).toBeGreaterThan(which === "fast" ? 0.15 : 0.2);
+    for (const r of l.rails)
+      for (let k = 0; k <= 1; k += 0.04) {
+        const p = r.at(k);
+        for (const b of bodies) expect(apart(b, { left: p.x, right: p.x, low: p.y, high: p.y })).toBeGreaterThan(l.r - 0.02);
+      }
+  });
+
+  it("has figures all over the picture, large enough to be seen", () => {
+    const seen = l.view / Math.min(1, more.zoom ?? 1);
+    let [few, all] = [0, 0];
+    for (let t = l.start; t < until; t += 0.25) {
+      const c = cameraAt(l, t);
+      const n = list.filter((q) => Math.abs(q.at[1] + 0.65 * q.scale - c.y) < seen / 2 - 0.4 * q.scale && Math.abs(q.at[0] - c.x) < (seen * ratio) / 2).length;
+      all++;
+      if (n < 4) few++;
+      expect(n).toBeGreaterThanOrEqual(2);
+    }
+    expect(few / all).toBeLessThan(0.15);
+    // (1 / 6.6 of the picture, in a fast song a little less.)
+    if (ratio < 1 && !more.zoom) expect((1.405 * scale) / l.view).toBeGreaterThan(which === "fast" ? 1 / 9 : 1 / 7.4);
+  });
+});
+
+describe("the ball's way between the figures", () => {
+  it("is no zigzag: it turns back, goes on, goes up, and comes back to the same one", () => {
+    let [back, flights, up, taps, again] = [0, 0, 0, 0, 0];
+    for (const seed of ["a", "b", "c", "d"]) {
+      const l = reel("even", {}, seed);
+      let dir = 0;
+      l.steps.slice(1).forEach((s, i) => {
+        const [a, b] = [ballAt(l, l.steps[i].at)!, ballAt(l, s.at)!];
+        if (s.toy === l.steps[i].toy) return void taps++;
+        flights++;
+        if (b.y > a.y + 0.25) up++;
+        const now = Math.sign(b.x - a.x);
+        if (dir && now !== dir) back++;
+        dir = now;
+        if (l.steps.slice(0, i).some((q) => q.toy === s.toy)) again++;
+      });
+    }
+    expect(back / flights).toBeGreaterThan(0.5);
+    expect(back / flights).toBeLessThan(0.85);
+    expect(up / flights).toBeGreaterThan(0.14);
+    expect(taps).toBeGreaterThan(8);
+    expect(again).toBeGreaterThan(8);
+  });
+
+  it("lets nobody tap more than five times in a row, however fast it goes", () => {
+    for (const seed of ["a", "b"]) {
+      const l = reel("fast", {}, seed);
+      let run = 1;
+      l.steps.slice(1).forEach((s, i) => {
+        run = s.toy === l.steps[i].toy ? run + 1 : 1;
+        expect(run).toBeLessThanOrEqual(5);
+      });
+    }
+  });
+
+  it("is the same every time, and another one for another reel", () => {
+    const at = (l: ReturnType<typeof reel>) => l.toys!.list.map((q) => q.at);
+    const [a, b] = [reel("mixed", { glow: 0.5 }, "x"), reel("mixed", { glow: 0.6 }, "x")];
+    expect(at(a)).toEqual(at(b));
+    expect(at(reel("mixed", {}, "y"))).not.toEqual(at(a));
+  });
+
+  it("flies under one gravity from hit to hit", () => {
+    const l = reel("even");
+    for (const leg of l.legs.slice(1, -1)) {
+      if (leg.rail) continue;
+      const [a, b] = [onLeg(leg, leg.from), onLeg(leg, leg.to)];
+      expect(Math.hypot(a.x - leg.x0, a.y - leg.y0)).toBeLessThan(1e-3);
+      expect(Math.hypot(b.x - leg.x1, b.y - leg.y1)).toBeLessThan(1e-3);
+    }
+  });
+});
+
+describe("the figures in the live picture", () => {
+  afterEach(() => placeBetween(null));
+  it("are placed little by little, and stand where the export has them", () => {
+    let job: Generator<void, void> | null = null;
+    placeBetween((_key, search) => void (job = search));
+    const clips = sampleClips({ ...TOYS }, SONGS.mixed, SEC, "little by little");
+    expect(stepsScene(clips[0], clips, 9 / 16, true)).toBeNull();
+    let parts = 0;
+    while (!job!.next().done) parts++;
+    expect(parts).toBeGreaterThan(50);
+    const live = stepsScene(clips[0], clips, 9 / 16, true)!.layout.toys!.list;
+    placeBetween(null);
+    const same = sampleClips({ ...TOYS, glow: 0.9 }, SONGS.mixed, SEC, "little by little");
+    expect(stepsScene(same[0], same, 9 / 16).layout.toys!.list.map((q) => q.at)).toEqual(live.map((q) => q.at));
+  });
+});
+
+describe("those who only watch", () => {
+  it("keep clear of a name on the wall, and hit nothing", () => {
+    const sign = { on: true, text: "GURU", style: "trident" as const, size: 1, where: "both" as const, way: true };
+    for (const seed of ["a", "b"]) {
+      const l = reel("even", { sign, ending: "star" }, seed);
+      const watch = l.toys!.list.filter((q) => !q.own.length);
+      expect(l.signs!.length).toBeGreaterThan(0);
+      expect(watch.length).toBeGreaterThan(0);
+      for (const q of watch) for (const s of l.signs!) expect(apart(q.body, { left: s.x - s.w / 2, right: s.x + s.w / 2, low: s.y - s.h / 2, high: s.y + s.h / 2 })).toBeGreaterThan(0.1);
+      expect(l.steps.every((s) => l.toys!.list[s.toy!].own.length > 0)).toBe(true);
+    }
+  });
+});
+
+describe("who they are, and their colours", () => {
+  it("has twelve figures with eight ready colours each", () => {
+    expect(FIGURES).toHaveLength(12);
+    for (const f of FIGURES) {
+      expect(f.sets).toHaveLength(8);
+      for (const s of f.sets) for (const k of Object.keys(s.wear)) expect(k === "variant" || k in f.slots || k === "bat" || k === "stand", `${f.id} ${s.name} ${k}`).toBe(true);
+    }
+  });
+
+  it("takes a ready look, another figure, its colours, and keeps them", () => {
+    expect(STEP_LOOKS[0].id).toBe("toys");
+    let look = { ...withPreset(newSteps().look, "toys") };
+    expect(toysOf(look)!.figure.id).toBe("wooden");
+    look = { ...look, ...withSet(look, FIGURES[0].sets[2]) };
+    expect(setNow(look)).toBe(2);
+    look = { ...look, ...withFigure(look, "bee") };
+    expect(setNow(look)).toBe(0);
+    look = { ...look, ...withWear(look, { bat: "#112233" }) };
+    expect(toysOf(look)!.kinds[0].wear.bat).toBe("#112233");
+    look = { ...look, ...withFigure(look, "wooden") };
+    expect(setNow(look)).toBe(2);
+    // Another ready look and back: the figure and its colours are still there.
+    look = { ...withPreset(look, "chrome") };
+    expect(toysOf(look)).toBeNull();
+    look = { ...look, ...withStep(look, "toy") };
+    expect(setNow(look)).toBe(2);
+  });
+
+  it("falls back to what it knows", () => {
+    expect(figureOf("somebody from a later version").id).toBe("wooden");
+    expect(figureOf(undefined).id).toBe("wooden");
+    const toys = { figure: "king", sport: "chess", wear: { king: { robe: "red", gold: "#ffffff", nothing: "#000000", hair: "like robe", variant: "giant" } } };
+    expect(wearOf(toys)).toEqual({ gold: "#ffffff", hair: "like robe" });
+    const clips = sampleClips({ ...TOYS, toys: { figure: "??", sport: "", wear: {} } }, SONGS.slow, SEC, "a");
+    expect(stepsScene(clips[0], clips, 9 / 16).layout.toys!.list.length).toBeGreaterThan(5);
+    const none = sampleClips({ ...TOYS, toys: undefined }, SONGS.slow, SEC, "a");
+    expect(stepsScene(none[0], none, 9 / 16).layout.toys!.list.length).toBeGreaterThan(5);
+  });
+
+  it("mixes some figures, each in its own colours", () => {
+    let look: BeatStepsLook = { ...TOYS, ...withFigure(TOYS, "bee") };
+    look = { ...look, ...withSet(look, figureOf("bee").sets[3]) };
+    look = { ...look, ...withFigure(look, "mixed") };
+    const kinds = toysOf(look)!.kinds;
+    expect(kinds.map((k) => k.figure)).toEqual(MIXED_FIGURES.kinds);
+    expect(kinds.find((k) => k.figure === "bee")!.wear).toEqual(figureOf("bee").sets[3].wear);
+    expect(slotsOf(MIXED_FIGURES, {}).map(([id]) => id)).toEqual(["bat", "stand"]);
+  });
+
+  it("doesn't offer a colour its hat hides", () => {
+    for (const f of FIGURES) for (const [slot, variant] of Object.entries(f.without ?? {})) {
+      expect(slotsOf(f, { variant }).some(([id]) => id === slot)).toBe(false);
+      expect(slotsOf(f, {}).some(([id]) => id === slot)).toBe(true);
+    }
+  });
+
+  it("gives way where there is no room for figures: wooden steps are there instead", () => {
+    const more: Partial<BeatStepsLook>[] = [{ almost: true }, { style: "glow" }, { floor: { on: true, n: 2, word: "Floor" } as BeatStepsLook["floor"] }];
+    for (const m of more) {
+      const look = { ...TOYS, ...m };
+      expect(roomForToys(look)).toBe(false);
+      expect(toysOf(look)).toBeNull();
+      const clips = sampleClips(look, SONGS.even, SEC, "a");
+      const l = stepsScene(clips[0], clips, 9 / 16).layout;
+      expect(l.toys ?? null).toBeNull();
+      expect(l.steps.length).toBeGreaterThan(20);
+    }
+    // Choosing the figures switches such an idea off.
+    expect(roomForToys({ ...TOYS, ...withStep({ ...TOYS, step: "wood", almost: true }, "toy"), style: "3d" })).toBe(true);
+  });
+
+  it("may come up in “Surprise me”", () => {
+    let n = 0;
+    const found = new Set<string>();
+    for (let i = 0; i < 400; i++) {
+      const look = surprise(newSteps().look, () => some(++n));
+      if (look.step === "toy") found.add(toysOf(look)!.figure.id);
+    }
+    expect(found.size).toBeGreaterThan(2);
+  });
+});
