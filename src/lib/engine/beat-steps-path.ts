@@ -10,9 +10,11 @@
  */
 import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
+import { toysOf } from "./beat-steps-figures";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
 import { FAR, mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
 import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
+import { gladAt, type PlacedToy, placeToys, type Toys } from "./beat-steps-toys";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
 
@@ -78,6 +80,8 @@ export interface Step extends StepHit {
   tile?: boolean;
   /** Struck from any side, also from below: small, and it can face any way. */
   up?: boolean;
+  /** No step at all: the bat of the figure with this number. */
+  toy?: number;
 }
 
 /** One stretch of the way, from one landing to the next. */
@@ -170,6 +174,8 @@ export interface StepsLayout {
   end: number;
   miss: Miss | null;
   slabs: Slab[];
+  /** The figures that hit the ball instead of steps, from the first one on. `list` has some more than were hit when the reel ends. */
+  toys?: { list: PlacedToy[]; scale: number } | null;
   /** The picture the landings uncover. */
   mosaic: Mosaic | null;
   /** The little pictures on the wall. */
@@ -311,7 +317,7 @@ function through(from: number, to: number, x0: number, y0: number, hole: Slab, p
 }
 
 /** The ball also goes up, against any kind of step. (A tower and a near fall need steps it can lie on.) */
-export const goesUp = (look: BeatStepsLook) => look.style === "3d" && look.way === "updown" && !look.almost && !look.floor?.on && !look.pair?.on && !look.place?.on;
+export const goesUp = (look: BeatStepsLook) => !!toysOf(look) || look.style === "3d" && look.way === "updown" && look.step !== "toy" && !look.almost && !look.floor?.on && !look.pair?.on && !look.place?.on;
 
 /** Which instrument the how-many-th step of a "band" is. */
 export const bandKind = (n: number): StepsKind => (["drum", "piano", "guitar", "bars", "disc"] as const)[n % 5];
@@ -321,6 +327,14 @@ function solidOf(kind: StepsKind, i: number): Solid {
   return one === "tube" ? { h: TUBE, round: true } : one === "drum" || one === "crystal" ? { h: 0.21 } : one === "guitar" ? { h: TILE_H, wide: 1.08 } : { h: TILE_H };
 }
 
+/** What of a figure's bat counts as a step: where the ball strikes the blade. */
+const TOY_TILE = { len: 0.5, h: 0.1 };
+/** Half the width the figures stand in. Seen from further away there is more wall for them. */
+function toyRoom(look: BeatStepsLook, ratio: number, view: number): number {
+  const z = zoomOf(look);
+  const more = z > 0.84 ? 1 : z > 0.64 ? 1.2 : 1.6;
+  return Math.min(ratio > 1.2 ? 4.6 : 3.4, (view * ratio) / 2) * more;
+}
 /** A bigger ball has no room between tiles above and below it. */
 export const UP_SIZE = 1.05;
 
@@ -351,6 +365,8 @@ function layOut(input: LayoutInput): Laid {
   /** How far from the middle the ball can hit a tube. */
   const lane = Math.max(0.4, half - r - TUBE_R * 2 - 0.12);
   const colors = Math.max(1, look.colors.length);
+  /** Figures hit the ball: where they stand and how it flies is found in beat-steps-toys.ts. */
+  const crew = toysOf(look);
   const quiet = input.roll ?? QUIET;
   const jumps = input.jump ?? [];
 
@@ -444,6 +460,21 @@ function layOut(input: LayoutInput): Laid {
     legs.push({ from, to: from + fall, x0, y0, x1, y1, peak: 0.05 });
     return addRail(from + fall, to, x1, y1, side);
   };
+  /** From the last landing up and onto the shape at the end, where the ball keeps the beat. */
+  const intoShape = (off: { x: number; y: number }, from: number, high: number, r: number) => {
+    const time = end - from;
+    const done = from + Math.min(time * 0.5, 1.7);
+    const under0 = off.y - high / 2 - r;
+    const cy = under0 - (whole ? Math.max(2.2, whole.h * 0.5) : 2.2);
+    const all1 = shape.map((p) => ({ ...p, y: p.y + cy }));
+    const under = all1.filter((p) => Math.abs(p.x) < p.len / 2 + r * 0.55);
+    const seat = Math.max(...(under.length ? under : all1).map((p) => p.y + p.h / 2)) + r;
+    const beats = all.slice(last + 1).map((h) => ({ at: h.at, p: h.p }));
+    let arrive = beats.find((b) => b.at >= from + (done - from) * 0.72)?.at ?? done;
+    if (arrive > done + 0.9) arrive = done;
+    const leg: Leg = { from, to: arrive, x0: off.x, y0: off.y, x1: 0, y1: seat, peak: Math.max(0.9, seat - off.y + 0.9) };
+    return { done, under0, cy, seat, arrive, beats, legs: [leg] };
+  };
   let dir: 1 | -1 = rnd(seed, 1) < 0.5 ? -1 : 1;
   let x = dir * (round ? 0.36 : reach * 0.6);
   let y = 0;
@@ -523,7 +554,7 @@ function layOut(input: LayoutInput): Laid {
   const roomy = (i: number, at: number) => (edge?.first === i ? Math.max(Math.abs(at), EDGE + 0.8 - reach, 0.5) * (at < 0 ? -1 : 1) : at);
   let miss: Miss | null = null;
   /** Up and down, from tile to tile: that way is found in beat-steps-throw.ts. */
-  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed: input.other ? (seed + 104729) | 0 : seed, half, r, solid: (i) => solidOf(look.step, i), come: [...legs], ...(input.roll && { ride: input.roll, jump: jumps, size: input.size }), leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
+  const thrown = first && goesUp(look) && !crew ? throwBall({ at: hits.map((h) => h.at), seed: input.other ? (seed + 104729) | 0 : seed, half, r, solid: (i) => solidOf(look.step, i), come: [...legs], ...(input.roll && { ride: input.roll, jump: jumps, size: input.size }), leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
   if (thrown) {
     r = thrown.r;
     legs.push(...thrown.legs);
@@ -531,7 +562,34 @@ function layOut(input: LayoutInput): Laid {
     rails.push(...(look.there || input.roll ? thrown.rails.map((x) => ({ ...x })) : thrown.rails));
     spots.push(...thrown.spots.slice(1));
   }
-  for (let i = thrown ? hits.length : 1; i < hits.length; i++) {
+  let toys: Toys | null = null;
+  /** The last hit of a figure before the end: one more than the last beat, when the ball has rolled there. */
+  let end0 = hits[hits.length - 1]?.at ?? start;
+  if (crew && first) {
+    // Hits that nobody hears. After a long soft end one sends the ball off into the shape; without a shape
+    // the game simply goes on, so there are figures in the picture until the last moment.
+    const more: number[] = [];
+    if (withEnd) {
+      const from = shape.length ? end - endingTime(end - start) : endAt;
+      if (from - end0 > 1.2) more.push((end0 = from));
+    } else for (let k = 0, t = Math.max(end + 0.12, end0 + 0.4); k < 6; k++, t += 0.45) more.push(t);
+    toys = placeToys({
+      at: [...hits.map((h) => h.at), ...more],
+      p: [...hits.map((h) => h.p), ...more.map(() => 0.6)],
+      seed: input.other ? (seed + 104729) | 0 : seed,
+      half: toyRoom(look, ratio, view),
+      ball: clamp(Math.round(look.ballSize * 10) / 8.5, 0.7, 1.25),
+      room: crew.figure.room,
+      come: [...legs],
+      ...(input.roll && { ride: input.roll, jump: jumps }),
+      leave: (x, y, r) => (withEnd ? (shape.length ? intoShape({ x, y }, end0, TOY_TILE.h, r).legs[0] : aloneAtEnd({ from: end0, end, off: { x, y }, out: input.sign!.out, view, side: x > 0 ? 1 : -1, beats: [] }).legs[0]) : { from: end, to: end + 1, x0: x, y0: y, x1: x * 0.3, y1: y - 2, peak: 0.8 }),
+    });
+    r = toys.r;
+    legs.push(...toys.legs);
+    rails.push(...toys.rails.map((x) => ({ ...x })));
+    spots.push(...toys.spots.slice(1));
+  }
+  for (let i = thrown || toys ? hits.length : 1; i < hits.length; i++) {
     const [was, h] = [hits[i - 1], hits[i]];
     const dt = h.at - was.at;
     if (edge && i === edge.first + 1) {
@@ -672,6 +730,12 @@ function layOut(input: LayoutInput): Laid {
       steps.push({ ...h, word, x: k.x, y: k.y, tilt: Math.atan2(-k.nx, k.ny), len: k.len, h: k.h, color, strong: h.p >= 0.78, up: true, ...(tile && { tile: true }), ...(round && { round: true }) });
       return;
     }
+    if (toys) {
+      const s = toys.spots[i];
+      const [tx, ty] = [s.x - s.nx * (r + TOY_TILE.h / 2), s.y - s.ny * (r + TOY_TILE.h / 2)];
+      steps.push({ ...h, word: undefined, x: tx, y: ty, tilt: Math.atan2(-s.nx, s.ny), len: TOY_TILE.len * toys.scale, h: TOY_TILE.h, color, strong: h.p >= 0.78, up: true, toy: s.by });
+      return;
+    }
     if (round) {
       const [wideBy, highBy] = plate ? [PLATE_W, PLATE_H] : [TUBE_R * 2, TUBE_R * 2];
       const best = leanStep(legs, h.at, spots[i], { len: wideBy, height: highBy, r, half, word: false, round: true });
@@ -686,9 +750,11 @@ function layOut(input: LayoutInput): Laid {
   const lastStep = steps[steps.length - 1];
   const lastSpot = spots[spots.length - 1];
   const rollOff = (): 1 | -1 => (round && lastStep.round ? (-Math.sign(lastStep.x - lastSpot.x) as 1 | -1) || dir : Math.abs(lastSpot.x) > 0.4 ? (lastSpot.x > 0 ? -1 : 1) : dir);
-  if (withEnd && lastStep && !shape.length) {
-    const calm = endAt - lastStep.at;
-    const from = lastStep.at + (calm > 1.2 ? calm : 0);
+  if (toys && !withEnd) {
+    // (The ball is still in the air when the reel ends.)
+  } else if (withEnd && lastStep && !shape.length) {
+    const calm = toys ? 0 : endAt - lastStep.at;
+    const from = toys ? end0 : lastStep.at + (calm > 1.2 ? calm : 0);
     const off = calm > 1.2 ? glide(lastStep.at, from, lastSpot.x, lastSpot.y, rollOff()) : lastSpot;
     // (A moment later the steps are gone.)
     const room = (leg: Leg) => {
@@ -702,17 +768,15 @@ function layOut(input: LayoutInput): Laid {
     ending = out.ending;
   } else if (withEnd && lastStep) {
     // The song ends softly: a glide on the light first, so the shape comes only at the end.
-    const calm = end - endingTime(end - start) - lastStep.at;
-    let from = lastStep.at;
+    const calm = toys ? 0 : end - endingTime(end - start) - lastStep.at;
+    let from = toys ? end0 : lastStep.at;
     let off = { x: lastSpot.x, y: lastSpot.y };
     if (calm > 1.2) {
       from += calm;
       off = glide(lastStep.at, from, off.x, off.y, rollOff());
     }
-    const time = end - from;
-    const done = from + Math.min(time * 0.5, 1.7);
-    const under0 = off.y - lastStep.h / 2 - r;
-    const cy = under0 - (whole ? Math.max(2.2, whole.h * 0.5) : 2.2);
+    const landing = intoShape(off, from, lastStep.h, r);
+    const { done, under0, cy, seat, arrive, beats } = landing;
     const n = shape.length;
     const pieces = shape.map((p, i) => {
       // Every piece comes out of one of the steps the ball was on.
@@ -721,15 +785,9 @@ function layOut(input: LayoutInput): Laid {
       const nearY = Math.min(s.y, under0 + (view * 0.75) / Math.min(1, zoomOf(look)) + rnd(seed, 21, i) * 1.5);
       return { ...p, y: p.y + cy, sx: s.x + ((i % slots) - (slots - 1) / 2) * (s.len / slots), sy: nearY, slen: Math.max(p.len, s.len / slots), color: s.color, go: from + (done - from) * (0.05 + 0.45 * (i / n)) };
     });
-    // The ball ends on top of the shape and keeps the beat there.
-    const under = pieces.filter((p) => Math.abs(p.x) < p.len / 2 + r * 0.55);
-    const seat = Math.max(...(under.length ? under : pieces).map((p) => p.y + p.h / 2)) + r;
     // Under the shape: the ground of this floor, with the hole to the next one.
     const ground: Slab | null = floor ? { y: cy - view * 0.37, x: holeOf(floor.n) * wide, gap, up: false } : null;
-    const beats = all.slice(last + 1).map((h) => ({ at: h.at, p: h.p }));
-    let arrive = beats.find((b) => b.at >= from + (done - from) * 0.72)?.at ?? done;
-    if (arrive > done + 0.9) arrive = done;
-    legs.push({ from, to: arrive, x0: off.x, y0: off.y, x1: 0, y1: seat, peak: Math.max(0.9, seat - off.y + 0.9) });
+    legs.push(...landing.legs);
     const after = beats.filter((b) => b.at > arrive + 0.12);
     let t = arrive;
     for (const b of after) {
@@ -811,19 +869,24 @@ function layOut(input: LayoutInput): Laid {
     const l = legs[li];
     if (!l) continue;
     const q = clamp((t - l.from) / Math.max(1e-3, l.to - l.from), 0, 1);
-    const p = l.rail ? l.rail.at(l.rail.k(t)) : thrown && l.way ? l.way(q) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
+    const p = l.rail ? l.rail.at(l.rail.k(t)) : (thrown || toys) && l.way ? l.way(q) : { x: lerp(l.x0, l.x1, q), y: lerp(l.y0, l.y1, q) };
     wayY[i] = first && t < first.at && !l.rail && !(floor && floor.n > 1 && rails.some((r) => r.from < first.at)) ? Math.min(p.y, spots[0].y + 1.2) : p.y;
     wayX[i] = p.x;
+    // The first figure is in the picture from the start, getting ready, and others below it.
+    if (toys && first && t < first.at) wayY[i] = Math.min(wayY[i], spots[0].y + (l.rail ? 1.2 : 0));
   }
-  let cam = soften(soften(wayY, thrown ? 20 : 12), thrown ? 14 : 9);
+  let cam = soften(soften(wayY, thrown || toys ? 20 : 12), thrown || toys ? 14 : 9);
   // Up and down again is not followed, as long as the ball stays in the picture.
-  if (thrown) cam = soften(cam.map((y, i) => clamp(y + view * 0.03, wayY[i] - view * 0.2, wayY[i] + view * 0.34)), 6);
+  if (thrown || toys) cam = soften(cam.map((y, i) => clamp(y + view * 0.03, wayY[i] - view * 0.2, wayY[i] + view * 0.34)), 6);
   const camX = soften(soften(wayX, 26), 18);
   // The picture's middle lies under the ball: more of what comes is seen than of what was.
+  const seen = toys ? Math.max(1, (view * ratio) / 2 / Math.max(1, zoomOf(look))) : half;
   for (let i = 0; i < n; i++) {
     cam[i] -= view * 0.1;
+    // (Before the first hit there is nothing above it to be seen: what comes is more.)
+    if (toys && first) cam[i] -= view * 0.07 * (1 - smooth((start + i / CAM_RATE - first.at) / 1.6));
     // It goes along sideways, but not with every swing; the ball never leaves the picture.
-    camX[i] = clamp(camX[i] * 0.6, wayX[i] - (half - r - 0.25), wayX[i] + (half - r - 0.25));
+    camX[i] = clamp(camX[i] * (toys ? 0.25 : 0.6), wayX[i] - (seen - r - 0.25), wayX[i] + (seen - r - 0.25));
     if (!ending) continue;
     const k = smooth((start + i / CAM_RATE - ending.from) / (ending.done - ending.from));
     cam[i] = lerp(cam[i], ending.y + (floor ? 0.05 : 0.5), k);
@@ -840,9 +903,9 @@ function layOut(input: LayoutInput): Laid {
   // (Where the ball flies into the shape at the end, the rails fade out already.)
   let bare: Laid["bare"] = [];
   if (input.roll) bare = openRails(rails, ending ? legs.filter((l) => l.from < ending.from - 1e-6) : legs, r);
-  else if (thrown && look.there) for (const r2 of rails) openRail(r2, legs, r);
+  else if ((thrown || toys) && look.there) for (const r2 of rails) openRail(r2, legs, r);
   const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
-  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX };
+  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX, ...(toys && { toys: { list: drop != null && look.burst && toys.toys.length ? gladAt(toys.toys, legs, drop, spots[steps.findIndex((s) => s.at === drop)]?.y ?? 0, view * 0.6) : toys.toys, scale: toys.scale } }) };
   if (hidden && crop && steps.length) {
     // On the wall it is a little further away, so it may be a little larger than the picture.
     const big = fit(crop.ratio, half * 2 * 1.06, view * 1.02);

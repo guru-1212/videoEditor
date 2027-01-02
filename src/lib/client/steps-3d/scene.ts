@@ -10,6 +10,7 @@ import { warmUp, WallThings } from "./names/things";
 import { bandDecor } from "./decor";
 import { making, tellMade } from "./making";
 import { Story } from "./story";
+import { Crews } from "./toys/crews";
 import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
 import { KEY3, shadeReach, WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
@@ -46,6 +47,7 @@ export class Scene3D implements Steps3D {
   private story = new Story();
   private art = new WallArt();
   private things = new WallThings();
+  private crews = new Crews();
   /** What the materials were made ready for. */
   private warm = new Set<string>();
   /** How large the live picture is drawn, and how fast the last ones came. */
@@ -82,8 +84,8 @@ export class Scene3D implements Steps3D {
       this.hits.push(l);
       this.scene.add(l);
     }
-    this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root, this.things.root);
-    this.things.warm = (o) => warmUp(this.gl, o, this.camera, this.scene);
+    this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root, this.things.root, this.crews.root);
+    this.things.warm = this.crews.warm = (o) => warmUp(this.gl, o, this.camera, this.scene);
 
     // Only the shadows, for a reel whose own video is the wall.
     this.shade = new T.Mesh(new T.PlaneGeometry(40, 40), new T.ShadowMaterial({ opacity: 0.55 }));
@@ -97,10 +99,12 @@ export class Scene3D implements Steps3D {
   }
   forget() {
     this.things.forget();
+    this.crews.forget();
   }
 
   dispose() {
     this.things.dispose();
+    this.crews.dispose();
     this.gl.dispose();
     this.gl.forceContextLoss();
   }
@@ -225,7 +229,7 @@ export class Scene3D implements Steps3D {
    */
   private prepare(f: Frame3) {
     const rail = f.look.rail ?? "ladder";
-    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" || f.look.step === "plate" ? [f.look.step, "glass"] : [f.look.step];
+    const kinds: StepsKind[] = f.look.step === "band" ? [0, 1, 2, 3, 4].map(bandKind) : f.look.step === "guitar" ? ["guitar", "drum"] : f.look.step === "tube" || f.look.step === "plate" ? [f.look.step, "glass"] : f.look.step === "toy" ? ["wood"] : [f.look.step];
     const key = `${f.look.step}|${rail}|${f.look.wall}${f.zoom < 1}|${f.look.ball}|${!!f.look.decor}`;
     if (this.warm.has(key)) return;
     this.warm.add(key);
@@ -353,6 +357,7 @@ export class Scene3D implements Steps3D {
     const art = f.art?.filter((a) => !thingOf(a.key));
     this.art.set(art?.length === f.art?.length ? f : { ...f, art });
     this.things.set(f);
+    this.crews.set(f);
 
     // The lights of the hits.
     this.hits.forEach((l, i) => {

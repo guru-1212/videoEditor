@@ -9,12 +9,14 @@
  * (beat-steps-3d.ts) and only what the hits throw around is drawn here, seen through the same camera.
  */
 import { artAt } from "./beat-steps-art";
-import { bandOf, dot3, flatLook, inBand, steps3D, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Sign3, type Slab3, type V3, type View3 } from "./beat-steps-3d";
+import { bandOf, dot3, flatLook, inBand, steps3D, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Sign3, type Slab3, type Toy3, type Toys3, type V3, type View3 } from "./beat-steps-3d";
 import { seenAt } from "./beat-steps-camera";
 import { stepsScene, type StepsScene } from "./beat-steps-scene";
 import { signAt, signOf } from "./beat-steps-signs";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
+import { drawnLook, toysOf } from "./beat-steps-figures";
 import { goesUp, ballAt, cameraAt, lastStepAt, lastStepOf, lines, missAt, railLight, railSpan, rnd, slowTime, smooth, type Ending, type Step, STEP_H, type StepsLayout, WORD_H, zoomOf } from "./beat-steps-path";
+import { glowAt, lightAt, lookAt } from "./beat-steps-toy-pose";
 import { TILE_H } from "./beat-steps-throw";
 import { cropTo, floorOf, hiddenOf, pairOf, piecesAt, placeOf, secondLook, stepColors } from "./beat-steps-story";
 import { placesIn } from "./beat-steps-place";
@@ -718,8 +720,8 @@ const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.1
 const REBORN = 0.42;
 
 export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[]) {
-  const look = clip.fx?.steps;
-  if (!clip.fx || !look) return;
+  if (!clip.fx?.steps) return;
+  const look = drawnLook(clip.fx.steps);
   const on = clamp((clip.fx.opacity ?? 1) * lightEnvelope(clip, t - clip.start), 0, 1);
   if (on <= 0.003) return;
   const { ctx, width: W, height: H } = target;
@@ -790,6 +792,25 @@ function tileTones(look: BeatStepsLook) {
   return t;
 }
 
+/** The figures that are seen now: how they stand, where they look, and how their bats glow. */
+function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, band: Band | undefined, cam: { y: number; view: number }, colors: Rgb[], strength: number): Toys3 | null {
+  const crew = l.toys && toysOf(look);
+  if (!crew) return null;
+  const e = l.ending && t >= l.ending.from ? l.ending : null;
+  const list: Toy3[] = [];
+  const ball = lookAt((x) => ballAt(l, clamp(x, l.start, l.end)), t);
+  l.toys!.list.forEach((toy, n) => {
+    if (band ? !inBand(band, toy.body.low, toy.swing.high) : Math.abs(toy.at[1] + 0.8 * toy.scale - cam.y) > cam.view * 0.8) return;
+    // When the shape at the end comes together they go, the last one after its swing.
+    const size = e ? smooth(1 - (t - e.from - (toy.hits.some((h) => h.t > e.from - 0.3) ? 0.14 : 0)) / 0.3) : 1;
+    if (size < 0.02) return;
+    let i = toy.own[0];
+    for (const k of toy.own) if ((l.steps[k]?.at ?? Infinity) <= t) i = k;
+    list.push({ toy, n, c: colors[(l.steps[i]?.color ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball });
+  });
+  return { figure: crew.figure.id, wear: crew.wear, list, t };
+}
+
 /** Everything the 3D scene shows at this moment. */
 function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: number, env: RenderEnv, W: number, H: number, view: View3, cam: { x: number; y: number; view: number }, level: number, colors: Rgb[], seed: number, cur: number): Frame3 {
   const l = scene.layout;
@@ -804,7 +825,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   if (!l.place && (!e || t < e.from + 0.5))
     for (let i = 0; i < l.steps.length; i++) {
       const s = l.steps[i];
-      if (s.on != null || (band ? !inBand(band, s.y) : Math.abs(s.y - cam.y) > cam.view * 1.1)) continue;
+      if (s.on != null || s.toy != null || (band ? !inBand(band, s.y) : Math.abs(s.y - cam.y) > cam.view * 1.1)) continue;
       const since = t - s.at;
       const out = band || s.at - ahead < l.start ? 1 : smooth((since + ahead) / 0.5);
       if (out <= 0 || (since > BREAKS && s.strong && look.hits.includes("break"))) continue;
@@ -814,7 +835,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
       blocks.push({ kind: boardOf(look.step, s), out, x: s.x + Math.sin(s.tilt) * -dip, y: s.y + Math.cos(s.tilt) * dip, z: (1 - out) * (WALL3 - 0.4), len: s.len, h: s.h, d: tile || s.up ? s.len : 1, tilt: s.tilt, ...(s.up && { up: true }), c: colorOf(s), ...(tile && { dark: tile.dark[(i * 7 + (i >> 2)) % tile.dark.length], shine: tile.shine, metal: tile.metal }), lit: glowOf(l, i, t, strength), size: going * (0.4 + 0.6 * out), arms: !l.mosaic, words: !s.up && !!wordOn(l, i, t) && BOARDS.has(boardOf(look.step, s)), small: false, n: i });
     }
   // (Out of the compact steps of "up and down" the pieces start just as small.)
-  const piece = look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step);
+  const piece = look.step === "toy" ? "wood" : look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step);
   const first = goesUp(look) ? { h: piece === "drum" || piece === "crystal" ? 0.21 : TILE_H, d: 0.68 } : undefined;
   if (e) endingBlocks(e, colors, t, 1, seed, first).forEach((b, n) => blocks.push({ kind: piece, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
 
@@ -841,6 +862,13 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
     const s = l.steps[i];
     // Two lights next to each other when they meet: the faces must stay visible.
     const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p) * power * (l.legs2 ? (s.at === l.drop ? 0.4 : 0.7) : 1);
+    if (s.toy != null) {
+      // (Of a figure that hits again and again only the newest hit counts.)
+      const toy = l.toys!.list[s.toy];
+      const shine = i < cur && l.steps[i + 1].toy === s.toy ? null : lightAt(toy, t, power * 1.5);
+      if (shine) lights.push({ ...shine, c: mix(colorOf(s), WHITE, 0.12) });
+      continue;
+    }
     // (A tube lights the wall it comes out of.)
     if (q > 0.01) lights.push(s.tile ? { x: s.x - Math.sin(s.tilt) * 0.8, y: s.y + Math.cos(s.tilt) * 0.8, z: -0.5, c: tile?.shine ?? colorOf(s), power: 0.2 * q, reach: 5 } : s.round ? { x: s.x, y: s.y - 0.45, z: -0.75, c: colorOf(s), power: 0.4 * q, reach: 5 } : s.up ? { x: s.x - Math.sin(s.tilt) * 0.75, y: s.y + Math.cos(s.tilt) * 0.75, z: 0, c: mix(colorOf(s), WHITE, 0.12), power: 0.55 * q, reach: 6 } : { x: s.x, y: s.y + 0.75, z: 0.2, c: mix(colorOf(s), WHITE, 0.12), power: q, reach: 7 });
   }
@@ -892,7 +920,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const other = pair ? secondLook(look, pair) : null;
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), ...(l.signs && { sign: signNow(l, look, t, level), signs: l.signs }), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, ...(l.toys && { toys: toysNow(l, look, t, band, cam, colors, strength) }), panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), ...(l.signs && { sign: signNow(l, look, t, level), signs: l.signs }), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
 }
 /** The name on the wall, lit by the song and by every landing. */
 function signNow(l: StepsLayout, look: BeatStepsLook, t: number, level: number): Sign3 | null {

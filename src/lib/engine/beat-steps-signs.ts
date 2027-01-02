@@ -119,12 +119,15 @@ function hides(v: View3, s: Solid): Box {
 function solidsOf(l: StepsLayout, look: BeatStepsLook): Solid[] {
   const out: Solid[] = [];
   for (const s of l.steps) {
-    if (s.on != null) continue;
+    if (s.on != null || s.toy != null) continue;
     const [c, n] = [Math.abs(Math.cos(s.tilt)), Math.abs(Math.sin(s.tilt))];
     const deep = s.tile || s.up ? s.len / 2 : 0.5;
     out.push(s.round ? { x: s.x, y: s.y, ex: s.len / 2, ey: s.len / 2, z0: WALL3, z1: look.step === "plate" ? 1 : 1.75 } : { x: s.x, y: s.y, ex: (c * s.len + n * s.h) / 2, ey: (n * s.len + c * s.h) / 2 + 0.06, z0: WALL3, z1: deep });
     if (s.word) out.push({ x: s.x, y: s.y - (s.round ? 0.75 : 0.35), ex: 0.9, ey: 0.3, z0: 0, z1: 0.6 });
   }
+  // Figures: the body with its stand, and all the room its bat ever takes.
+  for (const q of l.toys?.list ?? [])
+    for (const [b, z1] of [[q.body, 0.45], [q.swing, 0.25]] as const) out.push({ x: (b.left + b.right) / 2, y: (b.low + b.high) / 2, ex: (b.right - b.left) / 2, ey: (b.high - b.low) / 2, z0: b === q.body ? WALL3 : -0.9, z1 });
   for (const r of l.rails) for (let k = 0; k <= 1; k += 0.4 / Math.max(1, r.length)) out.push({ ...r.at(k), ex: l.r + 0.25, ey: l.r + 0.25, z0: WALL3, z1: 0.5 });
   return out.sort((a, b) => b.y - a.y);
 }

@@ -443,7 +443,7 @@ export interface BeatGlowSong {
 
 export type StepsBall = "swirl" | "lightning" | "fire" | "ice" | "disco" | "photo" | "chrome" | "gold" | "rainbow" | "bubble" | "pearl" | "gem" | "cricket";
 /** "plate": long curved plates on two arms, hit like the tubes; "tile": small square tiles that the ball strikes from every side; "tube": long glowing tubes that stand out of the wall, the ball goes to and fro between them; "rainbow": metal that shines in all colours; "bars": a xylophone; "band": a different instrument every time. */
-export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band" | "tube" | "plate" | "tile";
+export type StepsKind = "glass" | "neon" | "piano" | "disc" | "laser" | "crystal" | "chrome" | "rainbow" | "wood" | "drum" | "guitar" | "bars" | "band" | "tube" | "plate" | "tile" | "toy";
 /** What a hit does. "light": it lights up the wall. */
 export type StepsHitFx = "light" | "sparks" | "waves" | "break" | "lightning" | "powder" | "notes";
 /** What is behind the ball. "smooth": one colour and nothing else; "video": the reel's own video or photo, kept faint. */
@@ -499,6 +499,18 @@ export interface StepsTile {
   metal: string;
 }
 
+/** The figures that hit the ball, instead of steps (see beat-steps-figures.ts). */
+export interface StepsToys {
+  /** Which figure it is. One that isn't known (from a newer version) is drawn as the first one. */
+  figure: string;
+  /** What they play. Only "cricket" so far. */
+  sport: string;
+  /** The user's colours for each figure, by what of it has them: "#rrggbb" or "mixed"; `variant`: its hat. Missing = its own. */
+  wear: Record<string, Record<string, string>>;
+  /** What is on their shirts (not drawn yet). */
+  number?: string;
+}
+
 /** How a "Beat Steps" reel looks. */
 export interface BeatStepsLook {
   /** "3d": a real 3D scene with light and shadows. Missing = "glow", drawn flat (reels made before 1.0.64). */
@@ -536,6 +548,8 @@ export interface BeatStepsLook {
   colors: string[];
   /** Missing = made from `colors`. */
   tile?: StepsTile | null;
+  /** Step "toy": the figures that hit the ball. Kept while other steps are there. Missing = the first ones, in their own colours. */
+  toys?: StepsToys | null;
   /** 0..1.5: how strongly the steps light up. */
   glow: number;
   hits: StepsHitFx[];

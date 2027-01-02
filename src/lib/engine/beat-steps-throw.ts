@@ -108,16 +108,18 @@ export interface ThrowInput {
 }
 
 /** A free flight. */
-interface Fly {
+export interface Fly {
   from: number;
   to: number;
   x: number;
   y: number;
   vx: number;
   vy: number;
+  /** A gravity of its own. */
+  g?: number;
 }
 /** A piece of a circle the ball rolls along. */
-interface Arc {
+export interface Arc {
   from: number;
   to: number;
   cx: number;
@@ -190,13 +192,13 @@ export function tileGap(k: Tile, x: number, y: number): number {
   return a > 0 && b > 0 ? Math.sqrt(a * a + b * b) : Math.max(a, b);
 }
 
-const along = (a: Arc, k: number) => {
+export const along = (a: Arc, k: number) => {
   const h = a.a0 + a.turn * k;
   const q = Math.sign(a.turn);
   return { x: a.cx + q * Math.sin(h) * a.radius, y: a.cy - q * Math.cos(h) * a.radius, hx: Math.cos(h), hy: Math.sin(h) };
 };
 
-function railOf(a: Arc): Rail {
+export function railOf(a: Arc): Rail {
   const T = a.to - a.from;
   const gain = (a.v1 - a.v0) / (2 * T);
   return {
@@ -215,6 +217,98 @@ function railOf(a: Arc): Rail {
     // The ball is pressed outwards: the rods run outside its turn.
     parts: [{ a: 0, b: 1, side: a.turn > 0 ? 1 : -1 }],
   };
+}
+
+/** Where a free flight is at a time. */
+export const onFly = (f: Fly, t: number, G: number): [number, number] => {
+  const s = t - f.from;
+  return [f.x + f.vx * s, f.y + f.vy * s - ((f.g ?? G) * s * s) / 2];
+};
+
+export interface RideInput {
+  /** The ball where it starts, when, and for how long. */
+  x: number;
+  y: number;
+  from: number;
+  T: number;
+  G: number;
+  half: number;
+  /** The next random number. */
+  ran(): number;
+  /** Can it leave like this? */
+  off(vx: number, vy: number): boolean;
+  /** It is struck away further and longer before it comes onto the rail: somebody stands there and needs room. */
+  shot?: boolean;
+}
+/** A long time without a beat: falls, curved rails and little jumps, the last one just in time. */
+export function rideOn(o: RideInput): { flies: Fly[]; arcs: Arc[] } | null {
+  const { from, T, G, half, ran } = o;
+  // For a moment only (see ThrowInput.ride): off at once, one small bend, and off again.
+  const short = T <= RIDE;
+  const rails = Math.max(1, Math.round((T - 0.35) / 0.95));
+  const out = ran() < 0.5 ? 1 : -1;
+  const [a, b, c, d] = [ran(), ran(), ran(), ran()];
+  /** Which way each rail turns when there is room on both sides. */
+  const ways = ran();
+  const off: Fly = o.shot
+    ? { from, to: from + (short ? 0.24 + 0.12 * a : 0.36 + 0.16 * a), x: o.x, y: o.y, vx: out * (1.8 + 2.6 * b), vy: 0.5 + 3.5 * c }
+    : { from, to: short ? from + 0.14 + 0.1 * a : from + 0.36 + 0.12 * a, x: o.x, y: o.y, vx: out * (1.3 + 1.6 * b), vy: 0.2 + 1.3 * c };
+  if (!o.off(off.vx, off.vy)) return null;
+  /** Where and how it comes onto a rail. */
+  const caught = (f: Fly, i: number) => {
+    const [x, y] = onFly(f, f.to, G);
+    const vy = f.vy - G * (f.to - f.from);
+    const a0 = Math.atan2(vy, f.vx);
+    // It is caught along the way it falls, and sent to the side where there is room.
+    const ahead = Math.sign(f.vx);
+    const on = x * ahead < (Math.floor(ways * 2 ** (i + 1)) % 2 ? 0.1 : -0.35) * half ? ahead : -ahead;
+    const turn = (on > 0 ? 0.02 : -Math.PI - 0.02) - a0;
+    return { x, y, a0, v0: Math.hypot(f.vx, vy), turn, wide: Math.abs(turn) > 1.9 ? 0.74 : short ? 1 : 1.25 };
+  };
+  const first = caught(off, 0);
+  const leap = short ? (o.shot ? 0.26 : 0.22) : 0.36;
+  const fast = (v0: number, k: number) => Math.max(0.9, (v0 + 2.1 + 0.7 * d) / k - v0);
+  const go = (k: number) => {
+    const [flies, arcs]: [Fly[], Arc[]] = [[], []];
+    let f = off;
+    for (let i = 0; i < rails; i++) {
+      flies.push(f);
+      const { x, y, a0, v0, turn, wide } = i ? caught(f, i) : first;
+      const q = Math.sign(turn);
+      const radius = wide * (0.75 + 0.25 * k);
+      const length = radius * Math.abs(turn);
+      const v1 = fast(v0, k);
+      const arc: Arc = { from: f.to, to: f.to + (2 * length) / (v0 + v1), cx: x - q * Math.sin(a0) * radius, cy: y + q * Math.cos(a0) * radius, radius, a0, turn, v0, v1, length };
+      arcs.push(arc);
+      const e = along(arc, 1);
+      f = { from: arc.to, to: arc.to + leap * k, x: e.x, y: e.y, vx: e.hx * v1, vy: e.hy * v1 };
+    }
+    flies.push(f);
+    return { flies, arcs };
+  };
+  /** When it is there. (With one rail this needs only how long that is.) */
+  const there = (k: number): number => {
+    if (rails > 1) return last(go(k).flies).to;
+    const length = first.wide * (0.75 + 0.25 * k) * Math.abs(first.turn);
+    return off.to + (2 * length) / (first.v0 + fast(first.v0, k)) + leap * k;
+  };
+  // Slower or faster as a whole, until it is there on the beat.
+  let [lo, hi] = [0.6, 1.9];
+  if (short && first.wide * (0.75 + 0.25 * lo) * Math.abs(first.turn) < 0.6) return null;
+  const [late, soon] = [there(hi), there(lo)];
+  if (late < from + T || soon > from + T) return null;
+  let [under, over] = [soon - from - T, late - from - T];
+  for (let i = 0; i < (short ? 5 : 16); i++) {
+    // (Many short ones are tried: straight to where it should be, with a little to spare for the next look.)
+    const k = short ? clamp(lo - (under * (hi - lo)) / (over - under || 1), lo, hi) : (lo + hi) / 2;
+    const to = there(k);
+    if (to < from + T) [lo, under, over] = [k, to - from - T, over / 2];
+    else [hi, over, under] = [k, to - from - T, under / 2];
+  }
+  const g = go(hi);
+  const f = last(g.flies);
+  f.to = from + T;
+  return f.to - f.from > (short ? 0.12 : 0.18) ? g : null;
 }
 
 /** The reel's gravity (units/s²): less in a slow song, so that the ball still gets up to a tile above in time. */
@@ -261,10 +355,7 @@ function work({ at, seed, half, r, solid, come, leave, ride: limit = RIDE, jump 
   let n = 0;
   const ran = () => rnd(seed, 501, n++);
 
-  const place = (f: Fly, t: number): [number, number] => {
-    const s = t - f.from;
-    return [f.x + f.vx * s, f.y + f.vy * s - (G * s * s) / 2];
-  };
+  const place = (f: Fly, t: number) => onFly(f, t, G);
   const gap = (i: number) => (i >= 0 && i + 1 < count ? at[i + 1] - at[i] : 9);
   const size = at.map((_, i) => lerp(TILE_MIN, TILE, clamp((Math.min(gap(i - 1), gap(i)) - 0.14) / 0.16, 0, 1)) * (solid(i).round ? TUBE / TILE : (solid(i).wide ?? 1)));
 
@@ -462,74 +553,10 @@ function work({ at, seed, half, r, solid, come, leave, ride: limit = RIDE, jump 
     return { tile, cost: 0.35 * Math.abs(Math.log(b / a)) + Math.max(0, 0.5 - into) + Math.max(0, 0.45 - away) };
   };
 
-  /** A long time without a beat: falls, curved rails and little jumps, the last one just in time. */
   const ride = (s: State, i: number): { flies: Fly[]; arcs: Arc[]; tile: Turned } | null => {
-    const [from, T] = [at[i], gap(i)];
-    // For a moment only (see ThrowInput.ride): off at once, one small bend, and off again.
-    const short = T <= RIDE;
-    const rails = Math.max(1, Math.round((T - 0.35) / 0.95));
-    const out = ran() < 0.5 ? 1 : -1;
-    const [a, b, c, d] = [ran(), ran(), ran(), ran()];
-    /** Which way each rail turns when there is room on both sides. */
-    const ways = ran();
-    const off: Fly = { from, to: short ? from + 0.14 + 0.1 * a : from + 0.36 + 0.12 * a, x: s.x, y: s.y, vx: out * (1.3 + 1.6 * b), vy: 0.2 + 1.3 * c };
-    const tile = turned(s, off.vx, off.vy, i);
-    if (!tile) return null;
-    /** Where and how it comes onto a rail. */
-    const caught = (f: Fly, i: number) => {
-      const [x, y] = place(f, f.to);
-      const vy = f.vy - G * (f.to - f.from);
-      const a0 = Math.atan2(vy, f.vx);
-      // It is caught along the way it falls, and sent to the side where there is room.
-      const ahead = Math.sign(f.vx);
-      const on = x * ahead < (Math.floor(ways * 2 ** (i + 1)) % 2 ? 0.1 : -0.35) * half ? ahead : -ahead;
-      const turn = (on > 0 ? 0.02 : -Math.PI - 0.02) - a0;
-      return { x, y, a0, v0: Math.hypot(f.vx, vy), turn, wide: Math.abs(turn) > 1.9 ? 0.74 : short ? 1 : 1.25 };
-    };
-    const first = caught(off, 0);
-    const leap = short ? 0.22 : 0.36;
-    const fast = (v0: number, k: number) => Math.max(0.9, (v0 + 2.1 + 0.7 * d) / k - v0);
-    const go = (k: number) => {
-      const [flies, arcs]: [Fly[], Arc[]] = [[], []];
-      let f = off;
-      for (let i = 0; i < rails; i++) {
-        flies.push(f);
-        const { x, y, a0, v0, turn, wide } = i ? caught(f, i) : first;
-        const q = Math.sign(turn);
-        const radius = wide * (0.75 + 0.25 * k);
-        const length = radius * Math.abs(turn);
-        const v1 = fast(v0, k);
-        const arc: Arc = { from: f.to, to: f.to + (2 * length) / (v0 + v1), cx: x - q * Math.sin(a0) * radius, cy: y + q * Math.cos(a0) * radius, radius, a0, turn, v0, v1, length };
-        arcs.push(arc);
-        const e = along(arc, 1);
-        f = { from: arc.to, to: arc.to + leap * k, x: e.x, y: e.y, vx: e.hx * v1, vy: e.hy * v1 };
-      }
-      flies.push(f);
-      return { flies, arcs, tile };
-    };
-    /** When it is there. (With one rail this needs only how long that is.) */
-    const there = (k: number): number => {
-      if (rails > 1) return last(go(k).flies).to;
-      const length = first.wide * (0.75 + 0.25 * k) * Math.abs(first.turn);
-      return off.to + (2 * length) / (first.v0 + fast(first.v0, k)) + leap * k;
-    };
-    // Slower or faster as a whole, until it is there on the beat.
-    let [lo, hi] = [0.6, 1.9];
-    if (short && first.wide * (0.75 + 0.25 * lo) * Math.abs(first.turn) < 0.6) return null;
-    const [late, soon] = [there(hi), there(lo)];
-    if (late < from + T || soon > from + T) return null;
-    let [under, over] = [soon - from - T, late - from - T];
-    for (let i = 0; i < (short ? 5 : 16); i++) {
-      // (Many short ones are tried: straight to where it should be, with a little to spare for the next look.)
-      const k = short ? clamp(lo - (under * (hi - lo)) / (over - under || 1), lo, hi) : (lo + hi) / 2;
-      const to = there(k);
-      if (to < from + T) [lo, under, over] = [k, to - from - T, over / 2];
-      else [hi, over, under] = [k, to - from - T, under / 2];
-    }
-    const g = go(hi);
-    const f = last(g.flies);
-    f.to = from + T;
-    return f.to - f.from > (short ? 0.12 : 0.18) ? g : null;
+    let tile: Turned | null = null;
+    const way = rideOn({ x: s.x, y: s.y, from: at[i], T: gap(i), G, half, ran, off: (vx, vy) => !!(tile = turned(s, vx, vy, i)) });
+    return way && { ...way, tile: tile! };
   };
 
   const start: State = { x: begin.x, y: begin.y, vx: begin.vx, vy: begin.vy, score: 0, bad: 0, kind: 0, wait: 0, prev: null, tile: null, flies: [], arcs: [], pts: [], top: 0, low: 0, left: 0, right: 0 };
@@ -720,4 +747,4 @@ function work({ at, seed, half, r, solid, come, leave, ride: limit = RIDE, jump 
   return made;
 }
 
-const last = <T,>(list: T[]): T => list[list.length - 1];
+export const last = <T,>(list: T[]): T => list[list.length - 1];

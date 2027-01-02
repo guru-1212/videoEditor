@@ -1,12 +1,17 @@
-/** What the app knows about things on the wall that are still being made (names, objects), without loading the 3D part for it. */
+/** What the app knows about things in the 3D scene that are still being made (names, objects, figures), without loading the 3D part for it. */
 export interface Making {
-  /** A name should be seen and there is nothing to show yet. */
+  /** A name (or a figure) should be seen and there is nothing to show yet. */
   name: boolean;
   /** Something is still being made, or made sharper. */
   any: boolean;
+  /** Of these it is the figures. */
+  toys?: boolean;
 }
+/** Who tells it: the names and things on the wall, or the figures. */
+type Maker = "things" | "toys";
 const NOTHING: Making = { name: false, any: false };
 let now = NOTHING;
+const all: Record<Maker, Making> = { things: NOTHING, toys: NOTHING };
 const watchers = new Set<() => void>();
 const ready = new Set<() => void>();
 
@@ -17,8 +22,11 @@ export const watchMaking = (fn: () => void) => (watchers.add(fn), () => void wat
 /** Told when something new can be seen: a picture that stands still is drawn again. */
 export const onMade = (fn: () => void) => (ready.add(fn), () => void ready.delete(fn));
 
-export function setMaking(next: Making) {
-  if (next.name === now.name && next.any === now.any) return;
+export function setMaking(part: Making, who: Maker = "things") {
+  all[who] = part;
+  const { things, toys } = all;
+  const next: Making = { name: things.name || toys.name, any: things.any || toys.any, ...(!things.name && toys.name && { toys: true }) };
+  if (next.name === now.name && next.any === now.any && next.toys === now.toys) return;
   now = next;
   watchers.forEach((fn) => fn());
 }

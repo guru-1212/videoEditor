@@ -8,6 +8,7 @@ import { layoutPair } from "./beat-steps-pair";
 import { type LayoutInput, layoutSteps, type StepsLayout } from "./beat-steps-path";
 import { layoutPlace } from "./beat-steps-place";
 import { hangSigns, signOf, signRoom, type Times, type Words } from "./beat-steps-signs";
+import { drawnLook } from "./beat-steps-figures";
 import { pairOf, placeOf } from "./beat-steps-story";
 import type { BeatStepsSong, Clip } from "./types";
 
@@ -64,8 +65,8 @@ const wordsOf = (clips: Clip[], ratio: number): Words[] =>
 
 /** The layout for a "beatSteps" clip as the timeline is now. `ratio`: width / height of the picture. */
 export function stepsScene(clip: Clip, clips: Clip[], ratio: number): StepsScene {
-  const steps = clip.fx!.steps!;
-  const { song } = steps;
+  const { song } = clip.fx!.steps!;
+  const steps = drawnLook(clip.fx!.steps!);
   let start = clip.start;
   let end = clip.start + clip.duration;
   for (const c of clips)

@@ -88,13 +88,18 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
   // What is in front of the wall, as points with a size. A tube reaches outwards, as it is seen from the middle.
   const things: { x: number; y: number; r: number }[] = [];
   for (const s of l.steps) {
-    if (s.on != null) continue;
+    if (s.on != null || s.toy != null) continue;
     if (s.round) {
       for (const k of [1, 1.3, 1.6]) things.push({ x: s.x * k, y: s.y, r: s.len * 0.56 });
       // What is written under it.
       if (s.word) for (const k of [-0.5, 0, 0.5]) things.push({ x: s.x * 1.1 + k, y: s.y - 0.75, r: 0.25 });
     }
     else for (const k of [-0.35, 0, 0.35]) things.push({ x: s.x + k * s.len * Math.cos(s.tilt), y: s.y + k * s.len * Math.sin(s.tilt), r: 0.25 });
+  }
+  // A figure from its stand to its hat, and its bat on both sides.
+  for (const { body: b, swing: w } of l.toys?.list ?? []) {
+    for (const k of [0.1, 0.36, 0.63, 0.88]) things.push({ x: (b.left + b.right) / 2, y: b.low + k * (b.high - b.low), r: (b.right - b.left) * 0.56 });
+    for (const k of [0.3, 0.7]) for (const x of [w.left + 0.1, w.right - 0.1]) things.push({ x, y: w.low + k * (w.high - w.low), r: 0.1 });
   }
   for (const r of l.rails) for (let k = 0; k <= 1; k += 0.35 / Math.max(1, r.length)) things.push({ ...r.at(k), r: l.r + 0.2 });
   things.sort((a, b) => b.y - a.y);

@@ -7,6 +7,7 @@ import type { Rgb } from "./beat-steps-ball";
 import type { Rail, Slab } from "./beat-steps-path";
 import type { SignSpot } from "./beat-steps-sign-way";
 import type { Crop } from "./beat-steps-story";
+import type { Toy } from "./beat-steps-toy-pose";
 import type { BeatStepsLook, StepsBall, StepsKind, StepsSignStyle } from "./types";
 
 export type V3 = [number, number, number];
@@ -71,6 +72,28 @@ export interface Rail3 {
   dark?: boolean;
   /** How bright it is at a place along the rail, 0..1. */
   lit(k: number): number;
+}
+
+/** One of the figures that hit the ball. */
+export interface Toy3 {
+  toy: Toy;
+  /** The how-many-th it is: for its colours. */
+  n: number;
+  /** The colour its blade glows in, and how much (0..1). */
+  c: Rgb;
+  lit: number;
+  /** 0..1: it goes away when the shape at the end comes. */
+  size: number;
+  /** Where it looks. */
+  ball: { x: number; y: number } | null;
+}
+export interface Toys3 {
+  /** Which figure (see beat-steps-figures.ts), and the user's colours for it. */
+  figure: string;
+  wear: Readonly<Record<string, string | undefined>>;
+  list: Toy3[];
+  /** The reel's second they are seen at. */
+  t: number;
 }
 
 export interface Light3 {
@@ -159,6 +182,8 @@ export interface Frame3 {
   metal?: Rgb;
   blocks: Block3[];
   rails: Rail3[];
+  /** The figures that hit the ball instead of steps. */
+  toys?: Toys3 | null;
   panel?: Panel3 | null;
   slabs?: Slab3[];
   art?: Art3[];
@@ -291,7 +316,7 @@ export function shadeReach(camera: BeatStepsLook["camera"], ratio: number): numb
 }
 
 const FLAT_BALL: Partial<Record<StepsBall, StepsBall>> = { chrome: "ice", gold: "disco", rainbow: "swirl", bubble: "ice", pearl: "ice", gem: "swirl", cricket: "swirl" };
-const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc", plate: "disc", tile: "glass" };
+const FLAT_STEP: Partial<Record<StepsKind, StepsKind>> = { chrome: "glass", rainbow: "glass", wood: "glass", drum: "disc", bars: "piano", guitar: "glass", band: "piano", tube: "disc", plate: "disc", tile: "glass", toy: "glass" };
 /** Steps that exist only in 3D. */
 export const ONLY_3D = (kind: StepsKind) => kind in FLAT_STEP;
 /** The flat picture of something that exists only in 3D. */

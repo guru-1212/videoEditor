@@ -9,6 +9,7 @@
 import { encodeLevels } from "./ai-talk";
 import { DRAWN_SETS, newArt } from "./beat-steps-art";
 import { BALL_COLORS } from "./beat-steps-ball";
+import { FIGURES, newToys, roomForToys } from "./beat-steps-figures";
 import { heavyLevels, heavyOf, heavyWeight, knowsPitch, LINE_MIN, ROLL } from "./beat-steps-heavy";
 import { ONLY_3D } from "./beat-steps-3d";
 import { endingTime, goesUp, QUIET } from "./beat-steps-path";
@@ -87,6 +88,7 @@ const SOFT_RAINBOW = ["#f08aa8", "#f0cf85", "#7fd0b0", "#7fb8e8", "#b49ae6"];
  * What is written (name, logo, words) stays.
  */
 export const STEP_LOOKS: { id: string; name: string; look: Partial<BeatStepsLook> }[] = [
+  { id: "toys", name: "Toy cricketers", look: { ball: "cricket", ballColors: BALL_COLORS.cricket, ballGlow: 0.1, trail: 0.2, step: "toy", rail: "curve", camera: "front", colors: ["#ff9a4a", "#43c9b8", "#9a86f0", "#f2c14e"], hits: ["light"], power: 0.5, wall: "smooth", wallColor: "#56556c", bright: 0.36, glow: 0.55 } },
   { id: "tubes", name: "Light tubes", look: { ball: "gem", ballColors: BALL_COLORS.gem, step: "tube", rail: "pins", camera: "wide", colors: tones("play"), hits: ["light"], wallColor: "#6c748a", bright: 0.43, art: newArt("pets") } },
   { id: "calm", name: "Calm tubes", look: { ball: "gem", ballColors: ["#c98a3a", "#ffc873", "#fff3dc"], step: "tube", rail: "pins", camera: "wide", colors: tones("calm"), hits: ["light"], wallColor: "#56668e", bright: 0.41, glow: 0.58, art: newArt("love") } },
   { id: "updown", name: "Up & down", look: { ball: "cricket", ballColors: BALL_COLORS.cricket, ballGlow: 0.1, trail: 0, step: "tile", way: "updown", rail: "curve", camera: "high", colors: ["#ffa21a"], tile: { dark: ["#7a140c", "#6e3212", "#1c0c0c"], shine: "#ff5a1e", metal: "#8a4a2a" }, hits: ["light"], wall: "smooth", wallColor: "#8f6548", glow: 0.55 } },
@@ -135,7 +137,7 @@ const upDown = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ way: "updown", w
 
 /** The camera and the rail every kind of step is seen best with. */
 export const viewOf = (step: StepsKind, up: boolean): { camera: StepsCamera; rail: StepsRail } =>
-  step === "tube" ? { camera: "wide", rail: up ? "curve" : "pins" } : step === "plate" ? { camera: "deep", rail: "curve" } : up ? { camera: "high", rail: "curve" } : { camera: "tilt", rail: "ladder" };
+  step === "toy" ? { camera: "front", rail: "curve" } : step === "tube" ? { camera: "wide", rail: up ? "curve" : "pins" } : step === "plate" ? { camera: "deep", rail: "curve" } : up ? { camera: "high", rail: "curve" } : { camera: "tilt", rail: "ladder" };
 /** Whether the ball goes up and down here as soon as it is drawn in 3D. */
 const ups = (l: BeatStepsLook) => goesUp({ ...l, style: "3d" });
 /**
@@ -154,8 +156,19 @@ export function fitView(was: BeatStepsLook, now: BeatStepsLook): Partial<BeatSte
 const withView = (l: BeatStepsLook, patch: Partial<BeatStepsLook>): Partial<BeatStepsLook> => ({ ...patch, ...fitView(l, { ...l, ...patch }), there: true });
 /** The steps stand in other places now: then they stand there from the start, also in an older reel. */
 export const moved = (was: BeatStepsLook, now: BeatStepsLook) => was.step !== now.step || was.way !== now.way || !!was.almost !== !!now.almost || (["pair", "floor", "hidden", "place"] as const).some((k) => !!was[k]?.on !== !!now[k]?.on);
+/** Figures hit the ball: two balls, the tower, the hidden picture, the user's own place and the near fall need other steps, so they are switched off (what was set there is kept). */
+export const aloneForToys = (l: BeatStepsLook): Partial<BeatStepsLook> =>
+  roomForToys({ ...l, style: "3d" }) ? {} : { ...(l.pair && { pair: { ...l.pair, on: false } }), ...(l.floor && { floor: { ...l.floor, on: false } }), ...(l.hidden && { hidden: { ...l.hidden, on: false } }), ...(l.place && { place: { ...l.place, on: false } }), almost: false };
 /** Another kind of step: the ball's way stays, up and down too. What exists only in 3D switches over. */
-export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }) });
+export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }), ...(step === "toy" && { ...aloneForToys(l), toys: l.toys ?? newToys() }) });
+/** Another figure. Its own colours are there again when the user comes back to it. */
+export const withFigure = (l: BeatStepsLook, figure: string): Partial<BeatStepsLook> => ({ toys: { ...(l.toys ?? newToys()), figure } });
+/** Other colours for the figure that is chosen: `wear` is put on, null takes its own colours again. */
+export function withWear(l: BeatStepsLook, wear: Record<string, string | undefined> | null): Partial<BeatStepsLook> {
+  const toys = l.toys ?? newToys();
+  const now = Object.fromEntries(Object.entries({ ...toys.wear[toys.figure], ...wear }).filter((x): x is [string, string] => x[1] != null));
+  return { toys: { ...toys, wear: { ...toys.wear, [toys.figure]: wear ? now : {} } } };
+}
 /** Light tubes in the calm colours are a choice of their own. */
 export const calmTubes = (l: BeatStepsLook) => l.step === "tube" && l.colors.join() === tones("calm").join();
 export function withTubes(l: BeatStepsLook, calm: boolean): Partial<BeatStepsLook> {
@@ -168,7 +181,7 @@ export const withWay = (l: BeatStepsLook, way: StepsWay) => withView(l, { way, w
 const seenUp = (l: BeatStepsLook): BeatStepsLook => (ups(l) ? { ...l, ...viewOf(l.step, true) } : l);
 
 /** What a ready look (or "Surprise me") never changes: the user's own words and pictures. */
-const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place, ...(l.sign && { sign: l.sign }), ...(l.zoom != null && { zoom: l.zoom }) });
+const own = (l: BeatStepsLook): Partial<BeatStepsLook> => ({ words: l.words, name: l.name, nameGrid: l.nameGrid, logoGrid: l.logoGrid, photo: l.photo, loop: l.loop, burst: l.burst, ballSize: l.ballSize, shift: l.shift, way: ownWay(l), style: l.style ?? "glow", hidden: l.hidden, floor: l.floor, almost: l.almost, pair: l.pair, place: l.place, ...(l.toys && { toys: l.toys }), ...(l.sign && { sign: l.sign }), ...(l.zoom != null && { zoom: l.zoom }) });
 /** The user's own photos and 3D things on the wall stay there; ready drawings belong to the look. */
 const artFor = (l: BeatStepsLook, next: BeatStepsLook["art"]): Partial<BeatStepsLook> => (l.art?.set === "objects" ? { art: { ...l.art, on: l.art.on || !!next || l.wall === "smooth" } } : { art: next ? { ...next, photos: l.art?.photos ?? [], ...(l.art?.set === "mine" && l.art.photos.length > 0 && { set: "mine" }) } : l.art ? { ...l.art, on: l.art.on && l.art.photos.length > 0 } : null });
 /** Nothing hangs on the smooth wall; the user's photos are kept for the other ones. */
@@ -179,7 +192,7 @@ const firstOfTwo = (l: BeatStepsLook): Partial<BeatStepsLook> => (l.pair?.on && 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = seenUp({ ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) });
+  const next = seenUp({ ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...(p.look.step === "toy" && { ...aloneForToys(look), toys: look.toys ?? newToys() }), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) });
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
@@ -210,6 +223,11 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
     const art = artFor(look, pick() > 0.6 && room.wall !== "sky" ? newArt(one(DRAWN_SETS)) : null);
     // Between light tubes: a plain wall, and the camera that sees deep into them.
     const plain = room.wall === "plain" || room.wall === "color";
+    // Figures that hit the ball.
+    if (plain && roomForToys(look) && pick() > 0.72) {
+      const figure = one(FIGURES).id;
+      return { ...BASE, ...kept, ball: "cricket", ballColors: BALL_COLORS.cricket, ballGlow: 0.1, trail: 0.2, step: "toy", toys: { ...(look.toys ?? newToys()), figure }, ...viewOf("toy", true), colors: set, hits: ["light"], power: 0.5, glow: 0.55, wall: "smooth", wallColor: one(ROOMS[0].colors), dropColor: set[0], bright: 0.38, mood: "none", ending, ...bare(look) };
+    }
     // Up and down between small tiles, or between curved plates, in front of one smooth colour.
     if (plain && pick() > 0.6) {
       const up = pick() > 0.35 || kept.way === "updown";

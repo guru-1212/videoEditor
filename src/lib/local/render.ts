@@ -4,7 +4,7 @@
  * mixed with an OfflineAudioContext and encoded to AAC (or Opus), and both go into an MP4.
  */
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
-import { load3D, loadSigns, uses3D } from "@/lib/client/steps-3d";
+import { load3D, loadSigns, loadToys, uses3D } from "@/lib/client/steps-3d";
 import { clipPhotos } from "@/lib/engine/beat-steps-story";
 import { loadWater, usesWater } from "@/lib/client/water-gl";
 import { makeNoiseTile, resetSurface, SurfacePool } from "@/lib/engine/canvas";
@@ -496,7 +496,7 @@ async function loadFonts(project: Project) {
     else if (c.fx?.kind === "beatSteps") wanted.add(STEPS_FONT);
   await Promise.all([...wanted].map((f) => document.fonts.load(f).catch(() => undefined)));
   await document.fonts.ready;
-  if (uses3D(project.clips)) await Promise.all([load3D(), loadSigns(project.clips)]);
+  if (uses3D(project.clips)) await Promise.all([load3D(), loadSigns(project.clips), loadToys(project.clips)]);
   if (usesWater(project.clips)) loadWater();
 }
 

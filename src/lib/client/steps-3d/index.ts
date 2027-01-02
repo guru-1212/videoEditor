@@ -1,5 +1,6 @@
 /** Loads the 3D scene of "Beat Steps" (three.js and all) the first time a reel uses it. */
 import { setSteps3D, steps3D } from "@/lib/engine/beat-steps-3d";
+import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { signOf } from "@/lib/engine/beat-steps-signs";
 import type { Clip } from "@/lib/engine/types";
 
@@ -21,6 +22,14 @@ export function load3D(): Promise<boolean> {
       return false;
     });
   return loading;
+}
+
+/** The figures that hit the ball: for the export they must be there before the first picture. */
+export async function loadToys(clips: readonly Clip[]): Promise<void> {
+  const ids = new Set(clips.flatMap((c) => (c.fx?.steps && toysOf(c.fx.steps)?.figure.id) || []));
+  if (!ids.size) return;
+  const { loadFigure } = await import("./toys/figures");
+  await Promise.all([...ids].map(loadFigure));
 }
 
 /** The letters of the names on the wall: for the export they must be there before the first picture. */
