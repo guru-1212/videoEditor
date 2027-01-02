@@ -13,7 +13,7 @@ import type { ArtSpot } from "./beat-steps-art";
 import { toysOf } from "./beat-steps-figures";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
 import { FAR, mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
-import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
+import { aloneAtEnd, endFrom, fromTheSide, longer, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
 import { type PlacedToy, placeToys, type Toys } from "./beat-steps-toys";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
@@ -530,7 +530,7 @@ function layOut(input: LayoutInput): Laid {
     } else {
       // It falls in from the top. (`from` is before the start when the first beat comes at once.)
       const from = Math.min(start, first.at - 0.45);
-      if (input.sign?.start) legs.push(fromTheSide(from, first.at, x, y, dir, input.sign.out));
+      if (input.sign?.start) legs.push(fromTheSide(from, first.at, x, y, dir, crew ? input.sign.near : input.sign.out));
       else legs.push({ from, to: first.at, x0: x - dir * 1.3, y0: y + (look.loop ? view * 0.62 + r : clamp((first.at - from) * 5.2, 2.4, 4.6)), x1: x, y1: y, peak: 0 });
     }
     spots.push({ x, y });
@@ -590,8 +590,10 @@ function layOut(input: LayoutInput): Laid {
       room: crew.figure.room,
       come: [...legs],
       ...(input.roll && { ride: input.roll, jump: jumps }),
-      leave: (x, y, r) => (withEnd ? (shape.length ? intoShape({ x, y }, end0, TOY_TILE.h, r).legs[0] : aloneAtEnd({ from: end0, end, off: { x, y }, out: input.sign!.out, view, side: x > 0 ? 1 : -1, beats: [] }).legs[0]) : { from: end, to: end + 1, x0: x, y0: y, x1: x * 0.3, y1: y - 2, peak: 0.8 }),
+      leave: (x, y, r) => (withEnd ? (shape.length ? intoShape({ x, y }, end0, TOY_TILE.h, r).legs[0] : aloneAtEnd({ from: end0, end, off: { x, y }, out: input.sign!.near, view, side: x > 0 ? 1 : -1, beats: [] }).legs[0]) : { from: end, to: end + 1, x0: x, y0: y, x1: x * 0.3, y1: y - 2, peak: 0.8 }),
     }, input.bits);
+    // (Zoomed out, the ball comes from further away.)
+    if (input.sign?.start && !legs[0].rail) legs[0] = longer(legs[0], "from", -dir * input.sign.out);
     r = toys.r;
     legs.push(...toys.legs);
     rails.push(...toys.rails.map((x) => ({ ...x })));
@@ -771,7 +773,7 @@ function layOut(input: LayoutInput): Laid {
       for (let t = from + 0.02; t < from + 0.34; t += 0.02) for (const k of tiles) least = Math.min(least, tileGap(k, onLeg(leg, t).x, onLeg(leg, t).y) - r);
       return least;
     };
-    const out = aloneAtEnd({ from, end, off, out: input.sign!.out, view, side: off.x > 0 ? 1 : -1, beats: all.slice(last + 1), room });
+    const out = aloneAtEnd({ from, end, off, ...(toys ? { out: input.sign!.near, far: input.sign!.out } : { out: input.sign!.out }), view, side: off.x > 0 ? 1 : -1, beats: all.slice(last + 1), room });
     legs.push(...out.legs);
     ending = out.ending;
   } else if (withEnd && lastStep) {

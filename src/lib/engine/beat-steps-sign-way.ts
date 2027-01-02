@@ -14,6 +14,8 @@ export interface SignRoom {
   shape?: number;
   /** So far from the middle the ball is out of the picture. */
   out: number;
+  /** The same in a picture that is not zoomed out. Figures are placed for a ball from there, so no zoom moves them. */
+  near: number;
 }
 
 /** A name on the wall. */
@@ -41,6 +43,17 @@ export function endFrom(start: number, end: number, sign: SignRoom | null | unde
   return sign?.shape && time >= NAME_FROM ? end - Math.max(1.2, time * 0.34) : null;
 }
 
+/** The same flight seen for longer: it begins earlier ("from"), or ends later ("to"), further out at `x`. */
+export function longer(l: Leg, which: "from" | "to", x: number): Leg {
+  const T = l.to - l.from;
+  const more = ((which === "to" ? x - l.x1 : l.x0 - x) * T) / (l.x1 - l.x0);
+  if (!(more > 0)) return l;
+  const g = ((Math.sqrt(2 * l.peak) + Math.sqrt(2 * Math.max(0.0001, l.peak + l.y0 - l.y1))) / T) ** 2;
+  const up = Math.sqrt(2 * g * l.peak);
+  if (which === "to") return { ...l, to: l.to + more, x1: x, y1: l.y1 + (up - g * T) * more - (g * more * more) / 2 };
+  return { ...l, from: l.from - more, x0: x, y0: l.y0 - up * more - (g * more * more) / 2, peak: (up + g * more) ** 2 / (2 * g) };
+}
+
 /** Into the picture from the side, and down onto the first step at (x, y). */
 export function fromTheSide(from: number, to: number, x: number, y: number, dir: 1 | -1, out: number): Leg {
   const x0 = -dir * out;
@@ -54,8 +67,8 @@ export function outToTheSide(from: number, to: number, x: number, y: number, sid
   return { from, to, x0: x, y0: y, x1: side * out, y1: y + 0.2, peak };
 }
 
-/** The end with nothing but the name: the ball hops away, and the name lights up on the last beats. */
-export function aloneAtEnd(o: { from: number; end: number; off: { x: number; y: number }; out: number; view: number; side: 1 | -1; beats: { at: number; p: number }[]; room?: (leg: Leg) => number }): { legs: Leg[]; ending: Ending } {
+/** The end with nothing but the name: the ball hops away, and the name lights up on the last beats. `far`: it flies on to there. */
+export function aloneAtEnd(o: { from: number; end: number; off: { x: number; y: number }; out: number; far?: number; view: number; side: 1 | -1; beats: { at: number; p: number }[]; room?: (leg: Leg) => number }): { legs: Leg[]; ending: Ending } {
   const { from, end, off } = o;
   // (So far that its shadow is gone too.)
   const out = o.out + 1.4;
@@ -71,6 +84,7 @@ export function aloneAtEnd(o: { from: number; end: number; off: { x: number; y: 
       const room = o.room!(one);
       if (room > most) [leg, most] = [one, room];
     }
-  const stay: Leg = { from: gone, to: Math.max(end, gone + 0.5), x0: leg.x1, y0: leg.y1, x1: leg.x1, y1: leg.y1, peak: 0.01 };
+  if (o.far) leg = longer(leg, "to", Math.sign(leg.x1) * (o.far + 1.4));
+  const stay: Leg = { from: leg.to, to: Math.max(end, leg.to + 0.5), x0: leg.x1, y0: leg.y1, x1: leg.x1, y1: leg.y1, peak: 0.01 };
   return { legs: [leg, stay], ending: { from, done: from + Math.min(time * 0.5, 1.7), to: end, pieces: [], y: off.y - 3, view: o.view * 1.12, beats: o.beats.map((h) => ({ at: h.at, p: h.p, air: true })) } };
 }

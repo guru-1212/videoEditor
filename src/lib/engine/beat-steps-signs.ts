@@ -84,10 +84,11 @@ function zoneOf(ratio: number, words: readonly Words[], from: number, to: number
 export function signRoom(look: BeatStepsLook, ratio: number): SignRoom | null {
   const sign = signOf(look);
   if (!sign) return null;
-  const view = viewFor(look, ratio) / Math.min(1, zoomOf(look));
+  const view = viewFor(look, ratio);
+  const out = (high: number) => (high * 1.35 * ratio) / 2 + 1;
   // (Two balls need the whole heart; next to an emblem another shape is smaller.)
   const shape = sign.where === "start" ? undefined : emblem(sign.style) ? 0.52 : 0.72;
-  return { start: sign.where !== "end", shape, out: (view * 1.35 * ratio) / 2 + 1 };
+  return { start: sign.where !== "end", shape, out: out(view / Math.min(1, zoomOf(look))), near: out(view) };
 }
 
 interface Box {

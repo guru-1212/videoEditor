@@ -9,6 +9,7 @@ import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG, shortBy } from "@/lib/engine/beat-steps-toy-pose";
 import { workBetween } from "@/lib/engine/beat-steps-later";
 import { besideSign } from "@/lib/engine/beat-steps-sign-reel";
+import { newSign } from "@/lib/engine/beat-steps-signs";
 import { apart } from "@/lib/engine/beat-steps-toys";
 import type { BeatStepsLook } from "@/lib/engine/types";
 
@@ -262,6 +263,32 @@ describe("the picture round the figures", () => {
       expect(hitters(l), `${zoom}`).toEqual(hitters(was));
       expect(l.steps.map((s) => [s.x, s.y, s.at])).toEqual(was.steps.map((s) => [s.x, s.y, s.at]));
       if (zoom <= 0.6) expect(beside(l)).toBeGreaterThan(12);
+    }
+  });
+
+  it("nor does it with a name on the wall: the ball only comes from further away, and flies on further", () => {
+    for (const [where, ending] of [["both", "none"], ["both", "heart"], ["start", "star"], ["end", "none"]] as const) {
+      const at = (zoom: number) => reel("mixed", { zoom, ending, sign: { ...newSign("MY NAME"), where } }, "k");
+      const was = at(1);
+      const hitters = (l: typeof was) => l.toys!.list.filter((q) => q.own.length).map((q) => [q.at, q.f, q.own]);
+      for (const zoom of [0.5, 0.8, 1.2]) {
+        const l = at(zoom);
+        expect(hitters(l), `${where} ${ending} ${zoom}`).toEqual(hitters(was));
+        // The way between is the same, and nothing of it jumps.
+        for (let t = was.legs[0].from + 0.01; t < (was.ending ? was.ending.from + 0.5 : SEC); t += 0.02) {
+          const [a, b] = [ballAt(was, t)!, ballAt(l, t)!];
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(1e-6);
+        }
+        l.legs.slice(1).forEach((q, i) => {
+          if (q.rail || l.legs[i].rail) return;
+          expect(Math.abs(q.from - l.legs[i].to)).toBeLessThan(1e-9);
+          expect(Math.hypot(q.x0 - l.legs[i].x1, q.y0 - l.legs[i].y1)).toBeLessThan(1e-6);
+        });
+        // It is not in the picture before it comes, nor after it has gone.
+        const edge = (l.view * 9) / 16 / 2 / Math.min(1, zoom);
+        if (where !== "end") expect(Math.abs(l.legs[0].x0)).toBeGreaterThan(edge + l.r);
+        if (ending === "none") expect(Math.abs(ballAt(l, SEC - 0.05)!.x)).toBeGreaterThan(edge + l.r);
+      }
     }
   });
 
