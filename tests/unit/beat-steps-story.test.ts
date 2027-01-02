@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { newSteps, sampleClips, sampleSong, stepsClips, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { looksOf, newSteps, sampleClips, sampleSong, stepsClips, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { ballAt, cameraAt, edgeOf, missAt, slowTime, type StepsLayout } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { nextSteps, rememberFloor, rememberSteps } from "@/lib/client/steps-prefs";
@@ -286,6 +286,19 @@ describe("Pictures and what the next reel takes over", () => {
       expect(n.look.ball).toBe("gold");
       expect(n.look.hidden).toMatchObject({ on: true, photo: null, text: "" });
       expect(n.look.almost).toBe(true);
+    });
+
+    it("leaves out the looks that have no room in the tower: the next floor is still a floor", () => {
+      const ids = looksOf("3d").filter((l) => l.look.step !== "toy").map((l) => l.id);
+      expect(ids.length).toBeLessThan(looksOf("3d").length);
+      const seen: (string | null | undefined)[] = [];
+      for (const preset of ["toys", ...ids]) {
+        const n = after({ floor: { ...newFloor(), n: 2 } }, preset);
+        expect([n.look.floor!.on, n.look.floor!.n]).toEqual([true, 3]);
+        expect(n.look.step).not.toBe("toy");
+        seen.push(n.preset);
+      }
+      expect(new Set(seen)).toEqual(new Set(ids));
     });
 
     it("goes on from the number that was changed on the timeline, with the rest as it was", () => {

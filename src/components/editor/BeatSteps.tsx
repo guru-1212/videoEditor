@@ -324,9 +324,10 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "hits" && (
         <div className="space-y-4" data-steps-tab="hits">
-          <p className="text-xs text-muted">What happens when the ball lands. Pick as many as you like.</p>
+          <p className="text-xs text-muted">What happens when {toys ? "the bat hits the ball" : "the ball lands"}. Pick as many as you like.</p>
           <Grid label="When it lands">
-            {HITS.map((h) => (
+            {/* (Nobody's bat breaks.) */}
+            {HITS.filter((h) => !toys || h.id !== "break").map((h) => (
               <Tile
                 key={h.id}
                 id={`hit-${h.id}`}
@@ -418,7 +419,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "end" && (
         <div className="space-y-4" data-steps-tab="end">
-          <p className="text-xs text-muted">{placeOf(look) ? "In your own place there are no steps, so there is no shape at the end." : pairOf(look) ? "With two balls the steps become a heart around both. Only “No shape” changes that." : hiddenOf(look) ? "The hidden picture is the end of this reel: the steps become its frame. Take it off to use one of these." : "At the end all steps fly together into a shape."}</p>
+          <p className="text-xs text-muted">{placeOf(look) ? "In your own place there are no steps, so there is no shape at the end." : pairOf(look) ? "With two balls the steps become a heart around both. Only “No shape” changes that." : hiddenOf(look) ? "The hidden picture is the end of this reel: the steps become its frame. Take it off to use one of these." : toys ? "At the end the figures go, and wooden blocks fly together into a shape." : "At the end all steps fly together into a shape."}</p>
           <Grid label="Ending">
             {ENDS.map((e) => (
               <Tile
@@ -864,10 +865,16 @@ export function StepStepsWords() {
   const [again, setAgain] = useState(false);
   const ly = songLyrics(project);
   const has = !!ly?.lines.length;
+  // Figures hit the ball: there is nothing to write on.
+  const toys = !!toysOf(project.steps!.look);
   return (
     <>
-      <Hero icon={<Mic2 size={20} />} title="Song words on the steps" text="Each step can show the words that are sung there. Search the song by name, or paste its words. You can also skip this." />
-      <div className="max-w-xl space-y-3" data-steps-words>
+      {toys ? (
+        <Hero icon={<Mic2 size={20} />} title="The toy figures show no words" text="Your look has figures that hit the ball, and no steps to write on. Just go on. If you want the words, get them here and choose a look with steps next." />
+      ) : (
+        <Hero icon={<Mic2 size={20} />} title="Song words on the steps" text="Each step can show the words that are sung there. Search the song by name, or paste its words. You can also skip this." />
+      )}
+      <div className="max-w-xl space-y-3" data-steps-words={toys ? "none" : ""}>
         <LyricsStatus />
         {!has && !job && (
           <>
@@ -877,7 +884,7 @@ export function StepStepsWords() {
         )}
         {has && (
           <>
-            <Toggle label={<span className="text-sm font-medium text-fg">Show the words on the steps</span>} checked={project.steps!.look.words} onChange={(v) => setStepsLook((l) => void (l.words = v))} />
+            {!toys && <Toggle label={<span className="text-sm font-medium text-fg">Show the words on the steps</span>} checked={project.steps!.look.words} onChange={(v) => setStepsLook((l) => void (l.words = v))} />}
             <WritingChoice />
             <LyricsMissPart />
             {(ly!.library || ly!.pasted) && <SyncWords />}

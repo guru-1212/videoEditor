@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { firstSteps, looksOf, newSteps, withPreset } from "@/lib/engine/beat-steps";
+import { roomForToys } from "@/lib/engine/beat-steps-figures";
 import { FLOOR_MAX } from "@/lib/engine/beat-steps-story";
 import type { BeatStepsLook, BeatStepsSetup, Project, StyleSettings } from "@/lib/engine/types";
 
@@ -49,7 +50,8 @@ export function nextSteps(): BeatStepsSetup {
 
 /** The ready look after this one. A ball with the user's own photo stays that. */
 function nextLook(look: BeatStepsLook, preset: string | null): Pick<BeatStepsSetup, "look" | "preset"> {
-  const list = looksOf(look.style);
+  // (Figures have no room in the tower: nobody would see that look.)
+  const list = looksOf(look.style).filter((l) => l.look.step !== "toy" || roomForToys(look));
   const { id } = list[(list.findIndex((l) => l.id === preset) + 1) % list.length];
   const next = withPreset(look, id);
   return { look: look.ball === "photo" ? { ...next, ball: look.ball, ballColors: look.ballColors } : next, preset: id };

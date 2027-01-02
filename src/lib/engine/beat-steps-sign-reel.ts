@@ -3,7 +3,7 @@
  * corner step aside for it, and the panel says so when there is no room for it. Pure.
  */
 import { steps3D } from "./beat-steps-3d";
-import { stepsScene } from "./beat-steps-scene";
+import { sceneShown } from "./beat-steps-scene";
 import { signOf, signShown } from "./beat-steps-signs";
 import type { StepsLayout } from "./beat-steps-path";
 import type { BeatStepsLook, Clip } from "./types";
@@ -13,15 +13,15 @@ export const hasSign = (clips: readonly Clip[]) => clips.some((c) => c.fx?.kind 
 
 /**
  * How much of the small name in the corner is seen at `t` (0..1), and whether the end card comes.
- * `seen`: the clips that are drawn. `card`: when the end card would begin.
+ * `seen`: the clips that are drawn. `card`: when the end card would begin. `live`: as in sceneShown.
  */
-export function besideSign(seen: readonly Clip[], clips: Clip[], t: number, card: number, ratio: number): { corner: number; card: boolean } {
+export function besideSign(seen: readonly Clip[], clips: Clip[], t: number, card: number, ratio: number, live = false): { corner: number; card: boolean } {
   const out = { corner: 1, card: true };
   // (Drawn flat there is no name.)
   if (!steps3D()) return out;
   for (const c of seen) {
     if (c.fx?.kind !== "beatSteps" || c.fx.off || !c.fx.steps || !signOf(c.fx.steps)) continue;
-    const { signs = [], end } = stepsScene(c, clips, ratio).layout;
+    const { signs = [], end } = sceneShown(c, clips, ratio, live).layout;
     for (const s of signs) {
       if (s.k === "way") continue;
       if (s.k === "end" && end > card + 0.1) out.card = false;

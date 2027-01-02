@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { newSteps, sampleClips, setNow, STEP_LOOKS, surprise, withFigure, withPreset, withSet, withStep, withWear } from "@/lib/engine/beat-steps";
 import { FIGURES, figureOf, MIXED_FIGURES, newToys, roomForToys, slotsOf, toysOf, wearOf } from "@/lib/engine/beat-steps-figures";
+import { setSteps3D } from "@/lib/engine/beat-steps-3d";
 import { ballAt, cameraAt, onLeg } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG } from "@/lib/engine/beat-steps-toy-pose";
-import { apart, placeBetween } from "@/lib/engine/beat-steps-toys";
+import { workBetween } from "@/lib/engine/beat-steps-later";
+import { besideSign } from "@/lib/engine/beat-steps-sign-reel";
+import { apart } from "@/lib/engine/beat-steps-toys";
 import type { BeatStepsLook } from "@/lib/engine/types";
 
 /** Any number between 0 and 1, always the same one. */
@@ -173,18 +176,94 @@ describe("the ball's way between the figures", () => {
   });
 });
 
+describe("a long silence", () => {
+  const quiet = (from: number, to: number, gap: number, sec: number) => {
+    const hits: { t: number; p: number }[] = [];
+    for (let t = 0.6, i = 0; t < sec - 0.3; t += gap, i++) if (t <= from + 1e-6 || t > to) hits.push({ t, p: [0.95, 0.45, 0.75, 0.5][i % 4] });
+    return { assetId: "s", from: 0, hits, drop: null, level: "f".repeat(sec * 10 + 2) };
+  };
+  it("is rolled on rails, however long it is and whatever the tempo", () => {
+    for (const [i, [bpm, silence]] of ([[100, 12], [103, 16], [106, 20], [96, 31], [140, 4]] as const).entries()) {
+      const clips = sampleClips({ ...TOYS }, quiet(3, 3 + silence, 60 / bpm, silence + 8), silence + 8, `quiet ${i}`);
+      const l = stepsScene(clips[0], clips, 9 / 16).layout;
+      expect(l.rails.length, `${bpm} ${silence}`).toBeGreaterThan(1);
+      const k = l.steps.findIndex((s, n) => (l.steps[n + 1]?.at ?? 0) - s.at > silence - 2);
+      let high = -9;
+      for (let t = l.steps[k].at; t < l.steps[k + 1].at; t += 0.02) high = Math.max(high, ballAt(l, t)!.y - ballAt(l, l.steps[k].at)!.y);
+      // (Before, it flew one single arc as high as the silence was long.)
+      expect(high).toBeLessThan(4);
+      for (let t = l.steps[0].at; t < l.steps[l.steps.length - 1].at; t += 0.1) expect(Math.abs(ballAt(l, t)!.y - cameraAt(l, t).y), `${bpm} ${silence} at ${t}`).toBeLessThan(l.view / 2);
+    }
+  });
+});
+
 describe("the figures in the live picture", () => {
-  afterEach(() => placeBetween(null));
+  afterEach(() => {
+    workBetween(null);
+    setSteps3D(null);
+  });
+  const waiting = () => {
+    const jobs: { key: string; run: Generator<void, void> }[] = [];
+    workBetween((key, work) => void (jobs.some((j) => j.key === key) || jobs.push({ key, run: work() })));
+    return { jobs, all: () => jobs.forEach((j) => [...j.run]) };
+  };
+
+  it("are not looked for again for another colour, other clothes or light, and stand where they stood", async () => {
+    const { jobs, all } = waiting();
+    const reel = (more: Partial<BeatStepsLook>) => {
+      const c = sampleClips({ ...TOYS, ...more }, SONGS.mixed, SEC, "only colours");
+      return stepsScene(c[0], c, 9 / 16, true);
+    };
+    expect(reel({})).toBeNull();
+    all();
+    const was = reel({})!.layout;
+    const only: Partial<BeatStepsLook>[] = [
+      { wallColor: "#123456", dropColor: "#654321" },
+      { colors: ["#111111", "#222222", "#333333", "#444444"].slice(0, TOYS.colors.length) },
+      { toys: { ...newToys(), wear: { wooden: { shirt: "#3355aa", bat: "#ffffff" } } } },
+      { glow: 0.9, bright: 0.2 },
+      { ball: "gold", ballColors: ["#ffffff", "#eeeeee", "#dddddd"], ballGlow: 1 },
+      { hits: ["sparks"], power: 1 },
+    ];
+    for (const more of only) expect(reel(more)?.layout, JSON.stringify(more)).toBe(was);
+    expect(jobs).toHaveLength(1);
+    expect(reel({ zoom: 0.77 })).toBeNull();
+    expect(jobs).toHaveLength(2);
+    // Worked out anew with nothing kept it is the same, too: none of this has a say in it.
+    for (const more of [Object.assign({}, ...only), {}]) {
+      vi.resetModules();
+      const anew = await import("@/lib/engine/beat-steps-scene");
+      const c = sampleClips({ ...TOYS, ...more }, SONGS.mixed, SEC, "only colours");
+      const { layout } = anew.stepsScene(c[0], c, 9 / 16);
+      expect(layout).not.toBe(was);
+      expect(layout.toys!.list.map((q) => [q.at, q.f, q.own])).toEqual(was.toys!.list.map((q) => [q.at, q.f, q.own]));
+      expect([...layout.cam]).toEqual([...was.cam]);
+    }
+  });
+
+  it("let a picture with a name and the user's mark wait for nothing", () => {
+    const { jobs } = waiting();
+    const sign = { on: true, text: "MY NAME", style: "trident" as const, size: 1, where: "both" as const, way: true };
+    const c = sampleClips({ ...TOYS, sign }, SONGS.mixed, SEC, "name and mark");
+    setSteps3D({ draw: () => null });
+    expect(besideSign([c[0]], c, 1, SEC - 2, 9 / 16, true)).toEqual({ corner: 1, card: true });
+    expect(jobs).toHaveLength(1);
+    // Nothing of the work was done for it.
+    expect(stepsScene(c[0], c, 9 / 16, true)).toBeNull();
+    expect(jobs).toHaveLength(1);
+  });
+
   it("are placed little by little, and stand where the export has them", () => {
-    let job: Generator<void, void> | null = null;
-    placeBetween((_key, search) => void (job = search));
+    const jobs: Generator<void, void>[] = [];
+    workBetween((_key, work) => void jobs.push(work()));
     const clips = sampleClips({ ...TOYS }, SONGS.mixed, SEC, "little by little");
     expect(stepsScene(clips[0], clips, 9 / 16, true)).toBeNull();
+    expect(jobs).toHaveLength(1);
     let parts = 0;
-    while (!job!.next().done) parts++;
+    while (!jobs[0].next().done) parts++;
     expect(parts).toBeGreaterThan(50);
     const live = stepsScene(clips[0], clips, 9 / 16, true)!.layout.toys!.list;
-    placeBetween(null);
+    workBetween(null);
     const same = sampleClips({ ...TOYS, glow: 0.9 }, SONGS.mixed, SEC, "little by little");
     expect(stepsScene(same[0], same, 9 / 16).layout.toys!.list.map((q) => q.at)).toEqual(live.map((q) => q.at));
   });
@@ -192,7 +271,7 @@ describe("the figures in the live picture", () => {
 
 describe("those who only watch", () => {
   it("keep clear of a name on the wall, and hit nothing", () => {
-    const sign = { on: true, text: "GURU", style: "trident" as const, size: 1, where: "both" as const, way: true };
+    const sign = { on: true, text: "MY NAME", style: "trident" as const, size: 1, where: "both" as const, way: true };
     for (const seed of ["a", "b"]) {
       const l = reel("even", { sign, ending: "star" }, seed);
       const watch = l.toys!.list.filter((q) => !q.own.length);
@@ -253,6 +332,15 @@ describe("who they are, and their colours", () => {
     expect(slotsOf(MIXED_FIGURES, {}).map(([id]) => id)).toEqual(["bat", "stand"]);
   });
 
+  it("changes the colours of the one that is seen, also when its name comes from a later version", () => {
+    const later = { ...TOYS, toys: { figure: "somebody new", sport: "cricket", wear: { "somebody new": { bat: "#010203" } } } };
+    const look = { ...later, ...withWear(later, { bat: "#112233" }) };
+    expect(toysOf(look)!.kinds[0].wear.bat).toBe("#112233");
+    expect(look.toys!.wear["somebody new"]).toEqual({ bat: "#010203" });
+    const bare = { ...TOYS, toys: { figure: "bee", sport: "cricket" } as BeatStepsLook["toys"] };
+    expect(toysOf({ ...bare, ...withWear(bare, { bat: "#445566" }) })!.kinds[0].wear.bat).toBe("#445566");
+  });
+
   it("doesn't offer a colour its hat hides", () => {
     for (const f of FIGURES) for (const [slot, variant] of Object.entries(f.without ?? {})) {
       expect(slotsOf(f, { variant }).some(([id]) => id === slot)).toBe(false);
@@ -271,8 +359,18 @@ describe("who they are, and their colours", () => {
       expect(l.toys ?? null).toBeNull();
       expect(l.steps.length).toBeGreaterThan(20);
     }
-    // Choosing the figures switches such an idea off.
-    expect(roomForToys({ ...TOYS, ...withStep({ ...TOYS, step: "wood", almost: true }, "toy"), style: "3d" })).toBe(true);
+  });
+
+  it("never switches an idea of the user off: the figures are there again without it", () => {
+    const tower = { on: true, n: 2, word: "Floor" } as BeatStepsLook["floor"];
+    const before: BeatStepsLook = { ...newSteps().look, step: "wood", almost: true, floor: tower };
+    for (const look of [withPreset(before, "toys"), { ...before, ...withStep(before, "toy") }]) {
+      expect(look.step).toBe("toy");
+      expect(look.almost).toBe(true);
+      expect(look.floor).toEqual(tower);
+      expect(toysOf(look)).toBeNull();
+      expect(toysOf({ ...look, almost: false, floor: undefined })).not.toBeNull();
+    }
   });
 
   it("may come up in “Surprise me”", () => {

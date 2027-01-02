@@ -8,7 +8,6 @@ import type { Frame3, Toys3 } from "@/lib/engine/beat-steps-3d";
 import { setMaking, tellMade } from "../making";
 import { Maker } from "../names/maker";
 import { finish } from "../names/work";
-import { placeBetween, wanted } from "@/lib/engine/beat-steps-toys";
 import { characterOf, loadFigure } from "./figures";
 import { crewWork, type ToyCrew } from "./toy";
 
@@ -26,24 +25,12 @@ export class Crews {
   private warming = new Set<string>();
   /** What is asked for now: one kind, or those that take turns. */
   private wanted: string[] = [];
-  /** Looks for the places of the figures, as little by little as they are built. */
-  private places = new Maker(() => this.tell());
   /** What is shown: the ones before stay until all the new ones are there. */
   private last: string[] = [];
 
-  constructor() {
-    placeBetween((key, search) => {
-      this.places.drop((k) => !wanted(k));
-      this.places.add(key, 0, search, tellMade);
-    });
-  }
-
   set(f: Pick<Frame3, "toys" | "zoom" | "best" | "colors">) {
     const live = !f.best;
-    if (live) {
-      this.maker.picture();
-      this.places.picture();
-    }
+    if (live) this.maker.picture();
     for (const c of this.crews.values()) c.root.visible = false;
     if (!f.toys) return this.want([]);
     const { kinds, list, t } = f.toys;
@@ -84,7 +71,7 @@ export class Crews {
   }
   private given = (key: string) => this.maker.failed.has(key);
   private tell() {
-    const name = this.places.any || this.wanted.some((k) => !this.crews.has(k) && !this.given(k));
+    const name = this.wanted.some((k) => !this.crews.has(k) && !this.given(k));
     setMaking({ name, any: name || this.maker.any || this.warming.size > 0 }, "toys");
   }
 
@@ -138,8 +125,6 @@ export class Crews {
 
   dispose() {
     this.maker.stop();
-    this.places.stop();
-    placeBetween(null);
     for (const c of this.crews.values()) c.dispose();
     this.crews.clear();
     this.last = this.wanted = [];

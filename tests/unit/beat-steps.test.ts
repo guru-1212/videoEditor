@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, looksOf, STEP_LOOKS, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { ballAt, cameraAt, endingTime, lastStepAt } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
+import { workBetween } from "@/lib/engine/beat-steps-later";
+import { describeReel } from "@/lib/ai/describe";
 import { canSpell, endingPieces, nameGrid } from "@/lib/engine/beat-steps-shapes";
 import { api } from "@/lib/client/api";
 import { useEditor } from "@/lib/editor/store";
@@ -220,6 +222,39 @@ describe("Beat Steps: the reel", () => {
     r.project.steps!.look.words = false;
     make(r);
     expect(ballOf(r.project.clips).fx!.steps!.song.hits.some((h) => h.word)).toBe(false);
+  });
+
+  it("words change nothing for figures, which have no place for them, and are there again on steps", () => {
+    const r = songProject();
+    r.project.steps!.look = withPreset(newSteps().look, "toys");
+    make(r);
+    const without = ballOf(r.project.clips).fx!.steps!.song.hits;
+    const s = stepsWindow(r.project).start + 3;
+    r.project.lyrics = { assetId: "song", lines: [{ id: "l", start: s, end: s + 2, text: "la li lu", words: [{ s: 0, e: 0.4 }, { s: 0.33, e: 0.5 }, { s: 1.13, e: 2 }] }] } as unknown as Project["lyrics"];
+    make(r);
+    expect(r.project.steps!.look.words).toBe(true);
+    expect(ballOf(r.project.clips).fx!.steps!.song.hits).toEqual(without);
+    r.project.steps!.look = withPreset(r.project.steps!.look, "chrome");
+    make(r);
+    expect(ballOf(r.project.clips).fx!.steps!.song.hits.map((h) => h.word ?? "").join("").replaceAll(" ", "")).toBe("lalilu");
+  });
+
+  it("the assistant is told about the figures, not about steps", () => {
+    const r = songProject();
+    r.project.steps!.look = { ...withPreset(newSteps().look, "toys"), sign: { on: true, text: "MY NAME", style: "trident", size: 1, where: "both", way: true } };
+    make(r);
+    const { text } = describeReel(r.project, r.assets);
+    expect(text).toMatch(/is hit by little figures \(wooden toy\) with cricket bats/);
+    expect(text).toMatch(/the figures go and wooden blocks form/);
+    expect(text).not.toMatch(/steps face every way/);
+    expect(text).toMatch(/"MY NAME"\) hangs on the wall/);
+    // While they are still being placed nobody knows where the name has room.
+    workBetween(() => {});
+    r.project.steps!.look.zoom = 0.83;
+    make(r);
+    const now = describeReel(r.project, r.assets).text;
+    workBetween(null);
+    expect(now).toMatch(/"MY NAME"\) hangs on the wall in large 3D letters \([^)]*\)\./);
   });
 
   it("says what is missing", () => {

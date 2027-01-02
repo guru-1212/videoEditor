@@ -45,6 +45,12 @@ export class Maker {
     this.changed();
     this.timer ??= setTimeout(this.go);
   }
+  /** Asked for just now: it goes before everything else. */
+  first(key: string) {
+    const job = this.jobs.find((j) => j.key === key);
+    const rank = Math.min(...this.jobs.filter((j) => j !== job).map((j) => j.rank));
+    if (job && job.rank >= rank) job.rank = rank - 1;
+  }
   /** What nobody waits for any more. */
   drop(useless: (key: string) => boolean) {
     const n = this.jobs.length;
@@ -68,7 +74,7 @@ export class Maker {
       this.jobs = this.jobs.filter((j) => j !== job);
       this.changed();
     }
-    if (this.jobs.length) this.timer = setTimeout(this.go, playing ? 3 : 0);
+    if (this.jobs.length) this.timer ??= setTimeout(this.go, playing ? 3 : 0);
   };
   /** Not tried again and again. */
   readonly failed = new Set<string>();

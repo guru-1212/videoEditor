@@ -3,6 +3,7 @@ import { setSteps3D, steps3D } from "@/lib/engine/beat-steps-3d";
 import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { signOf } from "@/lib/engine/beat-steps-signs";
 import type { Clip } from "@/lib/engine/types";
+import "./places";
 
 let loading: Promise<boolean> | null = null;
 

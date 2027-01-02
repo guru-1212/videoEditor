@@ -239,13 +239,15 @@ export interface RideInput {
   off(vx: number, vy: number): boolean;
   /** It is struck away further and longer before it comes onto the rail: somebody stands there and needs room. */
   shot?: boolean;
+  /** About so many seconds for one rail and the jump after it (0.95). With the usual number of rails it never ends on the beat in some tempos. */
+  each?: number;
 }
 /** A long time without a beat: falls, curved rails and little jumps, the last one just in time. */
 export function rideOn(o: RideInput): { flies: Fly[]; arcs: Arc[] } | null {
   const { from, T, G, half, ran } = o;
   // For a moment only (see ThrowInput.ride): off at once, one small bend, and off again.
   const short = T <= RIDE;
-  const rails = Math.max(1, Math.round((T - 0.35) / 0.95));
+  const rails = Math.max(1, Math.round((T - 0.35) / (o.each ?? 0.95)));
   const out = ran() < 0.5 ? 1 : -1;
   const [a, b, c, d] = [ran(), ran(), ran(), ran()];
   /** Which way each rail turns when there is room on both sides. */

@@ -249,8 +249,8 @@ export interface LayoutInput {
   /** Another way up and down, when the first one has no room for its rails. And the size the ball had there. */
   other?: boolean;
   size?: number;
-  /** The live picture doesn't wait for figures that are still being placed (see placeToys). */
-  live?: boolean;
+  /** Figures are placed in little pieces (see placeToys). */
+  bits?: boolean;
 }
 
 /** How far it is on the held step from the landing to the edge. */
@@ -589,7 +589,7 @@ function layOut(input: LayoutInput): Laid {
       come: [...legs],
       ...(input.roll && { ride: input.roll, jump: jumps }),
       leave: (x, y, r) => (withEnd ? (shape.length ? intoShape({ x, y }, end0, TOY_TILE.h, r).legs[0] : aloneAtEnd({ from: end0, end, off: { x, y }, out: input.sign!.out, view, side: x > 0 ? 1 : -1, beats: [] }).legs[0]) : { from: end, to: end + 1, x0: x, y0: y, x1: x * 0.3, y1: y - 2, peak: 0.8 }),
-    }, input.live);
+    }, input.bits);
     r = toys.r;
     legs.push(...toys.legs);
     rails.push(...toys.rails.map((x) => ({ ...x })));
@@ -739,7 +739,7 @@ function layOut(input: LayoutInput): Laid {
     if (toys) {
       const s = toys.spots[i];
       const [tx, ty] = [s.x - s.nx * (r + TOY_TILE.h / 2), s.y - s.ny * (r + TOY_TILE.h / 2)];
-      steps.push({ ...h, word: undefined, x: tx, y: ty, tilt: Math.atan2(-s.nx, s.ny), len: TOY_TILE.len * toys.scale, h: TOY_TILE.h, color, strong: h.p >= 0.78, up: true, toy: s.by });
+      steps.push({ ...h, word: undefined, x: tx, y: ty, tilt: Math.atan2(-s.nx, s.ny), len: TOY_TILE.len * toys.scale, h: TOY_TILE.h, color, strong: false, up: true, toy: s.by });
       return;
     }
     if (round) {

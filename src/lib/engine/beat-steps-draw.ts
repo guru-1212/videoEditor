@@ -11,7 +11,7 @@
 import { artAt } from "./beat-steps-art";
 import { bandOf, dot3, flatLook, inBand, steps3D, WALL3, type Art3, type Band, type Block3, type Frame3, type Light3, type Panel3, type Rail3, type Sign3, type Slab3, type Toy3, type Toys3, type V3, type View3 } from "./beat-steps-3d";
 import { seenAt } from "./beat-steps-camera";
-import { stepsScene, type StepsScene } from "./beat-steps-scene";
+import { sceneShown, type StepsScene } from "./beat-steps-scene";
 import { signAt, signOf } from "./beat-steps-signs";
 import { css, drawIce, mix, paintBall, rgb, WHITE, type Rgb } from "./beat-steps-ball";
 import { drawnLook, toysOf } from "./beat-steps-figures";
@@ -719,32 +719,13 @@ const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.1
 /** The ball bursts at the drop and is back after this many seconds. */
 const REBORN = 0.42;
 
-/** The last one with figures that was shown of each reel. */
-const shown = new Map<string, StepsScene>();
-/** While the figures of a live picture are still being placed the ones before stay, or there is only the wall. */
-function sceneNow(clip: Clip, clips: Clip[], ratio: number, live: boolean): StepsScene {
-  const id = clip.gen?.seed ?? clip.id;
-  const scene = stepsScene(clip, clips, ratio, live);
-  if (scene) {
-    if (live && scene.layout.toys) {
-      if (shown.size > 3) shown.delete(shown.keys().next().value!);
-      shown.set(id, scene);
-    }
-    return scene;
-  }
-  const last = shown.get(id);
-  if (last && Math.abs(last.layout.end - clip.start - clip.duration) < 30) return last;
-  const steps = clip.fx!.steps!;
-  return stepsScene({ ...clip, fx: { ...clip.fx!, steps: { ...steps, sign: null, art: null, song: { ...steps.song, hits: [], drop: null } } } }, clips, ratio);
-}
-
 export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[]) {
   if (!clip.fx?.steps) return;
   const look = drawnLook(clip.fx.steps);
   const on = clamp((clip.fx.opacity ?? 1) * lightEnvelope(clip, t - clip.start), 0, 1);
   if (on <= 0.003) return;
   const { ctx, width: W, height: H } = target;
-  const scene = sceneNow(clip, clips, W / H, env.quality !== "export");
+  const scene = sceneShown(clip, clips, W / H, env.quality !== "export");
   if (on < 0.997) {
     // Fading in or out: over what was there before.
     const layer = env.pool.acquire();

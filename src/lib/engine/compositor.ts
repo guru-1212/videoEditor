@@ -185,7 +185,7 @@ export function renderFrame(target: Surface, project: RenderableProject, t: numb
   if (wm?.text.trim() && (wm.corner || wm.endCard)) {
     const duration = projectDuration(project);
     // A 3D name on the wall is enough: the same name isn't written over it.
-    const beside = besideSign(tracks.flatMap((x) => byTrack.get(x.id) ?? []), project.clips, t, duration - END_CARD_S, W / H);
+    const beside = besideSign(tracks.flatMap((x) => byTrack.get(x.id) ?? []), project.clips, t, duration - END_CARD_S, W / H, env.quality !== "export");
     drawWatermark(ctx, beside.card ? wm : { ...wm, endCard: false }, t, duration, W, H, beside.corner);
   }
   env.pool.releaseAll();

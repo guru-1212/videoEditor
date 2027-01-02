@@ -125,4 +125,21 @@ describe("Work between the pictures", () => {
     expect(order).toEqual(["first", "later"]);
     expect(m.any).toBe(false);
   });
+
+  it("what is asked for just now goes before all that is older", async () => {
+    const order: string[] = [];
+    const m = new Maker(() => {});
+    const work = function* (): Work<number> {
+      for (let i = 0; i < 3; i++) yield;
+      return 0;
+    };
+    for (const key of ["a", "b", "c"]) {
+      m.add(key, 0, work(), () => order.push(key));
+      m.first(key);
+    }
+    m.first("b");
+    m.first("nobody");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(order).toEqual(["b", "c", "a"]);
+  });
 });

@@ -9,6 +9,7 @@
  * of somebody else. Of many tries the best ways are followed at the same time; how many is limited by
  * counting, never by the clock, so a reel is the same on every phone. Pure.
  */
+import { Kept, Missing, type Search } from "./beat-steps-later";
 import { onLeg, rnd, type Leg, type Rail } from "./beat-steps-path";
 import { along, last, onFly, railOf, rideOn, type Arc, type Fly } from "./beat-steps-throw";
 import { angleOf, ballGap, bodyBox, bonesAt, feetFor, makeToy, onBone, RIG, roomOf, shortBy, WHEN, type Box, type Toy, type ToyHit } from "./beat-steps-toy-pose";
@@ -96,6 +97,8 @@ const TRIES = 30;
 const LOOK = 9;
 const ENOUGH = 3;
 const RIDES = 36;
+/** So long (seconds) a rail takes about: the next one is tried where hardly any ride ends on its beat. */
+const EACH_RAIL = [0.95, 1.28, 0.8, 1.12, 0.68];
 /** So many close looks there are, all in all and for each hit: when they are used up it goes on with few ways. */
 const LOOKS = 11000;
 const EACH = 55;
@@ -263,81 +266,55 @@ function tapsOf(q: Fig): number {
   for (let k = q.own.length - 1; k > 0 && q.own[k - 1] === q.own[k] - 1; k--) n++;
   return n;
 }
-const kept = new Map<string, Toys>();
-/** Thrown instead of a way that is still being looked for. */
-export const NOT_YET = new Error("The figures are still being placed");
-type Search = Generator<void, void>;
-/** Who looks for a way little by little, so that the live picture never stands still (set by the 3D part of the app). */
-let bit: ((key: string, search: Search) => void) | null = null;
-const waiting = new Map<string, Search>();
-export function placeBetween(fn: typeof bit) {
-  bit = fn;
-  waiting.clear();
-}
-/** (Changed again and again, e.g. with a slider: only the last ones are still looked for.) */
-const WAITING = 4;
+const kept = new Kept<Toys>(12);
 
-/**
- * (The way of a reel stays while only its colours or its light change.) `live`: when it isn't there yet it is looked
- * for between the pictures, and NOT_YET is thrown until then. It is the same way in the end.
- */
-export function placeToys(o: ToysInput, live = false): Toys {
+/** (The way of a reel stays while only its colours or its light change.) `bits`: a new one isn't looked for here, Missing is thrown. */
+export function placeToys(o: ToysInput, bits = false): Toys {
   const c = o.come[o.come.length - 1];
   const out = onLeg(o.leave(1, 0, 0.2), last(o.at as number[]) ?? 0);
   const key = [o.seed, o.half, o.ball ?? 1, o.ride ?? RIDE, c?.x0, c?.y0, c?.x1, c?.y1, c?.from, c?.peak, out.vx, out.vy, (o.jump ?? []).join("/"), o.room?.side, o.room?.high, ...o.at.map((t, i) => `${t}/${o.p[i]}`)].join();
-  const made = kept.get(key);
-  if (made) return made;
-  const now = !(live && bit && o.at.length);
-  let search = waiting.get(key);
-  if (!search) {
-    search = look(o, key);
-    if (!now) {
-      waiting.set(key, search);
-      if (waiting.size > WAITING) waiting.delete(waiting.keys().next().value!);
-      bit!(key, search);
-    }
-  }
-  if (!now) throw NOT_YET;
-  while (!search.next().done);
-  return kept.get(key)!;
-}
-/** Is somebody still waiting for it? */
-export const wanted = (key: string) => waiting.has(key);
-
-function* look(o: ToysInput, key: string): Search {
-  let made: Toys | null = null;
-  {
-    // When they stand in each other's way they are placed again, a little smaller. (Each time costs as much again: not often.)
-    const long = o.at.filter((t, i) => i && t - o.at[i - 1] > max(ROLL, o.ride ?? RIDE)).length;
-    const size = o.at.length ? sizeFor(o.at, 2 * o.half - 0.3, long ? LARGE_RAILS : (last(o.at as number[]) - o.at[0]) / o.at.length < 0.26 ? LARGE_FAST : LARGE) : LARGE;
-    // (Asked once more, because of a few rails: the way was found already, half as many will do.)
-    let left = (o.jump?.length ? 0.5 : 1) * (long ? RAILS_FEWER : 1) * min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
-    for (let i = 0; i < 6; i++) {
-      // (Where it finds no room at all it is given up early, as long as enough looks are left for another one.)
-      const more = i < 5 && left > 45 * o.at.length + 1500;
-      const [one, used] = yield* work(o, size * SMALLER[i], (o.seed + i * 7919) | 0, more ? 0.5 * left : left, more);
-      left -= used;
-      // (Larger ones are better, as long as hardly anything is in their way.)
-      if (one && (!made || one.bad + 0.9 * (1 - one.scale / size) < made.bad + 0.9 * (1 - made.scale / size))) made = one;
-      if (made && (made.bad < (i ? 0.25 : 0.1) || left < 20 * o.at.length)) break;
-    }
-    // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
-    for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
-      const [one]: [Toys | null, number] = yield* work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST * (long ? RAILS_FEWER : 1), i < 2);
-      if (one && one.bad < made.bad) made = one;
-    }
-  }
-  if (kept.size > 11) kept.delete(kept.keys().next().value!);
-  kept.set(key, made!);
-  waiting.delete(key);
+  if (!o.at.length) return { toys: [], spots: [], legs: [], rails: [], r: TOY_BALL * LARGE * (o.ball ?? 1), scale: LARGE, half: o.half, bad: 0 };
+  if (bits && !kept.find(key)) throw new Missing(() => kept.make(key, () => look(o)));
+  return kept.get(key, () => look(o));
 }
 
-function* work(o: ToysInput, scale: number, seed: number, most: number, early: boolean): Generator<void, [Toys | null, number]> {
+/** A whole way that was found: the last state of it, and how large the figures are. */
+interface Found {
+  end: State;
+  G: number;
+  r: number;
+  scale: number;
+  bad: number;
+}
+function* look(o: ToysInput): Search<Toys> {
+  let made: Found | null = null;
+  // When they stand in each other's way they are placed again, a little smaller. (Each time costs as much again: not often.)
+  const long = o.at.filter((t, i) => i && t - o.at[i - 1] > max(ROLL, o.ride ?? RIDE)).length;
+  const size = sizeFor(o.at, 2 * o.half - 0.3, long ? LARGE_RAILS : (last(o.at as number[]) - o.at[0]) / o.at.length < 0.26 ? LARGE_FAST : LARGE);
+  // (Asked once more, because of a few rails: the way was found already, half as many will do.)
+  let left = (o.jump?.length ? 0.5 : 1) * (long ? RAILS_FEWER : 1) * min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
+  for (let i = 0; i < 6; i++) {
+    // (Where it finds no room at all it is given up early, as long as enough looks are left for another one.)
+    const more = i < 5 && left > 45 * o.at.length + 1500;
+    const [one, used] = yield* work(o, size * SMALLER[i], (o.seed + i * 7919) | 0, more ? 0.5 * left : left, more);
+    left -= used;
+    // (Larger ones are better, as long as hardly anything is in their way.)
+    if (one && (!made || one.bad + 0.9 * (1 - one.scale / size) < made.bad + 0.9 * (1 - made.scale / size))) made = one;
+    if (made && (made.bad < (i ? 0.25 : 0.1) || left < 20 * o.at.length)) break;
+  }
+  // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
+  for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
+    const [one]: [Found | null, number] = yield* work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST * (long ? RAILS_FEWER : 1), i < 2);
+    if (one && one.bad < made.bad) made = one;
+  }
+  return yield* finished(made!, o.half);
+}
+
+function* work(o: ToysInput, scale: number, seed: number, most: number, early: boolean): Search<[Found | null, number]> {
   const { at, half } = o;
   const n = at.length;
   const limit = max(ROLL, o.ride ?? RIDE);
   const r = TOY_BALL * scale * (o.ball ?? 1);
-  if (!n) return [{ toys: [], spots: [], legs: [], rails: [], r, scale, half, bad: 0 }, 0];
   const G = gravity(at, limit);
   // What is long and what is loud is measured against the song around it.
   const waits = at.slice(1).map((t, i) => t - at[i]).filter((g) => g > 0.115 && g < RIDE).sort((a, b) => a - b);
@@ -634,12 +611,20 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
           const long = min(1.2, l.to - l.from);
           const [a, b] = [onLeg(l, l.from), onLeg(l, l.from + 0.1)];
           add([{ ...fly(s, i, long, a.vx, a.vy), g: clamp((a.vy - b.vy) / 0.1, 1, 60) }], [], -1, 0, s.dir, false);
-        } else if (rolls && any < 1)
-          for (let k = 0; k < RIDES; k++) {
-            const g = rideOn({ shot: true, x: s.x, y: s.y, from: at[i], T, G, half, ran, off: (vx, vy) => hypot(vx - s.vx, vy - s.vy) > 2 });
-            if (g) add(g.flies, g.arcs, -1, ran(), sign(g.flies[0].vx), false);
+        }
+        // (A short wait it can also fly over, when there is no free way to roll.)
+        if (rolls && (!any || T > FAR))
+          for (const each of EACH_RAIL) {
+            for (let k = 0; k < RIDES; k++) {
+              // (Over a long silence each of them is long.)
+              if (T > 9) yield;
+              const g = rideOn({ shot: true, each, x: s.x, y: s.y, from: at[i], T, G, half, ran, off: (vx, vy) => hypot(vx - s.vx, vy - s.vy) > 2 });
+              if (g) add(g.flies, g.arcs, -1, ran(), sign(g.flies[0].vx), false);
+            }
+            if (plans.length > 3 || T <= RIDE) break;
           }
-        else {
+        // (Never one flight over a long silence, as long as there is any way to roll.)
+        if (!end && !(rolls && !any) && !plans.length) {
           /** So often the figure would have hit it then without a pause. */
           const taps = stay ? tapsOf(s.fig!) : 0;
           const most = T < TAP ? 3 + Math.round(rnd(seed, 49, i - taps)) : rnd(seed, 49, i - taps) < 0.45 ? 3 : 2;
@@ -757,14 +742,19 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
     worst = now;
     if (early && (worst > 0.4 || (looks < 0 && i < 0.6 * n))) return [null, most - looks];
   }
+  return [{ end: list[0], G, r, scale, bad: list[0].bad }, most - looks];
+}
 
+/** The way that is kept: its flights, its rails, and how each figure moves. */
+function* finished({ end, G, r, scale, bad }: Found, half: number): Search<Toys> {
   const chain: State[] = [];
-  for (let q: State | null = list[0]; q; q = q.prev) chain.unshift(q);
+  for (let q: State | null = end; q; q = q.prev) chain.push(q);
+  chain.reverse();
   const figs: Fig[] = [];
-  for (let q: Fig | null = list[0].fig; q; q = q.prev) figs.unshift(q);
+  for (let q: Fig | null = end.fig; q; q = q.prev) figs.push(q);
   figs.sort((a, b) => a.own[0] - b.own[0]);
   const spots: Toys["spots"] = [];
-  const made: Toys = { toys: [], spots, legs: [], rails: [], r, scale, half, bad: list[0].bad };
+  const made: Toys = { toys: [], spots, legs: [], rails: [], r, scale, half, bad };
   for (const s of chain.slice(1, -1))
     s.flies.forEach((f, k) => {
       const [x1, y1] = onFly(f, f.to, G);
@@ -781,19 +771,20 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       made.legs.push({ from: a.from, to: a.to, x0: p.x, y0: p.y, x1: q.x, y1: q.y, peak: 0, rail });
     });
   const all = chain.flatMap((s) => s.way.pts);
-  figs.forEach((q, by) => {
+  for (const [by, q] of figs.entries()) {
     for (const [j, i] of q.own.entries()) spots[i] = { x: q.hits[j].x, y: q.hits[j].y, by, nx: q.hits[j].nx, ny: q.hits[j].ny };
-    made.toys.push({ ...swingOf(q, all, r, scale, by), own: q.own, body: q.body, swing: q.swing });
-  });
-  return [made, most - looks];
+    made.toys.push({ ...(yield* swingOf(q, all, r, scale, by)), own: q.own, body: q.body, swing: q.swing });
+  }
+  return made;
 }
 
 /** The movement of a figure. Its bat never catches up with the ball it has just hit, nor with one that comes past: it swings softer then. */
-function swingOf(q: Pick<Fig, "at" | "f" | "deep" | "hits">, pts: readonly number[], r: number, scale: number, seed: number): Toy {
+function* swingOf(q: Pick<Fig, "at" | "f" | "deep" | "hits">, pts: readonly number[], r: number, scale: number, seed: number): Search<Toy> {
   const near: number[] = [];
   for (let i = 0; i < pts.length; i += 4) if (abs(pts[i] - q.at[0]) < 2 * scale && abs(pts[i + 1] - q.at[1] - 0.8 * scale) < 2 * scale) near.push(i);
   let best: { toy: Toy; least: number } | null = null;
   for (let k = 0; k < 11; k++) {
+    yield;
     // (In the end it takes the bat down at once: the ball falls where it would be.)
     const [soft, away] = k < 7 ? [0.76 ** k, false] : [[0.58, 0.33, 0.19, 0.1][k - 7], true];
     const toy = makeToy({ hits: q.hits.map((h) => ({ ...h, speed: h.speed! * soft, swing: swingFor(h.p!) * soft, ...(away && { away }) })), r, scale, f: q.f, feet: [...q.at], deep: q.deep, seed });

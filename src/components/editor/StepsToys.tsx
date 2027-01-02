@@ -2,7 +2,7 @@
 /** The figures that hit the ball ("Toy cricketers"): who plays, in which ready colours, and every single colour of them. */
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { wearShot } from "@/lib/client/steps-shots";
+import { IDEAS, wearShot } from "@/lib/client/steps-shots";
 import { useEditor } from "@/lib/editor/store";
 import { setStepsLook } from "@/lib/editor/steps-look";
 import { setNow, STEP_COLORS, withFigure, withSet, withWear } from "@/lib/engine/beat-steps";
@@ -99,8 +99,14 @@ export function StepsToys({ look }: { look: BeatStepsLook }) {
   const [all, setAll] = useState(false);
   const [more, setMore] = useState(false);
   if (look.step !== "toy" || look.style !== "3d") return null;
-  if (!roomForToys(look))
-    return <p className="rounded-xl bg-panel-2 p-3 text-[11px] text-muted" data-steps-toys="off">The toy figures need the whole wall: with two balls, the tower, a hidden picture, your own place or “Almost falls” wooden steps stand there. Switch that off and the figures are back.</p>;
+  if (!roomForToys(look)) {
+    const on = IDEAS.filter(({ id }) => (id === "almost" ? look.almost : look[id]?.on)).map((x) => `“${x.name}”`);
+    return (
+      <p className="rounded-xl bg-panel-2 p-3 text-[11px] text-muted" data-steps-toys="off">
+        With {on.join(" and ")} the ball falls on wooden steps; switch {on.length > 1 ? "them" : "it"} off below to see the toy figures.
+      </p>
+    );
+  }
   const figure = figureOf(look.toys?.figure);
   const wear = wearOf(look.toys, figure);
   const now = setNow(look);

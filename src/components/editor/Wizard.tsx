@@ -44,6 +44,7 @@ import { StepChallenge, StepCount, StepReaction } from "./ChallengeSteps";
 import { StepsSongPart, StepStepsLook, StepStepsWords } from "./BeatSteps";
 import { rememberSteps } from "@/lib/client/steps-prefs";
 import { staleSteps, stepsClips } from "@/lib/engine/beat-steps";
+import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { StepTalkLook, StepVoices, StepWhoTalks, useTalkBusy } from "./TalkSteps";
 import { rememberTalk } from "@/lib/client/talk-prefs";
 import { validCut } from "@/lib/engine/cuts";
@@ -348,7 +349,7 @@ function Footer({ step, setStep, close }: { step: number; setStep: (n: number) =
       hint = "Getting your video ready…";
     }
   }
-  if (cur === "Step words" && !songLyrics(project)?.lines.length) hint = "No words? Just go on";
+  if (cur === "Step words") hint = project.steps && toysOf(project.steps.look) ? "The figures show no words: just go on" : songLyrics(project)?.lines.length ? "" : "No words? Just go on";
   if ((cur === "Media" || cur === "Clips") && readyMedia === 0) {
     canNext = false;
     hint = processing ? "Processing your files…" : cur === "Clips" ? "Add at least one clip" : project.water ? "Add at least one photo" : "Add at least one photo or video";

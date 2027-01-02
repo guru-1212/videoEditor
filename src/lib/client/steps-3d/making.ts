@@ -7,11 +7,11 @@ export interface Making {
   /** Of these it is the figures. */
   toys?: boolean;
 }
-/** Who tells it: the names and things on the wall, or the figures. */
-type Maker = "things" | "toys";
+/** Who tells it: the names and things on the wall, the figures, or those who find their places. */
+type Maker = "things" | "toys" | "places";
 const NOTHING: Making = { name: false, any: false };
 let now = NOTHING;
-const all: Record<Maker, Making> = { things: NOTHING, toys: NOTHING };
+const all: Record<Maker, Making> = { things: NOTHING, toys: NOTHING, places: NOTHING };
 const watchers = new Set<() => void>();
 const ready = new Set<() => void>();
 
@@ -24,8 +24,9 @@ export const onMade = (fn: () => void) => (ready.add(fn), () => void ready.delet
 
 export function setMaking(part: Making, who: Maker = "things") {
   all[who] = part;
-  const { things, toys } = all;
-  const next: Making = { name: things.name || toys.name, any: things.any || toys.any, ...(!things.name && toys.name && { toys: true }) };
+  const { things, toys, places } = all;
+  const figures = toys.name || places.name;
+  const next: Making = { name: things.name || figures, any: things.any || toys.any || places.any, ...(!things.name && figures && { toys: true }) };
   if (next.name === now.name && next.any === now.any && next.toys === now.toys) return;
   now = next;
   watchers.forEach((fn) => fn());

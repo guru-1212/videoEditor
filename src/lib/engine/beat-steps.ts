@@ -9,7 +9,7 @@
 import { encodeLevels } from "./ai-talk";
 import { DRAWN_SETS, newArt } from "./beat-steps-art";
 import { BALL_COLORS } from "./beat-steps-ball";
-import { type FigureInfo, FIGURES, figureOf, newToys, roomForToys, wearOf } from "./beat-steps-figures";
+import { type FigureInfo, FIGURES, figureOf, newToys, roomForToys, toysOf, wearOf } from "./beat-steps-figures";
 import { heavyLevels, heavyOf, heavyWeight, knowsPitch, LINE_MIN, ROLL } from "./beat-steps-heavy";
 import { ONLY_3D } from "./beat-steps-3d";
 import { endingTime, goesUp, QUIET } from "./beat-steps-path";
@@ -156,18 +156,20 @@ export function fitView(was: BeatStepsLook, now: BeatStepsLook): Partial<BeatSte
 const withView = (l: BeatStepsLook, patch: Partial<BeatStepsLook>): Partial<BeatStepsLook> => ({ ...patch, ...fitView(l, { ...l, ...patch }), there: true });
 /** The steps stand in other places now: then they stand there from the start, also in an older reel. */
 export const moved = (was: BeatStepsLook, now: BeatStepsLook) => was.step !== now.step || was.way !== now.way || !!was.almost !== !!now.almost || (["pair", "floor", "hidden", "place"] as const).some((k) => !!was[k]?.on !== !!now[k]?.on);
-/** Figures hit the ball: two balls, the tower, the hidden picture, the user's own place and the near fall need other steps, so they are switched off (what was set there is kept). */
-export const aloneForToys = (l: BeatStepsLook): Partial<BeatStepsLook> =>
-  roomForToys({ ...l, style: "3d" }) ? {} : { ...(l.pair && { pair: { ...l.pair, on: false } }), ...(l.floor && { floor: { ...l.floor, on: false } }), ...(l.hidden && { hidden: { ...l.hidden, on: false } }), ...(l.place && { place: { ...l.place, on: false } }), almost: false };
-/** Another kind of step: the ball's way stays, up and down too. What exists only in 3D switches over. */
-export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }), ...(step === "toy" && { ...aloneForToys(l), toys: l.toys ?? newToys() }) });
+/**
+ * Another kind of step: the ball's way stays, up and down too. What exists only in 3D switches over. (Two balls, the
+ * tower, the hidden picture, the user's own place and the near fall stay on, too: figures give way to wooden steps there, see drawnLook.)
+ */
+export const withStep = (l: BeatStepsLook, step: StepsKind) => withView(l, { step, ...(ONLY_3D(step) && { style: "3d" }), ...(step === "toy" && { toys: l.toys ?? newToys() }) });
 /** Another figure. Its own colours are there again when the user comes back to it. */
 export const withFigure = (l: BeatStepsLook, figure: string): Partial<BeatStepsLook> => ({ toys: { ...(l.toys ?? newToys()), figure } });
 /** Other colours for the figure that is chosen: `wear` is put on, null takes its own colours again. */
 export function withWear(l: BeatStepsLook, wear: Record<string, string | undefined> | null): Partial<BeatStepsLook> {
   const toys = l.toys ?? newToys();
-  const now = Object.fromEntries(Object.entries({ ...toys.wear[toys.figure], ...wear }).filter((x): x is [string, string] => x[1] != null));
-  return { toys: { ...toys, wear: { ...toys.wear, [toys.figure]: wear ? now : {} } } };
+  // (One from a newer version is drawn as the first one: then the colours are that one's.)
+  const { id } = figureOf(toys.figure);
+  const now = Object.fromEntries(Object.entries({ ...toys.wear?.[id], ...wear }).filter((x): x is [string, string] => x[1] != null));
+  return { toys: { ...toys, figure: id, wear: { ...toys.wear, [id]: wear ? now : {} } } };
 }
 /** One of the figure's ready colours. Which hat it wears stays, unless the set has one of its own. */
 export function withSet(l: BeatStepsLook, set: FigureInfo["sets"][number]): Partial<BeatStepsLook> {
@@ -204,7 +206,7 @@ const firstOfTwo = (l: BeatStepsLook): Partial<BeatStepsLook> => (l.pair?.on && 
 export function withPreset(look: BeatStepsLook, id: string): BeatStepsLook {
   const p = looksOf(look.style).find((x) => x.id === id);
   if (!p) return look;
-  const next = seenUp({ ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...(p.look.step === "toy" && { ...aloneForToys(look), toys: look.toys ?? newToys() }), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) });
+  const next = seenUp({ ...BASE, ...(look.style !== "3d" && FLAT), ...p.look, ...own(look), ...(p.look.way === "updown" && upDown(look)), ...(p.look.step === "toy" && { toys: look.toys ?? newToys() }), ...artFor(look, p.look.art), ...(p.look.wall === "smooth" && bare(look)), ...firstOfTwo(look) });
   // The user's own words or picture at the end stay the end.
   if ((look.ending === "name" && look.name.trim()) || (look.ending === "logo" && look.logoGrid)) next.ending = look.ending;
   if (look.ending === "none") next.ending = "none";
@@ -308,6 +310,8 @@ export function newSteps(): BeatStepsSetup {
 /* ------------------------------------------------------------------ */
 
 type SongProject = Pick<Project, "analysis" | "beats" | "audioAssetId" | "lyrics" | "steps">;
+/** Are the song's words on the steps? (Figures that hit the ball have no place for them.) */
+export const showsWords = (look: BeatStepsLook) => look.words && !toysOf(look);
 
 /** Landings closer than this (seconds) can't be told apart: about 12 a second. */
 const CLOSEST = 0.08;
@@ -577,7 +581,7 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
   const heavy = setup.on === "heavy";
   let hits = heavy ? heavyHits(project) : beatHits(project, from, to);
 
-  const words = setup.look.words ? sungWords(project) : [];
+  const words = showsWords(setup.look) ? sungWords(project) : [];
   // Singing without a beat: the ball lands on the words. (In "Heavy" it rolls there.)
   const more: typeof hits = [];
   for (let i = -1; i < hits.length && words.length && !heavy; i++) {
@@ -714,7 +718,7 @@ export function restyleSteps(before: BeatStepsSetup, project: Project, assets: R
     const { assetId: _photo, ...rest } = c;
     return { ...rest, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { ...c.fx, steps: { ...setup.look, song: c.fx.steps.song } } };
   });
-  const hears = (s: BeatStepsSetup) => [s.on, s.look.words, ...(s.on === "heavy" ? Object.values(heavyOf(s)) : [])].join();
+  const hears = (s: BeatStepsSetup) => [s.on, showsWords(s.look), ...(s.on === "heavy" ? Object.values(heavyOf(s)) : [])].join();
   if (hears(setup) !== hears(before)) clips = refreshSteps({ ...project, clips });
   const gen = balls[0].gen ?? { seed: STEPS_SEED, slot: -1 };
   const total = Math.max(...balls.map((c) => c.start + c.duration));
