@@ -46,7 +46,7 @@ export const SHARED_SLOTS: Slots = {
 export const FIGURES: readonly FigureInfo[] = [
   {
     id: "wooden",
-    name: "Wooden cricketer",
+    name: "Wooden toy",
     slots: {
       shirt: { name: "Shirt", value: "mixed", mixed: ["#447f9c", "#b0596a", "#8a7fb8", "#cf9a48", "#6f9468"] },
       trousers: { name: "Trousers and pads", value: "#ece2cd", mixed: ["#ece2cd", "#dfe4e6", "#e6d3b4"] },
@@ -68,7 +68,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "doll",
-    name: "Cricketer doll",
+    name: "Doll",
     slots: {
       shirt: { name: "Sweater", value: "mixed", mixed: ["#4d7695", "#a15560", "#638566", "#c0955a", "#7d73a3"] },
       trim: { name: "Stripes", value: "#f0e4cb", mixed: ["#f0e4cb", "#e0b354", "#c8dbe6"] },
@@ -91,7 +91,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "bee",
-    name: "Glowing bee",
+    name: "Bee",
     halo: { slot: "light", y: 0.72, power: 0.05 },
     room: { side: 0.54, high: 1.7 },
     slots: {
@@ -117,7 +117,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "robot",
-    name: "Little robot",
+    name: "Robot",
     slots: {
       body: { name: "Body", value: "mixed", mixed: ["#5f93a8", "#c98a5a", "#86a574", "#a0769c", "#c9ad5c"] },
       metal: { name: "Metal", value: "#c3c6cc", mixed: ["#c3c6cc", "#cfae7e", "#9aa2b0"] },
@@ -158,7 +158,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "panda",
-    name: "Plush panda",
+    name: "Panda",
     slots: {
       fur: { name: "Light fur", value: "#ece5d8", mixed: ["#ece5d8", "#e6dccb", "#dfe3e6"] },
       dark: { name: "Dark fur", value: "#3a3742", mixed: ["#3a3742", "#4a3a36", "#39434f"] },
@@ -182,7 +182,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "cat",
-    name: "Sailor cat",
+    name: "Cat",
     slots: {
       fur: { name: "Fur", value: "mixed", mixed: ["#d09a62", "#9a97a0", "#e0c69c", "#8a6a56", "#b9a58e"] },
       pale: { name: "Light fur and paws", value: "#f2e7d6", mixed: ["#f2e7d6", "#e9e4e0", "#efd8b8"] },
@@ -204,7 +204,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "teddy",
-    name: "Teddy bear",
+    name: "Teddy",
     slots: {
       plush: { name: "Plush", value: "mixed", mixed: ["#b68a5f", "#8c6650", "#cfab7c", "#a7785a", "#c4936a"] },
       light: { name: "Muzzle, ears and paws", value: "#ead7b6", mixed: ["#ead7b6", "#e2c7a0", "#efe6d6"] },
@@ -248,7 +248,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "ninja",
-    name: "Little ninja",
+    name: "Ninja",
     slots: {
       suit: { name: "Suit", value: "mixed", mixed: ["#56658f", "#7b5f8c", "#8a5560", "#527a78", "#6d6a74"] },
       band: { name: "Headband and belt", value: "mixed", mixed: ["#c9605a", "#d9a554", "#6fb0a6", "#d98a6a", "#8fa6cf"] },
@@ -269,7 +269,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "king",
-    name: "Little king",
+    name: "King",
     slots: {
       robe: { name: "Cloak", value: "mixed", mixed: ["#a04a58", "#56679c", "#7a5a92", "#4c8072", "#b5794a"] },
       tunic: { name: "Shirt and trousers", value: "#e2d3b4", mixed: ["#e2d3b4", "#c9d2dc", "#dbbd8f"] },
@@ -292,7 +292,7 @@ export const FIGURES: readonly FigureInfo[] = [
   },
   {
     id: "ghost",
-    name: "Little ghost",
+    name: "Ghost",
     halo: { slot: "sheet", y: 0.6, power: 0.035 },
     slots: {
       sheet: { name: "Sheet", value: "mixed", mixed: ["#b9c5da", "#a9c6bd", "#c6b4d2", "#d3c2a2", "#a5bcd8"] },
