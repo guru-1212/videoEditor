@@ -13,6 +13,7 @@ import { setSteps, setStepsLook } from "@/lib/editor/steps-look";
 import { ReelZoom } from "./ReelZoom";
 import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
+import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
 import { bare, calmTubes, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
@@ -36,6 +37,7 @@ import { SyncWords } from "./LyricsSources";
 import { StepsHeavy } from "./StepsHeavy";
 import { StepsIdeas } from "./StepsIdeas";
 import { StepsName, WallObjects } from "./StepsName";
+import { StepColors, StepsToys } from "./StepsToys";
 import { Hero, Uploads } from "./WizardParts";
 
 const S = () => useEditor.getState();
@@ -137,7 +139,7 @@ const WAYS: { value: StepsWay; label: string; title: string }[] = [
 export type Moment = "start" | "drop" | "end";
 type Tab = "ball" | "steps" | "hits" | "wall" | "scene" | "end";
 
-function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <Field label={label} className="min-w-0 flex-1">
       <input type="color" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full cursor-pointer rounded-md border border-line bg-panel-2" />
@@ -197,6 +199,8 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
   const needs3D = (c: Choice<string>) => !solid && !!c.solid;
   const badge = (c: Choice<string>) => needs3D(c) && <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1 text-[10px] font-bold text-white">3D</span>;
   const [busy, setBusy] = useState(false);
+  /** Figures hit the ball: their own box has who they are and all their colours. */
+  const toys = !!toysOf(look);
   const start = () => S().begin();
   const end = () => S().commit();
   const set = setStepsLook;
@@ -228,6 +232,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
   return (
     <div className="space-y-4" data-steps-look>
       <StepsName look={asked} onShow={onShow} />
+      <StepsToys look={asked} />
       <StepsIdeas look={asked} onShow={onShow} />
       <Segmented<"3d" | "glow">
         className="w-full [&>button]:h-9"
@@ -281,10 +286,10 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
       )}
       {tab === "steps" && (
         <div className="space-y-4" data-steps-tab="steps">
-          <Field label="The ball’s way" hint={goesUp(look) ? "with every kind of step" : "fast notes are always stairs"}>
+          {!toys && <Field label="The ball’s way" hint={goesUp(look) ? "with every kind of step" : "fast notes are always stairs"}>
             <Segmented<StepsWay> className="w-full [&>button]:h-9" value={solid ? (look.way ?? "mix") : ownWay(look) === "updown" ? "mix" : ownWay(look)} onChange={(way) => put(withWay(asked, way))} options={WAYS} />
             {look.way === "updown" && solid && !goesUp(look) && <p className="mt-1 text-[11px] text-faint">With two balls, the tower, “Almost falls” or your own place the ball only goes down.</p>}
-          </Field>
+          </Field>}
           <Grid label="Steps">
             {STEP_LIST.map((k) => {
               const on = k.id === "calm" || k.id === "tube" ? look.step === "tube" && calmTubes(look) === (k.id === "calm") : look.step === k.id;
@@ -305,48 +310,16 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
               </Grid>
             </div>
           )}
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-muted">Colours of the steps</p>
-            <div className="flex flex-wrap gap-2">
-              {STEP_COLORS.map((c) => {
-                const on = c.colors.join() === look.colors.join();
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    title={c.name}
-                    aria-label={c.name}
-                    aria-pressed={on}
-                    data-steps-colors={c.id}
-                    onClick={() => put({ colors: [...c.colors], ...(look.tile && { tile: null }) })}
-                    className={cn("flex h-11 items-center gap-1 rounded-lg border px-2", on ? "border-accent bg-accent-soft" : "border-line bg-panel-2 hover:border-line-2")}
-                  >
-                    {c.colors.map((x) => (
-                      <i key={x} className="h-5 w-4 rounded" style={{ background: x }} />
-                    ))}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex items-end gap-2">
-              {look.colors.map((c, i) => (
-                <Color key={i} label={`${i + 1}`} value={c} onChange={(v) => set((l) => void ((l.colors[i] = v), l.tile && (l.tile = null)))} />
-              ))}
-              {look.colors.length > 1 && (
-                <IconButton size="lg" label="One colour less" onClick={() => set((l) => void l.colors.pop())}>
-                  <Trash2 size={16} />
-                </IconButton>
-              )}
-              {look.colors.length < 5 && (
-                <IconButton size="lg" label="One colour more" onClick={() => set((l) => void (l.colors.push(["#4dffc3", "#ffd23c", "#ff5c9a", "#7fe3ff"][l.colors.length % 4]), l.tile && (l.tile = null)))}>
-                  <Plus size={16} />
-                </IconButton>
-              )}
-            </div>
-          </div>
-          {slider("How strongly they light up", "glow", 0, 1.5, 0.68)}
-          <Toggle label="Song words on the steps" checked={look.words} onChange={(v) => put({ words: v })} />
-          {look.words && !songLyrics(project)?.lines.length && <p className="-mt-2 text-[11px] text-faint">No words yet: get them in the guided setup (Words) or in Text › Song lyrics.</p>}
+          {!toys && <StepColors look={look} label="Colours of the steps" />}
+          {!toys && slider("How strongly they light up", "glow", 0, 1.5, 0.68)}
+          {toys ? (
+            <p className="text-[11px] text-faint">Who hits the ball, and every colour: in the box above. Song words need steps, so they are not shown with the figures.</p>
+          ) : (
+            <>
+              <Toggle label="Song words on the steps" checked={look.words} onChange={(v) => put({ words: v })} />
+              {look.words && !songLyrics(project)?.lines.length && <p className="-mt-2 text-[11px] text-faint">No words yet: get them in the guided setup (Words) or in Text › Song lyrics.</p>}
+            </>
+          )}
         </div>
       )}
       {tab === "hits" && (

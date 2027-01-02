@@ -402,10 +402,16 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       if (!near) {
         const into = min(x + far - body.left, body.right - x + far, y + far - body.low, body.high - y + far);
         // (Its own ball may come past in front of it, if it must.)
-        if (into > 0) mine == null || more ? (bad += 0.12 + into) : (front += (t > mine ? 6 : 1) * (1 + 6 * into));
+        if (into > 0) {
+          if (mine == null || more) bad += 0.12 + into;
+          else front += (t > mine ? 6 : 1) * (1 + 6 * into);
+        }
       }
       // What it hits doesn't cross in front of it, before or after. (After a few taps, or quickly, it may pass its legs.)
-      if (mine != null && !more && abs(t - mine) > 0.02 && abs(x - q.at[0]) < 0.2 * scale + 0.5 * r && y > q.at[1] - r && y < q.at[1] + 1.55 * scale) (q.hits.length > 1 || w.pts[w.pts.length - 2] - w.pts[2] < TAP + 0.01) && y < q.at[1] + 0.95 * scale ? (front += 12) : (bad += 0.06);
+      if (mine != null && !more && abs(t - mine) > 0.02 && abs(x - q.at[0]) < 0.2 * scale + 0.5 * r && y > q.at[1] - r && y < q.at[1] + 1.55 * scale) {
+        if ((q.hits.length > 1 || w.pts[w.pts.length - 2] - w.pts[2] < TAP + 0.01) && y < q.at[1] + 0.95 * scale) front += 12;
+        else bad += 0.06;
+      }
       const s = q.swing;
       if (x + far < s.left || x - far > s.right || y + far < s.low || y - far > s.high) continue;
       const [px, py, pz] = [((x - q.at[0]) * q.f) / scale, (y - q.at[1]) / scale, -q.at[2] / scale];
