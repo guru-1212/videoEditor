@@ -7,7 +7,7 @@ import { BAND_EDGES, bandShares, encodeBands, HEAVY_RANGES, heavyLevels, heavyOf
 import { ballAt, type Leg, openRails, type Rail, type StepsLayout } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { newPair } from "@/lib/engine/beat-steps-story";
-import { tileGap } from "@/lib/engine/beat-steps-throw";
+import { throwBall, tileGap } from "@/lib/engine/beat-steps-throw";
 import { createProject } from "@/lib/engine/project";
 import type { Asset, BeatMarker, BeatStepsLook, Project, StepHit, StepsHeavy, StepsOn } from "@/lib/engine/types";
 import { analyzeSamples } from "@/lib/local/analyzer";
@@ -386,7 +386,7 @@ describe("Heavy beats: rolling between the steps", () => {
     }
     expect(waits).toBeGreaterThan(9);
     // Two balls: after the long step they meet on, a short gap is jumped. Up & down: a rail without room is, now and then.
-    expect(rolls / waits).toBeGreaterThan(k === "two balls" ? 0.8 : k.startsWith("up") ? 0.95 : 0.999);
+    expect(rolls / waits).toBeGreaterThan(k === "two balls" ? 0.8 : k.startsWith("up") ? 0.97 : 0.999);
   });
 
   it("the last rail before the shape stays whole, though the ball flies back past it into the shape", () => {
@@ -411,6 +411,25 @@ describe("Heavy beats: rolling between the steps", () => {
       parts({ ...old, ending: "star" });
       expect(parts({ ...old })).toBe(before);
     }
+  });
+
+  it("up & down: finding a way is not much more work than for the other choices, and grows only with the length", () => {
+    // (Counted, not timed: how often it asks for a step's shape.)
+    const work = (len: number, seed: number, ride?: number) => {
+      let asked = 0;
+      const gaps = [0.25, 0.5, 1, 0.5, 0.75, 1.5, 0.5, 0.25, 0.75, 1, 1];
+      const at: number[] = [];
+      for (let t = 0.5, i = seed; t < len; t += gaps[i++ % gaps.length]) at.push(t);
+      throwBall({ at, seed, half: 2.64, r: 0.289, solid: () => (asked++, { h: 0.13 }), come: [], leave: () => ({ vx: 1, vy: 4 }), ...(ride && { ride }) });
+      return asked;
+    };
+    const all = (len: number, ride?: number) => [1, 2, 3, 4, 5, 6].map((seed) => work(len, seed, ride));
+    const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
+    const [half, whole, other] = [all(30, ROLL), all(60, ROLL), all(60)];
+    expect(sum(whole) / sum(other)).toBeLessThan(3);
+    expect(sum(whole) / sum(half)).toBeLessThan(3);
+    // No song is much harder than the others either.
+    expect(Math.max(...whole)).toBeLessThan(sum(whole) / 2);
   });
 
   it("every stretch of the way is looked at once, however many rails there are", () => {
