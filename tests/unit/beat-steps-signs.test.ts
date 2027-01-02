@@ -156,14 +156,16 @@ describe("A name on the wall: always readable", () => {
     });
   });
   it("the user's title is never over it", () => {
-    for (let i = 0; i < 12; i++) {
-      const look = { ...withPreset(newSteps().look, STEP_LOOKS[i].id), sign: { ...newSign("@your_name"), where: "start" as const } };
+    // (Twelve looks with steps, and the figures.)
+    const ids = [...STEP_LOOKS.filter((l) => l.id !== "toys").slice(0, 12).map((l) => l.id), "toys"];
+    for (const [i, id] of ids.entries()) {
+      const look = { ...withPreset(newSteps().look, id), sign: { ...newSign("@your_name"), where: "start" as const } };
       const clips = sampleClips(look, song(i, 15, 0.6), 15, "t");
       const title = { ...clips[0], id: "title", type: "text" as const, fx: undefined, text: { content: "My title", size: 0.06 }, transform: { ...clips[0].transform, x: 0, y: -0.36 } } as unknown as (typeof clips)[number];
       const plain = stepsScene(clips[0], clips, 9 / 16).layout;
       const l = stepsScene(clips[0], [...clips, title], 9 / 16).layout;
       const top = (q: StepsLayout) => q.signs![0] && inPicture(seenAt(q, look, q.start, 9 / 16).seen, 9 / 16, 0, q.signs![0].y + q.signs![0].h / 2, WALL3)[1];
-      if (l.signs![0]) expect(top(l), STEP_LOOKS[i].id).toBeGreaterThan(0.17);
+      if (l.signs![0]) expect(top(l), id).toBeGreaterThan(0.17);
       if (l.signs![0] && plain.signs![0]) expect(top(l)).toBeGreaterThanOrEqual(top(plain)! - 0.01);
     }
   });

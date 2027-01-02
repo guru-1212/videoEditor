@@ -197,12 +197,15 @@ describe("A name on the wall and the user's own mark", () => {
 
 describe("3D objects on the wall", () => {
   it("come back after a look with the smooth wall, unless they were switched off", () => {
-    const smooth = STEP_LOOKS.find((l) => l.look.wall === "smooth")!.id;
-    const other = STEP_LOOKS.find((l) => l.look.wall !== "smooth" && l.look.wall !== "sky")!.id;
+    const steps = STEP_LOOKS.filter((l) => l.id !== "toys");
+    const smooth = steps.find((l) => l.look.wall === "smooth")!.id;
+    const other = steps.find((l) => l.look.wall !== "smooth" && l.look.wall !== "sky")!.id;
     const look: BeatStepsLook = { ...newSteps().look, style: "3d", art: { ...newArt("objects"), objects: ["crown"] } };
-    const there = withPreset(look, smooth);
-    expect(there.art).toMatchObject({ on: false, set: "objects" });
-    expect(withPreset(there, other).art).toMatchObject({ on: true, set: "objects", objects: ["crown"] });
+    for (const id of [smooth, "toys"]) {
+      const there = withPreset(look, id);
+      expect(there.art, id).toMatchObject({ on: false, set: "objects" });
+      expect(withPreset(there, other).art, id).toMatchObject({ on: true, set: "objects", objects: ["crown"] });
+    }
     const off = { ...look, wall: "plain" as const, ...bare(look) };
     const quiet = STEP_LOOKS.find((l) => l.look.wall !== "smooth" && !l.look.art)!.id;
     expect(withPreset(off, quiet).art).toMatchObject({ on: false });

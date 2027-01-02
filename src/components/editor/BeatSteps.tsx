@@ -79,7 +79,7 @@ function useShot(shot: Shot | null): string | undefined {
   return key ? pictures.get(key) : undefined;
 }
 
-export function Tile({ id, name, solid, logo, on, onClick, multi, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; children?: React.ReactNode }) {
+export function Tile({ id, name, solid, logo, on, onClick, multi, small, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; /** Four beside each other: more room for the name. */ small?: boolean; children?: React.ReactNode }) {
   // The user's own logo is always drawn here.
   const own = !solid || (id === "end-logo" && !!logo);
   const drawn = useShot(own ? shotOf("glow", id, logo) : null);
@@ -99,7 +99,7 @@ export function Tile({ id, name, solid, logo, on, onClick, multi, children }: { 
         {children}
         {on && <span className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full bg-accent text-[11px] font-bold text-white">✓</span>}
       </span>
-      <span className={cn("block truncate px-2 py-1.5 text-center text-[11px] font-medium leading-tight", on ? "text-fg" : "text-muted")}>{name}</span>
+      <span className={cn("block truncate py-1.5 text-center text-[11px] font-medium leading-tight", small ? "px-0.5" : "px-2", on ? "text-fg" : "text-muted")}>{name}</span>
     </button>
   );
 }

@@ -17,6 +17,7 @@ const FIRST = 8;
 const ALL: readonly FigureInfo[] = [...FIGURES, MIXED_FIGURES];
 const HATS: Record<string, string> = { cap: "Cap", helmet: "Helmet", bare: "No hat", curl: "Curl", beard: "Beard", young: "No beard" };
 const named = (v: string) => HATS[v] ?? v[0].toUpperCase() + v.slice(1);
+const headed = (list: readonly string[]) => (list.includes("beard") ? "On the face" : "On the head");
 
 const Four = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div role="group" aria-label={label} className="grid grid-cols-4 gap-2">
@@ -84,7 +85,7 @@ function SlotRow({ id, slot, look }: { id: string; slot: Slot; look: BeatStepsLo
           </button>
         )}
         {slot.mixed?.map((c) => (
-          <button key={c} type="button" aria-label={`${slot.name} ${c}`} aria-pressed={now === c} data-toy-color={c} onClick={() => put(withWear(look, { [id]: c }))} className={cn("h-9 w-7 rounded-md border-2", now === c ? "border-accent" : "border-transparent")} style={{ background: c }} />
+          <button key={c} type="button" aria-label={`${slot.name} ${c}`} aria-pressed={now === c} data-toy-color={c} onClick={() => put(withWear(look, { [id]: c }))} className={cn("h-9 w-9 rounded-md border-2", now === c ? "border-accent" : "border-transparent")} style={{ background: c }} />
         ))}
         <label className={cn("relative grid h-9 w-9 cursor-pointer place-items-center overflow-hidden rounded-md border-2 bg-panel-2 text-muted", own ? "border-accent" : "border-line")} style={own ? { background: now } : undefined} title="Another colour">
           {!own && <Plus size={14} />}
@@ -116,7 +117,7 @@ export function StepsToys({ look }: { look: BeatStepsLook }) {
       <p className="text-xs font-medium text-muted">Who hits the ball</p>
       <Four label="Figure">
         {ALL.slice(0, open ? ALL.length : FIRST).map((f) => (
-          <Tile key={f.id} id={`figure-${f.id}`} name={f.name} on={f === figure} solid onClick={() => f !== figure && put(withFigure(look, f.id))} />
+          <Tile key={f.id} id={`figure-${f.id}`} name={f.short ?? f.name} small on={f === figure} solid onClick={() => f !== figure && put(withFigure(look, f.id))} />
         ))}
       </Four>
       {!open && (
@@ -129,7 +130,7 @@ export function StepsToys({ look }: { look: BeatStepsLook }) {
           <p className="text-xs font-medium text-muted">Ready colours</p>
           <Four label="Ready colours">
             {figure.sets.map((s, n) => (
-              <Tile key={s.name} id={wearShot(figure.id, n)} name={s.name} on={n === now} solid onClick={() => n !== now && put(withSet(look, s))} />
+              <Tile key={s.name} id={wearShot(figure.id, n)} name={s.name} small on={n === now} solid onClick={() => n !== now && put(withSet(look, s))} />
             ))}
           </Four>
         </>
@@ -140,12 +141,15 @@ export function StepsToys({ look }: { look: BeatStepsLook }) {
       {more && (
         <div className="space-y-3">
           {figure.variants && (
-            <Segmented<string>
-              className="w-full [&>button]:h-9"
-              value={wear.variant ?? "mixed"}
-              onChange={(v) => put(withWear(look, { variant: v === "mixed" ? undefined : v }))}
-              options={[{ value: "mixed", label: "Mixed" }, ...figure.variants.map((v) => ({ value: v, label: named(v) }))]}
-            />
+            <div className="space-y-1.5" role="group" aria-label={headed(figure.variants)} data-toy-variant>
+              <p className="text-xs text-muted">{headed(figure.variants)}</p>
+              <Segmented<string>
+                className="w-full [&>button]:h-9"
+                value={wear.variant ?? "mixed"}
+                onChange={(v) => put(withWear(look, { variant: v === "mixed" ? undefined : v }))}
+                options={[{ value: "mixed", label: "Mixed" }, ...figure.variants.map((v) => ({ value: v, label: named(v) }))]}
+              />
+            </div>
           )}
           {figure.kinds && <p className="text-[11px] text-faint">Each figure keeps the colours you gave it. Pick it alone to change them.</p>}
           {slotsOf(figure, wear).map(([id, slot]) => (

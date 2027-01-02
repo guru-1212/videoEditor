@@ -21,6 +21,8 @@ export type Choice = Readonly<Record<string, string | undefined>>;
 export interface FigureInfo {
   id: string;
   name: string;
+  /** Its name where there is little room. */
+  short?: string;
   slots: Slots;
   /** For example two kinds of hat; `choice.variant` may name one of them, otherwise they are mixed. */
   variants?: readonly string[];
@@ -47,6 +49,7 @@ export const FIGURES: readonly FigureInfo[] = [
   {
     id: "wooden",
     name: "Wooden toy",
+    short: "Wood toy",
     slots: {
       shirt: { name: "Shirt", value: "mixed", mixed: ["#447f9c", "#b0596a", "#8a7fb8", "#cf9a48", "#6f9468"] },
       trousers: { name: "Trousers and pads", value: "#ece2cd", mixed: ["#ece2cd", "#dfe4e6", "#e6d3b4"] },
@@ -176,7 +179,7 @@ export const FIGURES: readonly FigureInfo[] = [
       { name: "Sunny", wear: { shirt: "#d0a04a", dark: "#4a3a36" } },
       { name: "Green", wear: { shirt: "#6a9468", dark: "#36423a" } },
       { name: "Violet", wear: { shirt: "#8a74b0", dark: "#3a3450" } },
-      { name: "Red panda", wear: { fur: "#e8b088", dark: "#6a3424", shirt: "#5b86a0", gloves: "#f4e4d0" } },
+      { name: "Red fur", wear: { fur: "#e8b088", dark: "#6a3424", shirt: "#5b86a0", gloves: "#f4e4d0" } },
       { name: "Mint", wear: { shirt: "#7fb8a4", dark: "#3c4a4a" } },
     ],
   },
@@ -281,8 +284,8 @@ export const FIGURES: readonly FigureInfo[] = [
     variants: ["beard", "young"],
     sets: [
       { name: "Mixed", wear: {} },
-      { name: "Royal red", wear: { robe: "#a04050", gold: "#e3b252", hair: "#efe9df" } },
-      { name: "Royal blue", wear: { robe: "#4a609c", gold: "#e3b252", hair: "#7a5238" } },
+      { name: "Red", wear: { robe: "#a04050", gold: "#e3b252", hair: "#efe9df" } },
+      { name: "Blue", wear: { robe: "#4a609c", gold: "#e3b252", hair: "#7a5238" } },
       { name: "Violet", wear: { robe: "#7a5498", gold: "#d2d5dc", hair: "#efe9df" } },
       { name: "Emerald", wear: { robe: "#3f8068", gold: "#e3b252", hair: "#4a3630" } },
       { name: "Copper", wear: { robe: "#b5794a", gold: "#d99a72", hair: "#c98d50", tunic: "#c9d2dc" } },
