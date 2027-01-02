@@ -167,7 +167,8 @@ export function onlookers(l: StepsLayout, look: BeatStepsLook, ratio: number, se
   }
 
   // Each is glad once, at a loud beat it sees well, when there is room over it.
-  return out.map((q, n) => {
+  // (From the top down: those beside each other have different colours then.)
+  return out.sort((a, b) => b.at[1] - a.at[1]).map((q, n) => {
     const swing = at(hop, q.at[0], q.at[1], q.f, q.scale);
     const body = { ...q.body, high: q.body.high + 0.3 * q.scale };
     if (!free(swing) || !free(body) || names.some((b) => apart(b, swing) < 0) || [...toys.list, ...out].some((b) => b !== q && (apart(swing, b.body) < 0.05 || apart(body, b.swing) < 0.02))) return q;
