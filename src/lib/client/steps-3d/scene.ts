@@ -8,7 +8,7 @@ import { ADDS, Ball } from "./ball";
 import { WallArt } from "./art";
 import { warmUp, WallThings } from "./names/things";
 import { bandDecor } from "./decor";
-import { making } from "./making";
+import { making, tellMade } from "./making";
 import { Story } from "./story";
 import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
@@ -64,6 +64,7 @@ export class Scene3D implements Steps3D {
       this.warm.clear();
       this.pmrem = new T.PMREMGenerator(this.gl);
       this.lost = false;
+      tellMade();
     });
     this.gl.toneMapping = T.ACESFilmicToneMapping;
     this.gl.shadowMap.enabled = true;

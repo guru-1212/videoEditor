@@ -56,7 +56,9 @@ export function outToTheSide(from: number, to: number, x: number, y: number, sid
 
 /** The end with nothing but the name: the ball hops away, and the name lights up on the last beats. */
 export function aloneAtEnd(o: { from: number; end: number; off: { x: number; y: number }; out: number; view: number; side: 1 | -1; beats: { at: number; p: number }[]; room?: (leg: Leg) => number }): { legs: Leg[]; ending: Ending } {
-  const { from, end, off, out } = o;
+  const { from, end, off } = o;
+  // (So far that its shadow is gone too.)
+  const out = o.out + 1.4;
   const time = end - from;
   const gone = from + Math.min(0.75, time * 0.5);
   let leg = outToTheSide(from, gone, off.x, off.y, o.side, out, 0.8);
