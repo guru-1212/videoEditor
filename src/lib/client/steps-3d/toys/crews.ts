@@ -104,6 +104,8 @@ export class Crews {
       this.warming.add(key);
       const i = this.wanted.indexOf(key);
       crew.ready(this.wanted.length > 1 ? toys.list.filter((q) => q.n % this.wanted.length === i) : toys.list, toys.t);
+      // (In the scene for its lights, but not drawn yet: that would wait for the shaders.)
+      crew.root.visible = false;
       this.root.add(crew.root);
       void (this.warm?.(crew.root) ?? Promise.resolve())
         .catch(() => {})
