@@ -8,7 +8,7 @@ import { SIGN_STYLES } from "@/lib/engine/beat-steps-sign-styles";
 import { newSign } from "@/lib/engine/beat-steps-signs";
 import { GLOW_LOOKS, newSteps, STEP_COLORS, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
-import { FIGURES, figureOf, newToys } from "@/lib/engine/beat-steps-figures";
+import { FIGURES, figureOf, MIXED_FIGURES, newToys } from "@/lib/engine/beat-steps-figures";
 import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
 import type { BeatStepsLook, StepsArtSet, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsSignStyle, StepsWall } from "@/lib/engine/types";
@@ -172,7 +172,7 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
       }
       return make({ step: what as StepsKind, hits: ["light"], words: what === "glass" && !solid, ...(solid && (what === "neon" || what === "laser" || what === "disc") && { bright: 0.35 }), ...(solid && { trail: 0.4, ballGlow: 0.5, ...(what === "tile" ? { way: "updown", camera: "high", rail: "curve" } : what === "plate" ? { camera: "deep", rail: "curve", wall: "smooth", bright: 0.3, ballGlow: 0.28 } : what === "tube" ? { camera: "wide", rail: "pins", bright: 0.36 } : what !== "band" && { camera: "close" }) }) }, HIT + (solid ? 0.42 : 0.12), solid ? 0.94 : 0.94, solid ? 0.47 : 0.4, solid ? 1 : undefined);
     case "figure":
-      return { ...make({ ...TOYS, toys: newToys(what) }, HIT, 1, 0.5), toys: 1 };
+      return { ...make({ ...TOYS, toys: newToys(what) }, HIT, 1, 0.5), toys: what === MIXED_FIGURES.id ? 3 : 1 };
     case "wear": {
       const [figure, n] = [figureOf(what.slice(0, what.lastIndexOf("-"))), Number(what.slice(what.lastIndexOf("-") + 1))];
       const wear = Object.fromEntries(Object.entries(figure.sets[n]?.wear ?? {}).filter((x): x is [string, string] => x[1] != null));
@@ -220,7 +220,7 @@ export const TILES: string[] = [
   ...STEP_LOOKS.map((l) => `look-${l.id}`),
   ...BALLS.map((b) => `ball-${b.id}`),
   ...STEP_LIST.map((b) => `step-${b.id}`),
-  ...FIGURES.flatMap((f) => [`figure-${f.id}`, ...f.sets.map((_, n) => wearShot(f.id, n))]),
+  `figure-${MIXED_FIGURES.id}`, ...FIGURES.flatMap((f) => [`figure-${f.id}`, ...f.sets.map((_, n) => wearShot(f.id, n))]),
   ...HITS.map((b) => `hit-${b.id}`),
   ...WALLS.map((b) => `wall-${b.id}`),
   ...RAILS.map((b) => `rail-${b.id}`),

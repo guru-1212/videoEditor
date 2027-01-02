@@ -26,7 +26,7 @@ export function load3D(): Promise<boolean> {
 
 /** The figures that hit the ball: for the export they must be there before the first picture. */
 export async function loadToys(clips: readonly Clip[]): Promise<void> {
-  const ids = new Set(clips.flatMap((c) => (c.fx?.steps && toysOf(c.fx.steps)?.figure.id) || []));
+  const ids = new Set(clips.flatMap((c) => (c.fx?.steps && toysOf(c.fx.steps)?.kinds.map((k) => k.figure)) || []));
   if (!ids.size) return;
   const { loadFigure } = await import("./toys/figures");
   await Promise.all([...ids].map(loadFigure));

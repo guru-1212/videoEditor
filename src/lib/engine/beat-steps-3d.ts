@@ -88,9 +88,8 @@ export interface Toy3 {
   ball: { x: number; y: number } | null;
 }
 export interface Toys3 {
-  /** Which figure (see beat-steps-figures.ts), and the user's colours for it. */
-  figure: string;
-  wear: Readonly<Record<string, string | undefined>>;
+  /** Which figure (see beat-steps-figures.ts), and the user's colours for it. More than one take turns (by Toy3.n). */
+  kinds: { figure: string; wear: Readonly<Record<string, string | undefined>> }[];
   list: Toy3[];
   /** The reel's second they are seen at. */
   t: number;

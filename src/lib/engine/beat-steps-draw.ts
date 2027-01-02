@@ -828,7 +828,7 @@ function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, band: Band | un
     for (const k of toy.own) if ((l.steps[k]?.at ?? Infinity) <= t) i = k;
     list.push({ toy, n, c: colors[((toy.own.length ? l.steps[i]?.color : null) ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball });
   });
-  return { figure: crew.figure.id, wear: crew.wear, list, t };
+  return { kinds: crew.kinds, list, t };
 }
 
 /** Everything the 3D scene shows at this moment. */

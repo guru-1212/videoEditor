@@ -30,6 +30,8 @@ export interface FigureInfo {
   halo?: { slot: string; y: number; power: number };
   /** The box of head, body and stand, if it is larger than usual (metres of the figure): to each side, and up. */
   room?: { side: number; high: number };
+  /** These figures take turns in one reel, each in its own colours. */
+  kinds?: readonly string[];
   /** Ready colours that go together. */
   sets: readonly { name: string; wear: Choice }[];
 }
@@ -313,7 +315,10 @@ export const FIGURES: readonly FigureInfo[] = [
   },
 ];
 
-const byId = new Map(FIGURES.map((f) => [f.id, f]));
+/** Some of them in one reel. (Not all: each has to be built.) */
+export const MIXED_FIGURES: FigureInfo = { id: "mixed", name: "Mixed", slots: {}, kinds: ["wooden", "bee", "robot", "panda"], room: FIGURES.find((f) => f.id === "bee")!.room, sets: [{ name: "Mixed", wear: {} }] };
+
+const byId = new Map([...FIGURES, MIXED_FIGURES].map((f) => [f.id, f]));
 /** One that isn't known here (from a newer version) becomes the first one. */
 export const figureOf = (id: string | null | undefined): FigureInfo => byId.get(id ?? "") ?? FIGURES[0];
 
@@ -344,9 +349,10 @@ export function drawnLook(look: BeatStepsLook): BeatStepsLook {
   if (!p) plain.set(look, (p = { ...look, step: "wood" }));
   return p;
 }
-/** The figure of a reel in which figures hit the ball, and its colours. Null = other steps. */
-export const toysOf = (look: BeatStepsLook): { figure: FigureInfo; wear: Choice } | null => {
+/** The figure of a reel in which figures hit the ball, and the kinds that take turns, with their colours. Null = other steps. */
+export const toysOf = (look: BeatStepsLook): { figure: FigureInfo; kinds: { figure: string; wear: Choice }[] } | null => {
   if (look.step !== "toy" || !roomForToys(look)) return null;
   const figure = figureOf(look.toys?.figure);
-  return { figure, wear: wearOf(look.toys, figure) };
+  const wear = wearOf(look.toys, figure);
+  return { figure, kinds: figure.kinds?.map((id) => ({ figure: id, wear: { ...wearOf(look.toys, figureOf(id)), ...wear } })) ?? [{ figure: figure.id, wear }] };
 };

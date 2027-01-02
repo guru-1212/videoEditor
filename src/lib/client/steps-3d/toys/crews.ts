@@ -12,8 +12,6 @@ import { placeBetween, wanted } from "@/lib/engine/beat-steps-toys";
 import { characterOf, loadFigure } from "./figures";
 import { crewWork, type ToyCrew } from "./toy";
 
-/** So many kinds are kept: the one that is shown, and the one before it. */
-const KEPT = 2;
 /** Seen from further away the figures have fewer corners: nobody can tell, and there are many more of them. */
 const FEWER = 0.72;
 const keyOf = (figure: string, zoom: number) => `${figure}|${zoom < 0.75 ? FEWER : 1}`;
@@ -25,11 +23,13 @@ export class Crews {
   private crews = new Map<string, ToyCrew>();
   private maker = new Maker(() => this.tell());
   /** Made, and now being given to the graphics chip. */
-  private warming = "";
-  private wanted = "";
+  private warming = new Set<string>();
+  /** What is asked for now: one kind, or those that take turns. */
+  private wanted: string[] = [];
   /** Looks for the places of the figures, as little by little as they are built. */
   private places = new Maker(() => this.tell());
-  private last = "";
+  /** What is shown: the ones before stay until all the new ones are there. */
+  private last: string[] = [];
 
   constructor() {
     placeBetween((key, search) => {
@@ -45,51 +45,55 @@ export class Crews {
       this.places.picture();
     }
     for (const c of this.crews.values()) c.root.visible = false;
-    if (!f.toys) return this.want("");
-    const key = keyOf(f.toys.figure, f.zoom);
-    this.want(key);
-    let crew = this.crews.get(key);
-    if (!crew && live) {
-      this.begin(f.toys, key);
-      crew = this.crews.get(this.last);
-    } else if (!crew) {
-      const who = characterOf(f.toys.figure);
+    if (!f.toys) return this.want([]);
+    const { kinds, list, t } = f.toys;
+    const keys = kinds.map((k) => keyOf(k.figure, f.zoom));
+    this.want(keys);
+    keys.forEach((key, i) => {
+      if (this.crews.has(key)) return;
+      if (live) return this.begin(kinds[i].figure, f.toys!, key);
+      const who = characterOf(kinds[i].figure);
       if (!who) throw new Error("The figures could not be loaded. Check the connection and export again.");
-      crew = finish(crewWork(who, Number(key.split("|")[1])));
-      this.keep(key, crew);
+      this.keep(key, finish(crewWork(who, Number(key.split("|")[1]))));
+    });
+    // (One that can't be had is left out.)
+    const here = keys.filter((key) => this.crews.has(key));
+    const now = here.length > 0 && keys.every((key) => this.crews.has(key) || this.given(key));
+    if (now && here.join() !== this.last.join()) {
+      this.last = here;
+      this.clear();
     }
-    if (!crew) return;
-    if (this.crews.has(key)) this.last = key;
-    // (The colours are this figure's own: another one shows its usual ones for that moment.)
     const c = f.colors[0];
-    crew.set(f.toys.list, f.toys.t, { choice: this.last === key ? f.toys.wear : {}, theme: c && `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` });
+    const theme = c && `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+    // (The colours are this figure's own: another one shows its usual ones for that moment.)
+    this.last.forEach((key, i) => this.crews.get(key)?.set(this.last.length > 1 ? list.filter((q) => q.n % this.last.length === i) : list, t, { choice: now ? kinds[keys.indexOf(key)].wear : {}, theme }));
   }
 
   /** Another reel was opened: nothing of the last one is shown in it. */
   forget() {
-    this.last = "";
+    this.last = [];
     this.maker.failed.clear();
-    this.want("");
+    this.want([]);
   }
 
-  private want(key: string) {
-    if (this.wanted === key) return;
-    this.wanted = key;
-    this.maker.drop((k) => k !== key);
+  private want(keys: string[]) {
+    if (this.wanted.join() === keys.join()) return;
+    this.wanted = keys;
+    this.maker.drop((k) => !keys.includes(k));
     this.tell();
   }
   private given = (key: string) => this.maker.failed.has(key);
   private tell() {
-    const name = this.places.any || (!!this.wanted && !this.crews.has(this.wanted) && !this.given(this.wanted));
-    setMaking({ name, any: name || this.maker.any || !!this.warming }, "toys");
+    const name = this.places.any || this.wanted.some((k) => !this.crews.has(k) && !this.given(k));
+    setMaking({ name, any: name || this.maker.any || this.warming.size > 0 }, "toys");
   }
 
-  private begin(toys: Toys3, key: string) {
-    if (this.maker.has(key) || this.warming === key || this.given(key)) return;
-    const who = characterOf(toys.figure);
+  private begin(figure: string, toys: Toys3, key: string) {
+    if (this.maker.has(key) || this.warming.has(key) || this.given(key)) return;
+    const who = characterOf(figure);
     if (!who) {
-      void loadFigure(toys.figure).then(tellMade, (e) => {
-        console.warn("this figure could not be loaded", toys.figure, e);
+      void loadFigure(figure).then(tellMade, (e) => {
+        console.warn("this figure could not be loaded", figure, e);
         this.maker.failed.add(key);
         this.tell();
       });
@@ -97,15 +101,16 @@ export class Crews {
     }
     this.maker.add(key, 0, crewWork(who, Number(key.split("|")[1])), (crew) => {
       // (Seen only when its shaders are ready too; until then the one before it stays.)
-      this.warming = key;
-      crew.ready(toys.list, toys.t);
+      this.warming.add(key);
+      const i = this.wanted.indexOf(key);
+      crew.ready(this.wanted.length > 1 ? toys.list.filter((q) => q.n % this.wanted.length === i) : toys.list, toys.t);
       this.root.add(crew.root);
       void (this.warm?.(crew.root) ?? Promise.resolve())
         .catch(() => {})
         .then(() => {
-          this.warming = "";
+          this.warming.delete(key);
           this.root.remove(crew.root);
-          if (this.wanted === key && !this.crews.has(key)) this.keep(key, crew);
+          if (this.wanted.includes(key) && !this.crews.has(key)) this.keep(key, crew);
           else crew.dispose();
           this.tell();
           tellMade();
@@ -116,9 +121,13 @@ export class Crews {
   private keep(key: string, crew: ToyCrew) {
     this.crews.set(key, crew);
     this.root.add(crew.root);
-    for (const [k, c] of this.crews) {
-      if (this.crews.size <= KEPT) return;
-      if (k === key || k === this.last) continue;
+    crew.root.visible = false;
+    this.clear();
+  }
+  /** Those that are neither shown nor asked for go, but for the last one: the user may go back to it. */
+  private clear() {
+    const old = [...this.crews].filter(([k]) => !this.wanted.includes(k) && !this.last.includes(k));
+    for (const [k, c] of old.slice(0, -1)) {
       this.root.remove(c.root);
       c.dispose();
       this.crews.delete(k);
@@ -131,7 +140,8 @@ export class Crews {
     placeBetween(null);
     for (const c of this.crews.values()) c.dispose();
     this.crews.clear();
-    this.last = this.wanted = this.warming = "";
+    this.last = this.wanted = [];
+    this.warming.clear();
     setMaking({ name: false, any: false }, "toys");
   }
 }
