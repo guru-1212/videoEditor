@@ -719,13 +719,32 @@ const SOFT: Record<BeatStepsLook["ball"], number> = { swirl: 0.1, lightning: 0.1
 /** The ball bursts at the drop and is back after this many seconds. */
 const REBORN = 0.42;
 
+/** The last one with figures that was shown of each reel. */
+const shown = new Map<string, StepsScene>();
+/** While the figures of a live picture are still being placed the ones before stay, or there is only the wall. */
+function sceneNow(clip: Clip, clips: Clip[], ratio: number, live: boolean): StepsScene {
+  const id = clip.gen?.seed ?? clip.id;
+  const scene = stepsScene(clip, clips, ratio, live);
+  if (scene) {
+    if (live && scene.layout.toys) {
+      if (shown.size > 3) shown.delete(shown.keys().next().value!);
+      shown.set(id, scene);
+    }
+    return scene;
+  }
+  const last = shown.get(id);
+  if (last && Math.abs(last.layout.end - clip.start - clip.duration) < 30) return last;
+  const steps = clip.fx!.steps!;
+  return stepsScene({ ...clip, fx: { ...clip.fx!, steps: { ...steps, sign: null, art: null, song: { ...steps.song, hits: [], drop: null } } } }, clips, ratio);
+}
+
 export function renderSteps(target: Surface, clip: Clip, t: number, env: RenderEnv, clips: Clip[]) {
   if (!clip.fx?.steps) return;
   const look = drawnLook(clip.fx.steps);
   const on = clamp((clip.fx.opacity ?? 1) * lightEnvelope(clip, t - clip.start), 0, 1);
   if (on <= 0.003) return;
   const { ctx, width: W, height: H } = target;
-  const scene = stepsScene(clip, clips, W / H);
+  const scene = sceneNow(clip, clips, W / H, env.quality !== "export");
   if (on < 0.997) {
     // Fading in or out: over what was there before.
     const layer = env.pool.acquire();
@@ -802,7 +821,7 @@ function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, band: Band | un
   l.toys!.list.forEach((toy, n) => {
     if (band ? !inBand(band, toy.body.low, toy.swing.high) : Math.abs(toy.at[1] + 0.8 * toy.scale - cam.y) > cam.view * 0.8) return;
     // When the shape at the end comes together they go, the last one after its swing.
-    const size = e ? smooth(1 - (t - e.from - (toy.hits.some((h) => h.t > e.from - 0.3) ? 0.14 : 0)) / 0.3) : 1;
+    const size = e ? smooth(1 - (t - e.from - (toy.hits.some((h) => h.t > e.from - 0.3) ? 0.16 : 0.04)) / 0.4) : 1;
     if (size < 0.02) return;
     let i = toy.own[0];
     for (const k of toy.own) if ((l.steps[k]?.at ?? Infinity) <= t) i = k;
@@ -837,7 +856,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   // (Out of the compact steps of "up and down" the pieces start just as small.)
   const piece = look.step === "toy" ? "wood" : look.step === "band" || look.step === "guitar" ? "drum" : boardOf(look.step);
   const first = goesUp(look) ? { h: piece === "drum" || piece === "crystal" ? 0.21 : TILE_H, d: 0.68 } : undefined;
-  if (e) endingBlocks(e, colors, t, 1, seed, first).forEach((b, n) => blocks.push({ kind: piece, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: 1, arms: false, words: false, small: b.d < 0.7, n }));
+  if (e) endingBlocks(e, colors, t, 1, seed, first).forEach((b, n) => blocks.push({ kind: piece, x: b.x, y: b.y, z: 0, len: b.len, h: b.h, d: b.d, tilt: 0, c: b.c, lit: b.lit * (0.55 + 0.45 * strength), size: l.toys ? smooth((t - e.pieces[n].go) / 0.24) : 1, arms: false, words: false, small: b.d < 0.7, n }));
 
   const rails: Rail3[] = [];
   const fade = e ? 1 - smooth((t - e.from) / 0.5) : 1;

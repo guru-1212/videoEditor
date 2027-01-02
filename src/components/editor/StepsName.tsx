@@ -11,6 +11,7 @@ import { SIGN_STYLES, signStyle } from "@/lib/engine/beat-steps-sign-styles";
 import { newSign, SIGN_MAX, signWhy } from "@/lib/engine/beat-steps-signs";
 import { previewSteps } from "@/lib/engine/beat-steps";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
+import { onMade } from "@/lib/client/steps-3d/making";
 import { signNote } from "@/lib/engine/beat-steps-sign-reel";
 import { ASPECT_RATIOS, type BeatStepsLook, type StepsSign } from "@/lib/engine/types";
 import { Button, cn, Field, Segmented, TextInput, Toggle } from "@/components/ui";
@@ -84,6 +85,9 @@ function useNote(on: boolean): string | null {
   const wizard = useEditor((s) => s.wizardOpen);
   const assets = useEditor((s) => s.assets);
   const [note, setNote] = useState<string | null>(null);
+  // (The places of figures are looked for little by little: then it is looked up once more.)
+  const [made, setMade] = useState(0);
+  useEffect(() => (on ? onMade(() => setMade((n) => n + 1)) : undefined), [on]);
   useEffect(() => {
     if (!on || !project) return;
     const wait = setTimeout(() => {
@@ -91,10 +95,11 @@ function useNote(on: boolean): string | null {
       const clips = wizard ? previewSteps(project, assets) : project.clips;
       const ball = clips.find((c) => c.fx?.kind === "beatSteps" && c.fx.steps);
       const { w, h } = ASPECT_RATIOS[project.settings.aspectRatio];
-      setNote(ball ? signNote(ball.fx!.steps!, stepsScene(ball, clips, w / h).layout) : null);
+      const scene = ball && stepsScene(ball, clips, w / h, true);
+      if (scene || !ball) setNote(scene ? signNote(ball.fx!.steps!, scene.layout) : null);
     }, PAUSE);
     return () => clearTimeout(wait);
-  }, [on, project, wizard, assets]);
+  }, [on, project, wizard, assets, made]);
   return on ? note : null;
 }
 

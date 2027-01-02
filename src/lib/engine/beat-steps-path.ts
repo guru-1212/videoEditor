@@ -249,6 +249,8 @@ export interface LayoutInput {
   /** Another way up and down, when the first one has no room for its rails. And the size the ball had there. */
   other?: boolean;
   size?: number;
+  /** The live picture doesn't wait for figures that are still being placed (see placeToys). */
+  live?: boolean;
 }
 
 /** How far it is on the held step from the landing to the edge. */
@@ -583,7 +585,7 @@ function layOut(input: LayoutInput): Laid {
       come: [...legs],
       ...(input.roll && { ride: input.roll, jump: jumps }),
       leave: (x, y, r) => (withEnd ? (shape.length ? intoShape({ x, y }, end0, TOY_TILE.h, r).legs[0] : aloneAtEnd({ from: end0, end, off: { x, y }, out: input.sign!.out, view, side: x > 0 ? 1 : -1, beats: [] }).legs[0]) : { from: end, to: end + 1, x0: x, y0: y, x1: x * 0.3, y1: y - 2, peak: 0.8 }),
-    });
+    }, input.live);
     r = toys.r;
     legs.push(...toys.legs);
     rails.push(...toys.rails.map((x) => ({ ...x })));
@@ -780,7 +782,10 @@ function layOut(input: LayoutInput): Laid {
     const n = shape.length;
     const pieces = shape.map((p, i) => {
       // Every piece comes out of one of the steps the ball was on.
-      const s = steps[Math.min(steps.length - 1, Math.floor((i / n) * steps.length))];
+      const own = steps[Math.min(steps.length - 1, Math.floor((i / n) * steps.length))];
+      // (Or it grows out of the place of a figure that goes.)
+      const stood = toys && own.toy != null ? toys.toys[own.toy] : null;
+      const s = stood ? { ...own, x: stood.at[0], y: stood.at[1] + 0.3 * toys!.scale, len: 0.7 * toys!.scale } : own;
       const slots = Math.max(1, Math.round(n / steps.length));
       const nearY = Math.min(s.y, under0 + (view * 0.75) / Math.min(1, zoomOf(look)) + rnd(seed, 21, i) * 1.5);
       return { ...p, y: p.y + cy, sx: s.x + ((i % slots) - (slots - 1) / 2) * (s.len / slots), sy: nearY, slen: Math.max(p.len, s.len / slots), color: s.color, go: from + (done - from) * (0.05 + 0.45 * (i / n)) };
@@ -880,13 +885,15 @@ function layOut(input: LayoutInput): Laid {
   if (thrown || toys) cam = soften(cam.map((y, i) => clamp(y + view * 0.03, wayY[i] - view * 0.2, wayY[i] + view * 0.34)), 6);
   const camX = soften(soften(wayX, 26), 18);
   // The picture's middle lies under the ball: more of what comes is seen than of what was.
-  const seen = toys ? Math.max(1, (view * ratio) / 2 / Math.max(1, zoomOf(look))) : half;
+  const seen = toys ? Math.max(1, (view * ratio) / 2 / Math.max(1, zoomOf(look) * (look.camera === "close" ? 1.18 : 1))) : half;
+  // (Seen from near, the one who hits it is beside the ball, and is seen, too.)
+  const beside = toys && seen < half - 0.1 ? Math.max(r + 0.25, 1.15 * toys.scale) : r + 0.25;
   for (let i = 0; i < n; i++) {
     cam[i] -= view * 0.1;
     // (Before the first hit there is nothing above it to be seen: what comes is more.)
     if (toys && first) cam[i] -= view * 0.07 * (1 - smooth((start + i / CAM_RATE - first.at) / 1.6));
     // It goes along sideways, but not with every swing; the ball never leaves the picture.
-    camX[i] = clamp(camX[i] * (toys ? 0.25 : 0.6), wayX[i] - (seen - r - 0.25), wayX[i] + (seen - r - 0.25));
+    camX[i] = clamp(camX[i] * (toys ? 0.25 : 0.6), wayX[i] - (seen - beside), wayX[i] + (seen - beside));
     if (!ending) continue;
     const k = smooth((start + i / CAM_RATE - ending.from) / (ending.done - ending.from));
     cam[i] = lerp(cam[i], ending.y + (floor ? 0.05 : 0.5), k);
@@ -938,13 +945,14 @@ export function orJump(input: LayoutInput, lay: (input: LayoutInput) => Laid): S
   if (was) return lay({ ...input, jump: was.jump, other: was.other, size: was.size }).layout;
   let best = input;
   // Up and down there are many ways: one that has room for all its rails is better than a jump.
-  if (goesUp(input.look)) {
+  const toys = !!toysOf(input.look);
+  if (goesUp(input.look) && !toys) {
     const way = { ...input, other: true, size: made.size };
     const next = lay(way);
     if (next.bare.length < made.bare.length) [made, best] = [next, way];
   }
   const jump: number[] = [];
-  for (let i = 0; i < 3 && made.bare.length; i++) {
+  for (let i = 0; i < (toys ? 1 : 3) && made.bare.length; i++) {
     const more = made.bare.flatMap(({ from, to }) => {
       const next = input.hits.findIndex((h) => h.at > to - 1e-6);
       const [was, h] = [input.hits[next - 1], input.hits[next]];

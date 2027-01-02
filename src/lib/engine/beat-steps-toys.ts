@@ -83,7 +83,7 @@ const ROOM = 10;
 const PACE = 3;
 const SLOW = 2.7;
 /** The largest figures there are; where rails need room, too; and between very fast notes. */
-const LARGE = 0.9;
+const LARGE = 0.95;
 const LARGE_RAILS = 0.8;
 const LARGE_FAST = 0.74;
 /** Ways that are followed at the same time, ways on that are thought of from each, how many of them are looked at closely, and how many free ones are enough. */
@@ -99,7 +99,7 @@ const FEW = 190;
 const RIDE_EACH = 400;
 const MOST = 17000;
 /** Each time it is tried again: how large the figures are then. */
-const SMALLER = [1, 0.95, 0.89, 0.83, 0.77, 0.7];
+const SMALLER = [1, 1, 0.95, 0.9, 0.84, 0.77];
 /** The blade of a figure that taps the ball a few times looks this way (degrees: 90 = up). */
 const SOFT = [42, 106] as const;
 /** The ball is this large beside a figure of the size 1. */
@@ -241,14 +241,49 @@ function sizeFor(at: readonly number[], wide: number, most: number): number {
 }
 
 const kept = new Map<string, Toys>();
-/** (The way of a reel stays while only its colours or its light change.) */
-export function placeToys(o: ToysInput): Toys {
+/** Thrown instead of a way that is still being looked for. */
+export const NOT_YET = new Error("The figures are still being placed");
+type Search = Generator<void, void>;
+/** Who looks for a way little by little, so that the live picture never stands still (set by the 3D part of the app). */
+let bit: ((key: string, search: Search) => void) | null = null;
+const waiting = new Map<string, Search>();
+export function placeBetween(fn: typeof bit) {
+  bit = fn;
+  waiting.clear();
+}
+/** (Changed again and again, e.g. with a slider: only the last ones are still looked for.) */
+const WAITING = 4;
+
+/**
+ * (The way of a reel stays while only its colours or its light change.) `live`: when it isn't there yet it is looked
+ * for between the pictures, and NOT_YET is thrown until then. It is the same way in the end.
+ */
+export function placeToys(o: ToysInput, live = false): Toys {
   const c = o.come[o.come.length - 1];
   const out = onLeg(o.leave(1, 0, 0.2), last(o.at as number[]) ?? 0);
   const key = [o.seed, o.half, o.ball ?? 1, o.ride ?? RIDE, c?.x0, c?.y0, c?.x1, c?.y1, c?.from, c?.peak, out.vx, out.vy, (o.jump ?? []).join("/"), o.room?.side, o.room?.high, ...o.at.map((t, i) => `${t}/${o.p[i]}`)].join();
-  let made = kept.get(key);
-  if (!made) {
-    if (kept.size > 7) kept.delete(kept.keys().next().value!);
+  const made = kept.get(key);
+  if (made) return made;
+  const now = !(live && bit && o.at.length);
+  let search = waiting.get(key);
+  if (!search) {
+    search = look(o, key);
+    if (!now) {
+      waiting.set(key, search);
+      if (waiting.size > WAITING) waiting.delete(waiting.keys().next().value!);
+      bit!(key, search);
+    }
+  }
+  if (!now) throw NOT_YET;
+  while (!search.next().done);
+  return kept.get(key)!;
+}
+/** Is somebody still waiting for it? */
+export const wanted = (key: string) => waiting.has(key);
+
+function* look(o: ToysInput, key: string): Search {
+  let made: Toys | null = null;
+  {
     // When they stand in each other's way they are placed again, a little smaller. (Each time costs as much again: not often.)
     const long = o.at.filter((t, i) => i && t - o.at[i - 1] > max(ROLL, o.ride ?? RIDE)).length;
     const size = o.at.length ? sizeFor(o.at, 2 * o.half - 0.3, long ? LARGE_RAILS : (last(o.at as number[]) - o.at[0]) / o.at.length < 0.26 ? LARGE_FAST : LARGE) : LARGE;
@@ -256,22 +291,23 @@ export function placeToys(o: ToysInput): Toys {
     for (let i = 0; i < 6; i++) {
       // (Where it finds no room at all it is given up early, as long as enough looks are left for another one.)
       const more = i < 5 && left > 45 * o.at.length + 1500;
-      const [one, used] = work(o, size * SMALLER[i], (o.seed + i * 7919) | 0, more ? 0.5 * left : left, more);
+      const [one, used] = yield* work(o, size * SMALLER[i], (o.seed + i * 7919) | 0, more ? 0.5 * left : left, more);
       left -= used;
       if (one && (!made || one.bad < made.bad)) made = one;
       if (made && (made.bad < 0.05 || left < 20 * o.at.length)) break;
     }
     // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
     for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
-      const [one] = work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST, i < 2);
+      const [one]: [Toys | null, number] = yield* work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST, i < 2);
       if (one && one.bad < made.bad) made = one;
     }
-    kept.set(key, made!);
   }
-  return made!;
+  if (kept.size > 11) kept.delete(kept.keys().next().value!);
+  kept.set(key, made!);
+  waiting.delete(key);
 }
 
-function work(o: ToysInput, scale: number, seed: number, most: number, early: boolean): [Toys | null, number] {
+function* work(o: ToysInput, scale: number, seed: number, most: number, early: boolean): Generator<void, [Toys | null, number]> {
   const { at, half } = o;
   const n = at.length;
   const limit = max(ROLL, o.ride ?? RIDE);
@@ -532,6 +568,7 @@ function work(o: ToysInput, scale: number, seed: number, most: number, early: bo
     const taste = rnd(seed, 47, i);
     for (let any = 0; any < 2 && !next.length; any++)
       for (const s of list) {
+        yield;
         const plans: Plan[] = [];
         const add = (flies: Fly[], arcs: Arc[], stay: boolean, want: number, dir: number, up: boolean) => {
           const f = last(flies);

@@ -52,7 +52,7 @@ function place(r: Reel, s: SignSpot, t: number) {
   const [x, y] = [all.map((p) => p[0]), all.map((p) => p[1])];
   return { left: Math.min(...x), right: Math.max(...x), top: Math.min(...y), low: Math.max(...y) };
 }
-const LOOKS = STEP_LOOKS.filter((_, i) => i % 4 === 0).map((l) => l.id);
+const LOOKS = ["toys", ...STEP_LOOKS.filter((l) => l.id !== "toys").filter((_, i) => i % 4 === 0).map((l) => l.id)];
 
 describe("A name on the wall: little room", () => {
   it("is there in fast songs too, and every landing stays in the picture", () => {
