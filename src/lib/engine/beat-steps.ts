@@ -9,7 +9,7 @@
 import { encodeLevels } from "./ai-talk";
 import { DRAWN_SETS, newArt } from "./beat-steps-art";
 import { BALL_COLORS } from "./beat-steps-ball";
-import { FIGURES, newToys, roomForToys } from "./beat-steps-figures";
+import { type FigureInfo, FIGURES, figureOf, newToys, roomForToys, wearOf } from "./beat-steps-figures";
 import { heavyLevels, heavyOf, heavyWeight, knowsPitch, LINE_MIN, ROLL } from "./beat-steps-heavy";
 import { ONLY_3D } from "./beat-steps-3d";
 import { endingTime, goesUp, QUIET } from "./beat-steps-path";
@@ -168,6 +168,18 @@ export function withWear(l: BeatStepsLook, wear: Record<string, string | undefin
   const toys = l.toys ?? newToys();
   const now = Object.fromEntries(Object.entries({ ...toys.wear[toys.figure], ...wear }).filter((x): x is [string, string] => x[1] != null));
   return { toys: { ...toys, wear: { ...toys.wear, [toys.figure]: wear ? now : {} } } };
+}
+/** One of the figure's ready colours. Which hat it wears stays, unless the set has one of its own. */
+export function withSet(l: BeatStepsLook, set: FigureInfo["sets"][number]): Partial<BeatStepsLook> {
+  const { variant } = wearOf(l.toys);
+  return withWear({ ...l, ...withWear(l, null) }, { ...(variant && { variant }), ...set.wear });
+}
+/** Which of them it has on now, or -1. */
+export function setNow(l: BeatStepsLook): number {
+  const figure = figureOf(l.toys?.figure);
+  const key = ({ variant: _hat, ...wear }: Readonly<Record<string, string | undefined>>) => JSON.stringify(Object.entries(wear).sort());
+  const now = key(wearOf(l.toys, figure));
+  return figure.sets.findIndex((s) => key(s.wear) === now);
 }
 /** Light tubes in the calm colours are a choice of their own. */
 export const calmTubes = (l: BeatStepsLook) => l.step === "tube" && l.colors.join() === tones("calm").join();

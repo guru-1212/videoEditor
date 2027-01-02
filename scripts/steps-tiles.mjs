@@ -18,11 +18,11 @@ const out = path.join(root, "public/steps");
 mkdirSync(out, { recursive: true });
 const tmp = mkdtempSync(path.join(os.tmpdir(), "steps-tiles-"));
 const code = `
-import { load3D, loadSigns } from "@/lib/client/steps-3d";
+import { load3D, loadSigns, loadToys } from "@/lib/client/steps-3d";
 import { sampleClips } from "@/lib/engine/beat-steps";
 import { shotOf, TILES } from "@/lib/client/steps-shots";
 import { takePicture } from "@/lib/client/steps-tiles";
-window.tiles = { ids: TILES, load: load3D, take: async (id) => { const shot = shotOf("3d", id); await loadSigns(sampleClips(shot.look)); return takePicture(shot, 240, shot.thing ? 900 : 540, true); } };`;
+window.tiles = { ids: TILES, load: load3D, take: async (id) => { const shot = shotOf("3d", id); const clips = sampleClips(shot.look); await loadSigns(clips); await loadToys(clips); return takePicture(shot, id.startsWith("wear-") ? 160 : 240, shot.toys ? 1080 : shot.thing ? 900 : 540, true); } };`;
 // The app's own fonts, for the names on the wall.
 const fonts = readFileSync(path.join(root, "src/app/globals.css"), "utf8").split("\n").filter((l) => l.startsWith("@font-face")).join("\n")
   .replace(/url\("\/fonts\/([^"]+)"\)/g, (_, f) => `url("data:font/ttf;base64,${readFileSync(path.join(root, "public/fonts", f)).toString("base64")}")`);

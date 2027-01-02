@@ -153,6 +153,30 @@ export function takePicture(shot: Shot, side = 160, W = 270, best = false): stri
         if (room > most) [most, at, zoom, x, y] = [room, t, wide, (p[0] - wide / 2) / (1 - wide), p[1]];
       }
   }
+  if (shot.toys) {
+    // Of all hits: where that many figures are seen whole, and nobody else beside them.
+    const ratio = W / H;
+    const l = stepsScene(project.clips[0], project.clips, ratio).layout;
+    let most = -Infinity;
+    const list = l.toys?.list ?? [];
+    for (const q of list) {
+      const t = q.hits[0].t + 0.04;
+      if (t > SAMPLE - 2) continue;
+      const { seen } = seenAt(l, look, t, ratio);
+      const mid = (v: (typeof list)[number]) => inPicture(seen, ratio, v.at[0] + 0.24 * v.f * v.scale, v.at[1] + 0.72 * v.scale, v.at[2]);
+      const [cx, cy] = mid(q);
+      const tall = (inPicture(seen, ratio, q.at[0], q.at[1], q.at[2])[1] - inPicture(seen, ratio, q.at[0], q.at[1] + q.scale, q.at[2])[1]) / ratio;
+      const wide = Math.min(1, tall * (shot.toys > 1 ? 3.6 : 1.95));
+      const [px, py] = [Math.max(wide / 2, Math.min(1 - wide / 2, cx)), Math.max(wide / 2, Math.min(1 / ratio - wide / 2, cy / ratio))];
+      const inside = list.filter((v) => {
+        const [x1, y1] = mid(v);
+        return Math.abs(x1 - px) < wide / 2 - 0.42 * tall && Math.abs(y1 / ratio - py) < wide / 2 - 0.86 * tall;
+      }).length;
+      const near = list.filter((v) => Math.abs(mid(v)[0] - px) < wide / 2 + 0.42 * tall && Math.abs(mid(v)[1] / ratio - py) < wide / 2 + 0.75 * tall).length;
+      const room = -3 * Math.abs(inside - shot.toys) - 1.5 * (near - inside) - 6 * Math.hypot(px - cx, py - cy / ratio) + (q.f > 0 ? 0.2 : 0) + 0.8 * q.hits[0].ny;
+      if (room > most) [most, at, zoom, x, y] = [room, t, wide, (px - wide / 2) / (1 - wide || 1), py * ratio];
+    }
+  }
   renderFrame(s, project, at, { pool, factory: browserFactory, assets: Object.fromEntries(lookPhotos(look).map((id) => [id, { id, kind: "image" } as Asset])), quality: best ? "export" : "preview", getFrame: (_clip, asset) => sample(asset.id) });
   const size = Math.round(W * zoom);
   const out = browserFactory(side, side);

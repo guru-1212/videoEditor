@@ -8,6 +8,7 @@ import { SIGN_STYLES } from "@/lib/engine/beat-steps-sign-styles";
 import { newSign } from "@/lib/engine/beat-steps-signs";
 import { GLOW_LOOKS, newSteps, STEP_COLORS, STEP_LOOKS } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
+import { FIGURES, figureOf, newToys } from "@/lib/engine/beat-steps-figures";
 import { newFloor, newHidden, newPair, newPlace } from "@/lib/engine/beat-steps-story";
 import { nameGrid } from "@/lib/engine/beat-steps-shapes";
 import type { BeatStepsLook, StepsArtSet, StepsBall, StepsCamera, StepsEnding, StepsHitFx, StepsKind, StepsMood, StepsRail, StepsSignStyle, StepsWall } from "@/lib/engine/types";
@@ -24,6 +25,8 @@ export interface Shot {
   quiet?: boolean;
   /** Cut out around the largest thing on the wall. */
   thing?: boolean;
+  /** Cut out around figures that hit the ball: so many of them. */
+  toys?: number;
 }
 
 export const SAMPLE = 12;
@@ -56,6 +59,7 @@ export const BALLS: Choice<StepsBall>[] = [
   { id: "photo", name: "Photo or logo" },
 ];
 export const KINDS: Choice<StepsKind>[] = [
+  { id: "toy", name: "Toy cricketers", solid: true },
   { id: "tile", name: "Small tiles", solid: true },
   { id: "plate", name: "Curved plates", solid: true },
   { id: "tube", name: "Light tubes", solid: true },
@@ -141,6 +145,11 @@ export const IDEAS: Choice<"pair" | "place" | "hidden" | "floor" | "almost">[] =
   { id: "almost", name: "Almost falls" },
 ];
 
+/** The pictures of a figure's ready colours. */
+export const wearShot = (figure: string, n: number) => `wear-${figure}-${n}`;
+/** The look a figure is shown in. */
+const TOYS: Partial<BeatStepsLook> = { ...STEP_LOOKS[0].look, ending: "none", bright: 0.46 };
+
 /** The picture of a choice. `logo`: the user's own, when there is one (flat only). */
 export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null): Shot {
   const [group, what] = [id.slice(0, id.indexOf("-")), id.slice(id.indexOf("-") + 1)];
@@ -149,17 +158,27 @@ export function shotOf(style: "3d" | "glow", id: string, logo?: string[] | null)
   const make = (look: Partial<BeatStepsLook>, at: number, zoom: number, y: number, x?: number, quiet?: boolean): Shot => ({ look: { ...base, ...look }, at, zoom, y, ...(x != null && { x }), ...(quiet && { quiet }) });
   switch (group) {
     case "look":
+      if (solid && what === "toys") return { ...make({ ...STEP_LOOKS[0].look, ending: "none", bright: 0.42 }, HIT, 1, 0.5), toys: 3 };
       return make((solid ? STEP_LOOKS : GLOW_LOOKS).find((l) => l.id === what)!.look, HIT + (solid ? 0.33 : 0.1), solid ? 1 : 0.94, solid ? 0.4 : 0.38);
     case "ball": {
       const look: Partial<BeatStepsLook> = { ball: what as StepsBall, ballColors: BALL_COLORS[what as StepsBall], hits: [] };
       return solid ? make({ ...look, trail: 0, ballSize: 1.5, ballGlow: 0.6, camera: "front" }, HIT + 0.3, 0.46, 0.22, 0.68) : make(look, HIT + 0.17, 0.42, 0.265, 0.56);
     }
     case "step":
+      if (what === "toy") return shotOf(style, "look-toys");
       if (what === "calm") {
         const shot = shotOf(style, "step-tube");
         return { ...shot, look: { ...shot.look, colors: STEP_COLORS.find((c) => c.id === "calm")!.colors } };
       }
       return make({ step: what as StepsKind, hits: ["light"], words: what === "glass" && !solid, ...(solid && (what === "neon" || what === "laser" || what === "disc") && { bright: 0.35 }), ...(solid && { trail: 0.4, ballGlow: 0.5, ...(what === "tile" ? { way: "updown", camera: "high", rail: "curve" } : what === "plate" ? { camera: "deep", rail: "curve", wall: "smooth", bright: 0.3, ballGlow: 0.28 } : what === "tube" ? { camera: "wide", rail: "pins", bright: 0.36 } : what !== "band" && { camera: "close" }) }) }, HIT + (solid ? 0.42 : 0.12), solid ? 0.94 : 0.94, solid ? 0.47 : 0.4, solid ? 1 : undefined);
+    case "figure":
+      return { ...make({ ...TOYS, toys: newToys(what) }, HIT, 1, 0.5), toys: 1 };
+    case "wear": {
+      const [figure, n] = [figureOf(what.slice(0, what.lastIndexOf("-"))), Number(what.slice(what.lastIndexOf("-") + 1))];
+      const wear = Object.fromEntries(Object.entries(figure.sets[n]?.wear ?? {}).filter((x): x is [string, string] => x[1] != null));
+      // (The mixed ones are seen best on a few of them.)
+      return { ...make({ ...TOYS, toys: { ...newToys(figure.id), wear: { [figure.id]: wear } } }, HIT, 1, 0.5), toys: n ? 1 : 3 };
+    }
     case "hit":
       return make({ hits: [what as StepsHitFx], ...(solid && { bright: 0.4 }) }, HIT + ({ light: 0.05, lightning: 0.06, powder: 0.3, notes: 0.32 }[what] ?? 0.16), 0.94, 0.36);
     case "wall": {
@@ -201,6 +220,7 @@ export const TILES: string[] = [
   ...STEP_LOOKS.map((l) => `look-${l.id}`),
   ...BALLS.map((b) => `ball-${b.id}`),
   ...STEP_LIST.map((b) => `step-${b.id}`),
+  ...FIGURES.flatMap((f) => [`figure-${f.id}`, ...f.sets.map((_, n) => wearShot(f.id, n))]),
   ...HITS.map((b) => `hit-${b.id}`),
   ...WALLS.map((b) => `wall-${b.id}`),
   ...RAILS.map((b) => `rail-${b.id}`),
