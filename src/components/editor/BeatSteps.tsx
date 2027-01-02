@@ -99,7 +99,7 @@ export function Tile({ id, name, solid, logo, on, onClick, multi, small, childre
         {children}
         {on && <span className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full bg-accent text-[11px] font-bold text-white">✓</span>}
       </span>
-      <span className={cn("block truncate py-1.5 text-center text-[11px] font-medium leading-tight", small ? "px-0.5" : "px-2", on ? "text-fg" : "text-muted")}>{name}</span>
+      <span className={cn("line-clamp-2 py-1.5 text-center text-[11px] font-medium leading-tight", small ? "px-0.5" : "px-2", on ? "text-fg" : "text-muted")}>{name}</span>
     </button>
   );
 }
@@ -449,7 +449,7 @@ export function StepsLookControls({ look: asked, onShow }: { look: BeatStepsLook
                 aria-label="Name at the end"
                 value={look.name}
                 maxLength={NAME_MAX}
-                placeholder="SAI"
+                placeholder="MY NAME"
                 className="h-10 text-base sm:text-sm"
                 onChange={(e) => put({ name: e.target.value, nameGrid: nameToGrid(e.target.value) })}
               />

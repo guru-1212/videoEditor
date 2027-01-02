@@ -18,6 +18,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.78",
+    title: "Toy cricketers hit the ball",
+    items: [
+      {
+        id: "78-toys",
+        title: "Little cricketers that hit the ball",
+        what: "A new ready look: figures stand on the wall and hit a real cricket ball with their bat, each hit on its beat. Pick one of 12 (wooden toy, doll, bee, robot, astronaut, panda, cat, teddy, dinosaur, ninja, king or ghost) or “Mixed”. Choose ready colours, or change the clothes, shoes, skin, bat, stand and light yourself.",
+        test: ["Home › Beat Steps: add a song and go to Look.", "Tap “Toy cricketers”, the first ready look. The first time can take a few seconds.", "Under “Who hits the ball” tap some figures, then the ready colours, then “More colours”.", "Tap “Hear it” and check that the bat meets the ball on the beat, then export."],
+        help: "steps-toys",
+      },
+      {
+        id: "78-beats",
+        title: "The ball follows the beat, not every small sound",
+        what: "New Beat Steps reels now land on the main beats only. “Auto” is now called “Notes” and adds every note you clearly hear. If a song’s beat is hard to find, the app says so and offers the notes with one tap. A way you chose yourself, and reels you already made, stay as they are.",
+        test: ["Add a song to a new Beat Steps reel: under “The ball lands on”, “Beats” is chosen.", "Tap “Notes” to hear the difference. If a slow song is hit twice as often as the music, tap “Half”."],
+        help: "beat-steps",
+      },
+    ],
+  },
+  {
     version: "1.0.77",
     title: "Your name in 3D on the wall",
     items: [
