@@ -18,23 +18,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: "1.0.76",
+    version: "1.0.77",
     title: "Your name in 3D on the wall",
     items: [
       {
-        id: "76-name",
+        id: "77-name",
         title: "Your name in 3D",
         what: "Type your name or your Instagram name and choose one of 19 kinds of letters: a trident emblem in blue or gold, lava stone, ice, a gold legend, a castle, show lights, diamonds, neon and more. It hangs on the wall when the reel starts, large at the end, or both. The ball and the steps never cover it, and the next reel remembers it. Your flat name in the corner and the end card step aside while it shows.",
         test: ["Home › Beat Steps: add a song and go to Look.", "Under “Your name in 3D on the wall” type your name and tap a kind of letters. The first one can take a few seconds to appear.", "Open “All 19 kinds of letters”, and choose the size and when it shows.", "Tap “Start” and “End” beside the video, then export."],
         help: "steps-name",
       },
       {
-        id: "76-objects",
+        id: "77-objects",
         title: "Real 3D objects on the wall",
         what: "Headphones, a microphone, a note, a boombox, a record, a camera, a heart, a star and more hang between the steps, with real light and shadow. Tick the ones you like.",
         test: ["In Look open Scene, and under “Pictures on the wall” tap “3D objects”.", "Tap the ones you want to see."],
         help: "steps-wall",
       },
+    ],
+  },
+  {
+    version: "1.0.76",
+    title: "Up & down with Heavy is fast",
+    items: [
       {
         id: "76-fast",
         title: "Up & down with Heavy no longer makes you wait",
