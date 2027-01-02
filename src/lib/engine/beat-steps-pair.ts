@@ -4,7 +4,7 @@
  * dance: apart and together again, beat by beat. At the end the steps are a heart around both. Every
  * beat is a landing of one of them, or of both. Pure.
  */
-import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, type LayoutInput, leanStep, type Leg, onLeg, peakFor, QUIET, type Rail, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail, zoomOf } from "./beat-steps-path";
+import { BALL_R, CAM_RATE, dropFor, endingTime, LEAP, leapFor, type LayoutInput, type Laid, leanStep, type Leg, onLeg, openRails, orJump, peakFor, QUIET, type Rail, railLeft, rnd, smooth, soften, STEP_H, type Step, type StepsLayout, VIEW, windingRail, zoomOf } from "./beat-steps-path";
 import { heartAround } from "./beat-steps-shapes";
 import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide } from "./beat-steps-sign-way";
 import { hashString } from "./random";
@@ -45,7 +45,9 @@ export function shareBeats(at: readonly { at: number; p: number }[], drop: numbe
 /** How wide a light tube is between two balls. */
 const TUBE2 = 0.5;
 
-export function layoutPair(input: LayoutInput): StepsLayout {
+export const layoutPair = (input: LayoutInput): StepsLayout => orJump(input, layOut);
+
+function layOut(input: LayoutInput): Laid {
   const { start, end, look, ratio } = input;
   const seed = hashString(input.seed);
   const view = ratio < 1 ? VIEW : 7.6;
@@ -71,6 +73,8 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   const withEnd = endAt != null && last >= 0;
   const hits = all.slice(0, last + 1);
   const { meet, who } = shareBeats(hits, input.drop, start);
+  const quiet = input.roll ?? QUIET;
+  const jumps = input.jump ?? [];
 
   /** Light tubes are deeper than boards: a smaller one, and more room below it. */
   const tube = look.step === "tube" && look.style === "3d";
@@ -95,8 +99,8 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   /** Where each ball landed last, and how far it fell to get there. */
   const was: ({ at: number; x: number; y: number; fell: number; met: boolean } | null)[] = [null, null];
   const spots: { i: number; who: Who; x: number; y: number }[] = [];
-  /** A rail that winds down on the ball's own side only. */
-  const glide = (b: Who, from: number, to: number, x0: number, y0: number, met = false) => {
+  /** A rail that winds down on the ball's own side only. `next`: where it jumps to from there, and how long that takes. */
+  const glide = (b: Who, from: number, to: number, x0: number, y0: number, met = false, soft = false, next?: { x: number; leap: number }) => {
     const mid = sideOf(b) * middle;
     if (met) {
       // The step they met on is long: over its edge first.
@@ -105,17 +109,33 @@ export function layoutPair(input: LayoutInput): StepsLayout {
       legs[b].push({ from, to: from + 0.34, x0, y0, x1, y1, peak: 0.3 });
       [from, x0, y0] = [from + 0.34, x1, y1];
     }
-    const rail = windingRail(from, to, x0 - mid, y0, met ? sideOf(b) : x0 > mid ? -1 : 1, 0.4, 0.08);
-    const at = rail.at;
-    // A short one is steeper: at its end the ball must be clear of the step it came from.
-    const deep = Math.max(1, (2 * r + STEP_H + 0.42) / Math.max(0.2, y0 - at(1).y));
-    rail.at = (k) => {
-      const p = at(k);
-      const long = Math.hypot(p.hx, p.hy * deep) || 1;
-      return { x: p.x + mid, y: y0 + (p.y - y0) * deep, hx: p.hx / long, hy: (p.hy * deep) / long };
+    const wind = (reach: number) => {
+      const rail = windingRail(from, to, x0 - mid, y0, met ? sideOf(b) : x0 > mid ? -1 : 1, reach, 0.08);
+      const at = rail.at;
+      // A short one is steeper: at its end the ball must be clear of the step it came from.
+      // (Not for a moment only: then it goes on to the other edge of its side, never back under the step.)
+      const deep = soft ? 1.15 : Math.max(1, (2 * r + STEP_H + 0.42) / Math.max(0.2, y0 - at(1).y));
+      rail.at = (k) => {
+        const p = at(k);
+        const long = Math.hypot(p.hx, p.hy * deep) || 1;
+        return { x: p.x + mid, y: y0 + (p.y - y0) * deep, hx: p.hx / long, hy: (p.hy * deep) / long };
+      };
+      rail.length *= lerp(1, deep, 0.6);
+      rail.color = b;
+      return rail;
     };
-    rail.length *= lerp(1, deep, 0.6);
-    rail.color = b;
+    let rail = wind(0.4);
+    if (next && input.roll) {
+      // Wider or narrower bends end it elsewhere: the ball must not fall back through its own rail.
+      let most = -1;
+      for (const reach of [0.4, 0.58, 0.49, 0.74, 0.66]) {
+        const one = wind(reach);
+        const e = one.at(1);
+        const left = railLeft(one, [{ from: to, to: to + next.leap, x0: e.x, y0: e.y, x1: next.x, y1: e.y - dropFor(next.leap), peak: 0.15 }], r);
+        if (left > most + 0.02) [most, rail] = [left, one];
+        if (most > 0.9) break;
+      }
+    }
     const [p, q] = [rail.at(0), rail.at(1)];
     rails.push(rail);
     legs[b].push({ from, to, x0: p.x, y0: p.y, x1: q.x, y1: q.y, peak: 0, rail });
@@ -125,20 +145,36 @@ export function layoutPair(input: LayoutInput): StepsLayout {
   let level = 0;
   hits.forEach((h, i) => {
     const both = ([0, 1] as const).filter((b) => who[i] === 2 || who[i] === b);
+    /** Nothing is landed on by either of them for this long. */
+    const still = i ? h.at - hits[i - 1].at : 0;
     const starts = both.map((b) => {
       const w = was[b];
-      if (w && h.at - w.at > QUIET) return { ...glide(b, w.at, h.at - LEAP, w.x, w.y, w.met), at: h.at - LEAP, fell: 9, soft: true };
-      if (!w && h.at - start > QUIET) return { ...glide(b, start - 0.5, h.at - LEAP, sideOf(b) * (half + 0.5), 0), at: h.at - LEAP, fell: 9, soft: true };
-      return w && { ...w, soft: false };
+      // (Off the long step they met on there is no time for a short rail.)
+      if (w && !jumps.includes(h.at) && h.at - w.at > (still > quiet && (!w.met || still > 1) ? quiet : QUIET)) {
+        const leap = leapFor(h.at - w.at);
+        return { ...glide(b, w.at, h.at - leap, w.x, w.y, w.met, !!input.roll && h.at - leap - w.at < 1.05, { x: xOf[b].get(i)!, leap }), at: h.at - leap, fell: 9, soft: true, leap };
+      }
+      if (!w && h.at - start > QUIET) return { ...glide(b, start - 0.5, h.at - LEAP, sideOf(b) * (half + 0.5), 0), at: h.at - LEAP, fell: 9, soft: true, leap: LEAP };
+      return w && { ...w, soft: false, leap: 0 };
     });
-    let y = i ? level - (both.length > 1 ? 0.92 * dropFor(h.at - hits[i - 1].at) : clamp(0.2 + 2.4 * (h.at - hits[i - 1].at), 0.44, 1.7)) : 0;
+    // (A roll for a moment goes down less than a jump of the same time.)
+    const short = still > quiet && still <= QUIET && !jumps.includes(h.at);
+    let y = i ? level - (short ? 0.92 * dropFor(leapFor(still)) : both.length > 1 ? 0.92 * dropFor(h.at - hits[i - 1].at) : clamp(0.2 + 2.4 * (h.at - hits[i - 1].at), 0.44, 1.7)) : 0;
     // Under its last step there must be room for the ball.
-    for (const s of starts) if (s) y = Math.min(y, s.soft ? s.y - dropFor(LEAP) : s.y - r - 0.3 - deep);
+    for (const s of starts) if (s) y = Math.min(y, s.soft ? s.y - Math.max(dropFor(s.leap), s.leap < LEAP ? 2 * r + 0.3 + deep : 0) : s.y - r - 0.3 - deep);
+    // A ball that rolls on from here needs room for that under its step before.
+    const rolls = both.map((b) => {
+      const k = input.roll ? lands[b].find((k) => k > i) : undefined;
+      return k != null && hits[k].at - hits[k - 1].at > quiet && !jumps.includes(hits[k].at);
+    });
+    starts.forEach((s, k) => {
+      if (s && rolls[k]) y = Math.min(y, s.y - 2 * r - STEP_H - 0.4 - deep);
+    });
     level = y;
     both.forEach((b, k) => {
       const x = xOf[b].get(i)!;
       const s = starts[k];
-      if (s) legs[b].push({ from: s.at, to: h.at, x0: s.x, y0: s.y, x1: x, y1: y, peak: s.soft ? 0.06 + 0.16 * h.p : Math.min(peakFor(h.at - s.at, h.p), Math.max(0.03, s.fell - 2 * r - 0.12 - deep)) });
+      if (s) legs[b].push({ from: s.at, to: h.at, x0: s.x, y0: s.y, x1: x, y1: y, peak: s.soft ? (0.06 + 0.16 * h.p) * (s.leap / LEAP) : Math.min(peakFor(h.at - s.at, h.p) * (rolls[k] ? 0.4 : 1), Math.max(0.03, s.fell - 2 * r - 0.12 - deep)) });
       else {
         const from = Math.min(start, h.at - 0.45);
         if (sign?.start) legs[b].push(fromTheSide(from, h.at, x, y, -sideOf(b) as 1 | -1, sign.out));
@@ -148,6 +184,9 @@ export function layoutPair(input: LayoutInput): StepsLayout {
       was[b] = { at: h.at, x, y, fell: i === meet ? 9 : s ? s.y - y : 9, met: i === meet };
     });
   });
+
+  // Not one sound to land on: they roll all the time.
+  if (input.roll && !input.sign && !hits.length) for (const b of [0, 1] as const) glide(b, start - 0.5, end + 0.5, sideOf(b) * (half + 0.5), 0);
 
   /* The steps */
   const steps: Step[] = spots.map(({ i, who: b, x, y }) => {
@@ -266,5 +305,7 @@ export function layoutPair(input: LayoutInput): StepsLayout {
     cam[i] -= view * 0.1;
     if (ending) cam[i] = lerp(cam[i], ending.y - 0.45, smooth((start + i / CAM_RATE - ending.from) / (ending.done - ending.from)));
   }
-  return { steps, legs: legs[0], legs2: legs[1], rails, ending, drop: hits[meet]?.at ?? null, view, r, start, end, miss: null, slabs: [], mosaic: null, cam, camX: new Float32Array(n) };
+  const bare = input.roll ? openRails(rails, [...legs[0], ...legs[1]].filter((l) => !ending || l.from < ending.from - 1e-6), r) : [];
+  const layout: StepsLayout = { steps, legs: legs[0], legs2: legs[1], rails, ending, drop: hits[meet]?.at ?? null, view, r, start, end, miss: null, slabs: [], mosaic: null, cam, camX: new Float32Array(n) };
+  return { layout, bare };
 }

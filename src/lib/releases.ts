@@ -18,6 +18,46 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.0.76",
+    title: "Your name in 3D on the wall",
+    items: [
+      {
+        id: "76-name",
+        title: "Your name in 3D",
+        what: "Type your name or your Instagram name and choose one of 19 kinds of letters: a trident emblem in blue or gold, lava stone, ice, a gold legend, a castle, show lights, diamonds, neon and more. It hangs on the wall when the reel starts, large at the end, or both. The ball and the steps never cover it, and the next reel remembers it. Your flat name in the corner and the end card step aside while it shows.",
+        test: ["Home › Beat Steps: add a song and go to Look.", "Under “Your name in 3D on the wall” type your name and tap a kind of letters. The first one can take a few seconds to appear.", "Open “All 19 kinds of letters”, and choose the size and when it shows.", "Tap “Start” and “End” beside the video, then export."],
+        help: "steps-name",
+      },
+      {
+        id: "76-objects",
+        title: "Real 3D objects on the wall",
+        what: "Headphones, a microphone, a note, a boombox, a record, a camera, a heart, a star and more hang between the steps, with real light and shadow. Tick the ones you like.",
+        test: ["In Look open Scene, and under “Pictures on the wall” tap “3D objects”.", "Tap the ones you want to see."],
+        help: "steps-wall",
+      },
+      {
+        id: "76-fast",
+        title: "Up & down with Heavy no longer makes you wait",
+        what: "Moving the white line in a long reel took seconds; now it takes a moment. In Up & down reels you made with Heavy in the last version, the ball can take another way, on the same beats.",
+        test: ["In a Beat Steps reel choose “Up & down” and “Heavy”, and move the white line."],
+        help: "steps-heavy",
+      },
+    ],
+  },
+  {
+    version: "1.0.75",
+    title: "You choose which beats the ball strikes",
+    items: [
+      {
+        id: "75-heavy",
+        title: "Heavy: steps only on the strong sounds, rolling in between",
+        what: "You see every sound of your song as a bar. Drag the white line (dB): a sound that reaches it gets a step, and below it the ball rolls on the rail until the next strong one. Drag the two dots to choose the pitch (Hz): deep for the kick drum, middle for voices and guitar, high for hi-hats. The ball still strikes exactly on the sound.",
+        test: ["Home › Beat Steps: add a song and tap “Heavy” under “The ball lands on”.", "Drag the white line up: there are fewer steps and more rolling. Drag it down: there are more steps.", "Tap Deep, Middle and High, or drag the two dots, and listen with “Hear it”.", "For a reel you made before: open Style and tap “Heavy” there. The app listens to an older song once more, which can take a moment."],
+        help: "steps-heavy",
+      },
+    ],
+  },
+  {
     version: "1.0.74",
     title: "The steps are already there, and a size for the video",
     items: [

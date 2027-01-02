@@ -9,6 +9,7 @@
 import { encodeLevels } from "./ai-talk";
 import { DRAWN_SETS, newArt } from "./beat-steps-art";
 import { BALL_COLORS } from "./beat-steps-ball";
+import { heavyLevels, heavyOf, heavyWeight, knowsPitch, LINE_MIN, ROLL } from "./beat-steps-heavy";
 import { ONLY_3D } from "./beat-steps-3d";
 import { endingTime, goesUp, QUIET } from "./beat-steps-path";
 import { STEPS_SEED } from "./beat-steps-scene";
@@ -280,6 +281,8 @@ type SongProject = Pick<Project, "analysis" | "beats" | "audioAssetId" | "lyrics
 
 /** Landings closer than this (seconds) can't be told apart: about 12 a second. */
 const CLOSEST = 0.08;
+/** In "Heavy" a soft sound this soon (seconds) after a loud one is the same one ringing on. */
+const ECHO = 0.12;
 /** A sound this close to a beat is the beat itself. */
 const SAME = 0.05;
 /** Words need a step that stays in the picture for a moment. */
@@ -326,7 +329,7 @@ export function stepsWindow(project: Project): { start: number; end: number } {
   return { start: r3(from), end: r3(Math.min(D, from + len)) };
 }
 
-type Heard = { time: number; strength: number };
+type Heard = { time: number; strength: number; bands?: string };
 
 /** The sound closest to a moment, within `far` seconds. The list is in order. */
 function nearest(list: readonly Heard[], t: number, far: number): Heard | null {
@@ -431,8 +434,72 @@ function strengths(beats: BeatMarker[]): number[] {
   });
 }
 
-/** The song as the ball needs it: the landings of the whole song (the part can be moved or made longer on the timeline), what is sung on them, the drop and how loud it is. `from`..`to`: the part the reel plays. */
-export function songOf(project: SongProject, from: number, to: number): BeatStepsSong {
+type Hit = StepHit & { keep: boolean };
+
+/** One sound in "Heavy": how loud it is in the chosen pitch (dB, 0 = the loudest), and whether it gets a step. */
+export interface HeavySound {
+  time: number;
+  level: number;
+  on: boolean;
+  /** A beat the user set by hand: it is always landed on. */
+  keep?: boolean;
+}
+
+/**
+ * The sounds of a song, each with how loud it is in this pitch. Right after a loud one a much softer one is
+ * often found where it only rings on or swings lower: that is the same sound, so it has no step of its own.
+ */
+function heavyHeard(a: BeatAnalysis, low: number, high: number): { sounds: Heard[]; levels: number[] } {
+  const all = soundsOf(a);
+  const level = heavyLevels(all, low, high);
+  const sounds: Heard[] = [];
+  const levels: number[] = [];
+  all.forEach((n, i) => {
+    for (let k = sounds.length - 1; knowsPitch(all) && k >= 0 && n.time - sounds[k].time < ECHO; k--) {
+      if (sounds[k].strength <= 2 * n.strength || levels[k] < level[i] - 6) continue;
+      levels[k] = Math.max(levels[k], level[i]);
+      return;
+    }
+    sounds.push(n);
+    levels.push(level[i]);
+  });
+  return { sounds, levels };
+}
+
+/** Every sound of the song as "Heavy" sees it, in order. */
+export function heavySounds(project: SongProject): HeavySound[] {
+  const a = project.analysis!;
+  const { line, low, high } = heavyOf(project.steps!);
+  const { sounds, levels } = heavyHeard(a, low, high);
+  const own = project.beats.filter((b) => b.manual || b.locked);
+  // Beats the user deleted or moved: their sound has no landing either.
+  const gone = new Set((a.beats ?? []).filter((b) => !nearest(project.beats, b.time, 0.03)).map((b) => soundOf(sounds, b.time)));
+  const out: HeavySound[] = sounds.map((n, i) => ({ time: n.time, level: levels[i], on: levels[i] >= line && !gone.has(n) && !nearest(own, n.time, SAME) }));
+  for (const b of own) {
+    const n = nearest(sounds, b.time, SAME);
+    out.push({ time: b.time, level: n ? levels[sounds.indexOf(n)] : -Infinity, on: true, keep: true });
+  }
+  // Of two that fall together the louder one is landed on. (From the loudest down: a lower line never takes a step away.)
+  const landed: number[] = [];
+  const strong = new Map(sounds.map((n) => [n.time, n.strength]));
+  for (const n of out.filter((n) => n.on).sort((x, y) => Number(!!y.keep) - Number(!!x.keep) || y.level - x.level || (strong.get(y.time) ?? 0) - (strong.get(x.time) ?? 0))) {
+    if (!n.keep && landed.some((t) => Math.abs(t - n.time) < CLOSEST)) n.on = false;
+    else landed.push(n.time);
+  }
+  return out.sort((x, y) => x.time - y.time);
+}
+
+/** The landings of "Heavy": only what reaches the line, and what the user set by hand. */
+function heavyHits(project: SongProject): Hit[] {
+  const { line } = heavyOf(project.steps!);
+  const bass = project.analysis!.bass ?? [];
+  return heavySounds(project)
+    .filter((n) => n.on)
+    .map((n) => ({ t: r3(n.time), p: r2(Math.max(n.keep ? 0.6 : 0, heavyWeight(n.level, line))), keep: !!n.keep, ...(nearest(bass, n.time, SAME) && { bass: true }) }));
+}
+
+/** The landings of every other choice: the beats, and the sounds between them. `from`..`to`: the part the reel plays. */
+function beatHits(project: SongProject, from: number, to: number): Hit[] {
   const a = project.analysis!;
   const setup = project.steps!;
   const sounds = soundsOf(a);
@@ -447,7 +514,7 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
   const exact = (b: BeatMarker) => r3((b.manual || b.locked || !a.notes ? null : soundOf(a.notes, b.time))?.time ?? b.time);
   const landed = beats.map((b) => ({ time: exact(b), strength: b.strength })).sort((x, y) => x.time - y.time);
   const markers = new Map<StepHit, BeatMarker>();
-  let hits: (StepHit & { keep: boolean })[] = beats.map((b, i) => {
+  let hits: Hit[] = beats.map((b, i) => {
     const h = { t: exact(b), p: r2(p[i]), keep: b.manual || b.locked, ...(b.bass && { bass: true }) };
     markers.set(h, b);
     return h;
@@ -470,12 +537,20 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
   // Everything else that is heard: fast notes, fills and rolls between the beats.
   if (setup.on === "auto" || setup.on === "all")
     for (const n of between(project, all, landed, setup.on === "all")) hits.push({ t: r3(n.time), p: r2(clamp(0.14 + 0.42 * n.strength, 0.14, 0.56)), keep: false });
-  hits.sort((x, y) => x.t - y.t);
+  return hits.sort((x, y) => x.t - y.t);
+}
+
+/** The song as the ball needs it: the landings of the whole song (the part can be moved or made longer on the timeline), what is sung on them, the drop and how loud it is. `from`..`to`: the part the reel plays. */
+export function songOf(project: SongProject, from: number, to: number): BeatStepsSong {
+  const a = project.analysis!;
+  const setup = project.steps!;
+  const heavy = setup.on === "heavy";
+  let hits = heavy ? heavyHits(project) : beatHits(project, from, to);
 
   const words = setup.look.words ? sungWords(project) : [];
-  // Singing without a beat: the ball lands on the words.
+  // Singing without a beat: the ball lands on the words. (In "Heavy" it rolls there.)
   const more: typeof hits = [];
-  for (let i = -1; i < hits.length && words.length; i++) {
+  for (let i = -1; i < hits.length && words.length && !heavy; i++) {
     const [s, e] = [i < 0 ? 0 : hits[i].t, hits[i + 1]?.t ?? a.duration];
     if (e - s <= QUIET) continue;
     let last = i < 0 ? s - 1 : s;
@@ -530,6 +605,7 @@ export function songOf(project: SongProject, from: number, to: number): BeatStep
     hits: out.map(({ keep: _keep, ...h }, i) => ({ ...h, ...(h.t === drop && { p: 1 }), ...(said.has(i) && { word: said.get(i)!.join(" ") }) })),
     drop,
     level: encodeLevels(level),
+    ...(heavy && { roll: ROLL }),
   };
 }
 
@@ -608,7 +684,8 @@ export function restyleSteps(before: BeatStepsSetup, project: Project, assets: R
     const { assetId: _photo, ...rest } = c;
     return { ...rest, ...(setup.look.photo && { assetId: setup.look.photo }), fx: { ...c.fx, steps: { ...setup.look, song: c.fx.steps.song } } };
   });
-  if (setup.on !== before.on || setup.look.words !== before.look.words) clips = refreshSteps({ ...project, clips });
+  const hears = (s: BeatStepsSetup) => [s.on, s.look.words, ...(s.on === "heavy" ? Object.values(heavyOf(s)) : [])].join();
+  if (hears(setup) !== hears(before)) clips = refreshSteps({ ...project, clips });
   const gen = balls[0].gen ?? { seed: STEPS_SEED, slot: -1 };
   const total = Math.max(...balls.map((c) => c.start + c.duration));
   const rows = clips.filter((c) => c.trackId === TRACK_IDS.main && c.type === "media");
@@ -678,13 +755,20 @@ export function generateSteps(project: Project, assets: Record<string, Asset>, o
   }
 
   const warnings: string[] = [];
-  if (!project.beats.length && !hasBeats(project, 0, a.duration)) warnings.push("No beats were found in this song: the ball follows an even beat.");
+  const heavy = setup.on === "heavy";
+  if (!heavy && !project.beats.length && !hasBeats(project, 0, a.duration)) warnings.push("No beats were found in this song: the ball follows an even beat.");
   const win = stepsWindow(project);
-  if (project.beats.length && !hasBeats(project, win.start, win.end)) warnings.push("No beats are heard in this part of the song: the ball follows an even beat. Try “Best part” in the Song step.");
+  if (!heavy && project.beats.length && !hasBeats(project, win.start, win.end)) warnings.push("No beats are heard in this part of the song: the ball follows an even beat. Try “Best part” in the Song step.");
   const total = r3(win.end - win.start);
   if (total < 1) throw new Error("This part of the song is too short.");
   const gen = { seed: `${STEPS_SEED}-${opts.seed}`, slot: -1 };
   const song = songOf(project, win.start, win.end);
+  if (heavy && !song.hits.some((h) => h.t >= win.start && h.t < win.end))
+    warnings.push(
+      heavySounds(project).some((n) => n.time >= win.start && n.time < win.end && n.level >= LINE_MIN)
+        ? "No sound reaches your line in this part of the song, so the ball only rolls. Pull the line down under “The ball lands on”."
+        : "There are no such sounds in this part of the song, so the ball only rolls. Choose Middle or All under “The ball lands on”, or another part of the song.",
+    );
   const clips: Clip[] = [
     makeClip({
       trackId: TRACK_IDS.music,

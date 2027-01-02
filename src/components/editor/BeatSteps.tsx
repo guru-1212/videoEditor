@@ -17,6 +17,7 @@ import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
 import { bare, calmTubes, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
+import { newHeavy } from "@/lib/engine/beat-steps-heavy";
 import { endingTime, goesUp, UP_SIZE } from "@/lib/engine/beat-steps-path";
 import { hiddenOf, pairOf, placeOf } from "@/lib/engine/beat-steps-story";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
@@ -32,6 +33,7 @@ import { making, watchMaking } from "@/lib/client/steps-3d/making";
 import { LoopPreview } from "./LoopPreview";
 import { LyricsFind, LyricsMissPart, LyricsStatus, LyricsWords, songLyrics, WritingChoice } from "./Lyrics";
 import { SyncWords } from "./LyricsSources";
+import { StepsHeavy } from "./StepsHeavy";
 import { StepsIdeas } from "./StepsIdeas";
 import { StepsName, WallObjects } from "./StepsName";
 import { Hero, Uploads } from "./WizardParts";
@@ -112,6 +114,7 @@ const ONS: { value: StepsOn; label: string; title: string }[] = [
   { value: "beats", label: "Beats", title: "Only the steady beat, no notes between" },
   { value: "half", label: "Half", title: "Calm: every second beat" },
   { value: "strong", label: "Strong", title: "Only the strong beats" },
+  { value: "heavy", label: "Heavy", title: "You choose how loud and how deep a sound must be; until the next one the ball rolls" },
 ];
 /** The same choices for water: calm first. */
 const DROPS_ON: typeof ONS = [
@@ -762,8 +765,10 @@ function StepsPreview({ show, onShow }: { show: { what: Moment; n: number }; onS
 /** How long, which part, and how often the ball lands (or a drop falls). In the Song step, and in the Style panel. */
 export function StepsSongPart() {
   const project = useEditor((s) => s.project)!;
+  const wizard = useEditor((s) => s.wizardOpen);
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; from: number } | null>(null);
+  const [show, setShow] = useState<{ what: Moment; n: number }>({ what: "start", n: 0 });
   const st = project.style;
   const a = project.analysis;
   const { steps, water } = project;
@@ -862,11 +867,18 @@ export function StepsSongPart() {
         </p>
       </div>
       <Field label={water ? "A drop falls on" : "The ball lands on"} hint={<span data-steps-landings={landings}>{landings} {water ? "drops" : "landings"}</span>}>
-        <Segmented<StepsOn> className="w-full [&>button]:h-9" value={on} onChange={(v) => (water ? setWater((s) => void (s.on = v)) : setSteps((s) => void (s.on = v)))} options={ons} />
+        <Segmented<StepsOn> className={cn("w-full [&>button]:h-9", !water && "[&>button]:px-1")} value={on} onChange={(v) => (water ? setWater((s) => void (s.on = v)) : setSteps((s) => void ((s.on = v), v === "heavy" && (s.heavy ??= newHeavy()))))} options={ons} />
         <p className="mt-1 text-[11px] text-faint" data-steps-on-text>
           {ons.find((o) => o.value === on)?.title}.
         </p>
       </Field>
+      {steps && !water && on === "heavy" && (
+        <>
+          <StepsHeavy from={win.start} to={win.end} landings={landings} />
+          {/* On the timeline the reel itself is seen. */}
+          {wizard && <StepsPreview show={show} onShow={(what) => setShow((s) => ({ what, n: s.n + 1 }))} />}
+        </>
+      )}
     </div>
   );
 }

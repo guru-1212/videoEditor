@@ -149,6 +149,62 @@ const choose = async (id) => {
   await b.tap();
 };
 const tab = (name) => d.locator("[data-steps-look]").getByRole("button", { name, exact: true }).or(d.locator("[data-steps-look]").getByRole("radio", { name, exact: true })).or(d.locator("[data-steps-look]").getByRole("tab", { name, exact: true })).first().tap();
+/** The line and the range of "Heavy" dragged with a finger's way of moving, in the setup or in the Style panel. Gives back the saved reel. */
+const heavy = async (at, landings, open) => {
+  const first = await open();
+  await at.locator("[data-heavy]").waitFor();
+  const line = at.locator("[data-heavy-line]");
+  const level = async () => Number(await line.getAttribute("data-heavy-line"));
+  const range = async () => (await at.locator("[data-heavy-range]").getAttribute("data-heavy-range")).split("-").map(Number);
+  const lit = () => at.locator("[data-heavy-picture] [data-lit]").count();
+  const drag = async (el, dx, dy) => {
+    await el.scrollIntoViewIfNeeded();
+    const b = await el.boundingBox();
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    return landings();
+  };
+  await at.locator("[data-heavy]").getByRole("button", { name: "All", exact: true }).tap();
+  await page.waitForTimeout(300);
+  const top = (await drag(line, 0, -200), [await level(), await landings()]);
+  ok(top[0] === 0, `line at the top: ${top[1]} landings`);
+  const counts = [top[1]];
+  for (let i = 0; i < 4; i++) counts.push(await drag(line, 0, 32));
+  ok(counts.every((n, i) => !i || n >= counts[i - 1]) && counts[4] > counts[0], `pulled down it lands more and more often: ${counts.join(", ")} (${await level()} dB)`);
+  ok((await lit()) === counts[4], "as many bars are lit as the ball lands");
+  await at.locator("[data-heavy]").getByRole("button", { name: "Deep", exact: true }).tap();
+  await page.waitForTimeout(300);
+  ok((await range()).join() === "20,160", "Deep listens from 20 to 160 Hz");
+  const [low, high] = [at.locator("[data-heavy-hz=low]"), at.locator("[data-heavy-hz=high]")];
+  await drag(high, 90, 0);
+  const wider = await range();
+  ok(wider[0] === 20 && wider[1] > 250, `the right dot dragged: up to ${wider[1]} Hz`);
+  await drag(low, 60, 0);
+  const narrower = await range();
+  ok(narrower[0] > 35 && narrower[1] === wider[1], `the left dot dragged: from ${narrower[0]} Hz`);
+  await drag(low, 300, 0);
+  ok((await range())[0] * 1.4 < (await range())[1], "the left dot stops before the right one");
+  await line.focus();
+  const before = await level();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(150);
+  ok((await level()) === before + 1 && (await line.getAttribute("aria-valuenow")) === String(before + 1), "the arrow keys move the line too");
+  // Large enough for a finger.
+  const size = await at.locator("[data-heavy]").evaluate((e) => [e.querySelector("[data-heavy-line]"), e.querySelector("[data-heavy-track]"), ...e.querySelectorAll("button")].map((x) => Math.round(x.getBoundingClientRect().height)));
+  ok(size.every((h) => h >= 40), `everything to touch is at least 40 px high (${size.join(" ")})`);
+  await at.locator("[data-heavy]").getByRole("button", { name: "Deep", exact: true }).tap();
+  for (let i = 0; i < 3 && (await level()) < -12; i++) await drag(line, 0, -25);
+  await at.locator("[data-heavy]").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await page.waitForTimeout(700);
+  ok(first > 0 && (await landings()) > 0, `${await landings()} landings at ${await level()} dB`);
+  await shot(at === d ? "2-heavy" : "10-heavy");
+  return saved();
+};
 const pictures = () => page.waitForFunction(() => [...document.querySelectorAll("[data-steps-choice]")].every((b) => b.querySelector("img")), null, { timeout: 30000 });
 
 try {
@@ -177,6 +233,8 @@ try {
   ok(all_ >= n && n >= beats_ && beats_ > half_, `landings: all ${all_}, auto ${n}, beats ${beats_}, half ${half_}`);
   await d.getByText("The ball lands on").first().tap();
   ok((await landings()) === half_, "tapping the heading of the choices changes nothing");
+  const own = await heavy(d, landings, () => landOn("Heavy"));
+  ok(own.steps.on === "heavy" && own.steps.heavy.line < 0 && own.steps.heavy.high > own.steps.heavy.low, `the line and the range are kept: ${JSON.stringify(own.steps.heavy)}`);
   ok((await landOn("Auto")) === n, "back to Auto");
   await d.locator("[data-steps-song]").scrollIntoViewIfNeeded();
   await shot("2-part");
@@ -320,6 +378,87 @@ try {
   await page.locator('[data-steps-choice="ball-chrome"]').tap();
   await page.keyboard.press("Escape");
   q = await saved();
+  // The Style panel: only heavy beats in a reel that is made already, and back with one Undo for each drag.
+  const old = ball(q).fx.steps.song;
+  await page.locator('[data-reel-tool="styles"]').tap();
+  const style = page.locator("[data-steps-song]");
+  await style.waitFor();
+  const count = async () => Number(await style.locator("[data-steps-landings]").getAttribute("data-steps-landings"));
+  const mine = await heavy(style, count, async () => {
+    await style.getByRole("button", { name: "Heavy", exact: true }).tap();
+    await page.waitForTimeout(300);
+    return count();
+  });
+  const rolled = ball(mine).fx.steps.song;
+  ok(rolled.roll > 0 && rolled.hits.length < old.hits.length, `the reel on the timeline follows: ${rolled.hits.length} landings in the whole song instead of ${old.hits.length}`);
+  {
+    const at = () => style.locator("[data-heavy-line]").getAttribute("data-heavy-line");
+    const was = await at();
+    const b = await style.locator("[data-heavy-line]").boundingBox();
+    await page.mouse.move(b.x + 60, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 60, b.y + b.height / 2 + 40, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const moved = await at();
+    await page.getByRole("button", { name: /^Undo/ }).first().click();
+    await page.waitForTimeout(300);
+    ok(moved !== was && (await at()) === was, `one Undo takes back the whole drag (${was} → ${moved} → ${await at()} dB)`);
+
+    // With real fingers: scrolling that starts on the pitch track, and a second finger.
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...fingers) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: fingers.map(([id, x, y]) => ({ id, x, y })) });
+    const undo = page.getByRole("button", { name: /^Undo/ }).first();
+    const redo = page.getByRole("button", { name: /^Redo/ }).first();
+    const range = () => style.locator("[data-heavy-range]").getAttribute("data-heavy-range");
+    const middle = async (sel) => {
+      const b = await style.locator(sel).boundingBox();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    };
+    await style.locator("[data-heavy-track]").evaluate((e) => e.scrollIntoView({ block: "center" }));
+    const before = await range();
+    ok(await redo.isEnabled(), "there is something to redo");
+    const [tx, ty] = await middle("[data-heavy-track]");
+    await touch("touchStart", [0, tx, ty]);
+    for (let i = 1; i <= 12; i++) {
+      await touch("touchMove", [0, tx + i * 4, ty + i * 9]);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await page.waitForTimeout(400);
+    const [, scrolled] = await middle("[data-heavy-track]");
+    ok(scrolled - ty > 30 && (await range()) === before && (await redo.isEnabled()), `scrolling that starts on the pitch track (${Math.round(scrolled - ty)} px) changes nothing, and Redo is still there`);
+
+    await style.locator("[data-heavy-track]").evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    const [[lx, ly], [hx]] = [await middle("[data-heavy-hz=low]"), await middle("[data-heavy-hz=high]")];
+    await touch("touchStart", [0, lx, ly]);
+    for (let i = 1; i <= 6; i++) await touch("touchMove", [0, lx + i * 6, ly]);
+    await touch("touchStart", [0, lx + 36, ly], [1, hx, ly]);
+    for (let i = 1; i <= 6; i++) await touch("touchMove", [0, lx + 36, ly], [1, hx + i * 12, ly]);
+    await touch("touchEnd", [0, lx + 36, ly]);
+    await touch("touchEnd");
+    await page.waitForTimeout(400);
+    const [was2, now2] = [before, await range()].map((v) => v.split("-").map(Number));
+    ok(now2[0] > was2[0] && now2[1] === was2[1], `a second finger on the other dot changes nothing: ${before} → ${await range()} Hz`);
+    await undo.click();
+    await page.waitForTimeout(300);
+    ok((await range()) === before, "and one Undo takes the drag back");
+
+    // At the end of the track there is no further: nothing to undo either.
+    const high = style.locator("[data-heavy-hz=high]");
+    await high.press("End");
+    await style.locator("[data-heavy-line]").press("ArrowUp");
+    await undo.click();
+    await high.press("End");
+    await page.waitForTimeout(150);
+    ok((await range()).endsWith("-11000") && (await redo.isEnabled()), "End at the end of the track keeps Redo");
+    await style.locator("[data-heavy]").getByRole("button", { name: "Deep", exact: true }).tap();
+  }
+  await style.getByRole("button", { name: "Auto", exact: true }).tap();
+  q = await saved();
+  ok(JSON.stringify(ball(q).fx.steps.song) === JSON.stringify(old), "back to Auto: the same landings as before");
+  await page.locator('[data-reel-tool="back"]').tap();
 
   step("Export");
   const out = await exportReel("steps-reel.mp4");

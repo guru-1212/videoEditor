@@ -11,7 +11,7 @@
 import { endingPieces, framePieces, type Piece } from "./beat-steps-shapes";
 import type { ArtSpot } from "./beat-steps-art";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
-import { mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
+import { FAR, mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
 import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
@@ -47,6 +47,8 @@ export const QUIET = 1.3;
 const FAST = 0.2;
 /** The jump off the end of a rail. */
 export const LEAP = 0.55;
+/** The same when the ball only rolls for a moment: most of the time it should be seen rolling. */
+export const leapFor = (gap: number) => (gap > QUIET ? LEAP : clamp(gap * 0.36, 0.24, 0.47));
 /** What the world shows from top to bottom. */
 export const VIEW = 9.4;
 
@@ -234,6 +236,13 @@ export interface LayoutInput {
   ratio: number;
   /** What a name on the wall asks of the ball's way. */
   sign?: SignRoom | null;
+  /** Gaps between two landings longer than this (seconds) are rolled on a rail. Missing = QUIET. */
+  roll?: number;
+  /** Landings (when they are) the ball jumps to all the same: it would roll on hardly anything, see orJump(). */
+  jump?: readonly number[];
+  /** Another way up and down, when the first one has no room for its rails. And the size the ball had there. */
+  other?: boolean;
+  size?: number;
 }
 
 /** How far it is on the held step from the landing to the edge. */
@@ -321,7 +330,9 @@ const LEAVE = { peak: [0.05, 0.35, 0.7, 1.1, 1.6], down: [1.05, 1.7, 2.6, 3.4, 4
 /** The time the ending takes, for a reel this long. */
 export const endingTime = (seconds: number) => clamp(seconds * 0.16, 1.8, 4.2);
 
-export function layoutSteps(input: LayoutInput): StepsLayout {
+export const layoutSteps = (input: LayoutInput): StepsLayout => orJump(input, layOut);
+
+function layOut(input: LayoutInput): Laid {
   const { start, end, look } = input;
   // The live picture is a pixel wider or lower than 9:16. A way that is found by trying must not change with that.
   const ratio = goesUp(look) ? Math.round(input.ratio * 80) / 80 : input.ratio;
@@ -340,6 +351,8 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   /** How far from the middle the ball can hit a tube. */
   const lane = Math.max(0.4, half - r - TUBE_R * 2 - 0.12);
   const colors = Math.max(1, look.colors.length);
+  const quiet = input.roll ?? QUIET;
+  const jumps = input.jump ?? [];
 
   // On a floor of the tower the last moment belongs to the fall through the ground.
   const all = input.hits.filter((h) => h.at >= start - 1e-6 && h.at < end - (input.look.floor?.on ? FALL : 0.02));
@@ -362,8 +375,10 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const rails: Rail[] = [];
   /** The ball's middle at each landing. */
   const spots: { x: number; y: number }[] = [];
+  // (Where it also rolls for a moment only, a tube must fit beside the end of every rail.)
+  const wideRail = input.roll && round ? Math.min(reach, lane - 0.25) : reach;
   const addRail = (from: number, to: number, x0: number, y0: number, side: 1 | -1) => {
-    const rail = windingRail(from, to, x0, y0, side, reach);
+    const rail = windingRail(from, to, x0, y0, side, wideRail);
     const [a, b] = [rail.at(0), rail.at(1)];
     rails.push(rail);
     legs.push({ from, to, x0: a.x, y0: a.y, x1: b.x, y1: b.y, peak: 0, rail });
@@ -422,10 +437,12 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       legs.push({ from, to: from + best.T, x0, y0, x1: best.x, y1: best.y, peak: best.peak });
       return addRail(from + best.T, to, best.x, best.y, best.s);
     }
-    if (!round || to - from < 0.7) return addRail(from, to, x0, y0, side);
-    const [x1, y1] = [x0 + side * 0.55, y0 - 1.05];
-    legs.push({ from, to: from + 0.34, x0, y0, x1, y1, peak: 0.05 });
-    return addRail(from + 0.34, to, x1, y1, side);
+    const short = to - from < 0.7;
+    if (!round || (short && !input.roll)) return addRail(from, to, x0, y0, side);
+    const [fall, down] = short ? [(to - from) * 0.45, 0.85] : [0.34, 1.05];
+    const [x1, y1] = [x0 + side * 0.55, y0 - down];
+    legs.push({ from, to: from + fall, x0, y0, x1, y1, peak: 0.05 });
+    return addRail(from + fall, to, x1, y1, side);
   };
   let dir: 1 | -1 = rnd(seed, 1) < 0.5 ? -1 : 1;
   let x = dir * (round ? 0.36 : reach * 0.6);
@@ -485,6 +502,9 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       legs.push(...out.legs);
       ending = out.ending;
     }
+  } else if (input.roll) {
+    // Not one sound to land on: it rolls all the time.
+    addRail(start - 0.5, end + 0.5, -dir * (half + 0.5), 0, dir);
   }
 
   /* From step to step: a few of them in one way, then another way. */
@@ -503,12 +523,12 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
   const roomy = (i: number, at: number) => (edge?.first === i ? Math.max(Math.abs(at), EDGE + 0.8 - reach, 0.5) * (at < 0 ? -1 : 1) : at);
   let miss: Miss | null = null;
   /** Up and down, from tile to tile: that way is found in beat-steps-throw.ts. */
-  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed, half, r, solid: (i) => solidOf(look.step, i), come: [...legs], leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
+  const thrown = first && goesUp(look) ? throwBall({ at: hits.map((h) => h.at), seed: input.other ? (seed + 104729) | 0 : seed, half, r, solid: (i) => solidOf(look.step, i), come: [...legs], ...(input.roll && { ride: input.roll, jump: jumps, size: input.size }), leave: (x) => ({ vx: -Math.sign(x || 1) * Math.max(0.5, Math.abs(x) / 0.9), vy: 4 }) }) : null;
   if (thrown) {
     r = thrown.r;
     legs.push(...thrown.legs);
     // (Gaps are made in them below: the kept way itself stays whole.)
-    rails.push(...(look.there ? thrown.rails.map((x) => ({ ...x })) : thrown.rails));
+    rails.push(...(look.there || input.roll ? thrown.rails.map((x) => ({ ...x })) : thrown.rails));
     spots.push(...thrown.spots.slice(1));
   }
   for (let i = thrown ? hits.length : 1; i < hits.length; i++) {
@@ -542,19 +562,22 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
       i = edge.drop;
       continue;
     }
-    if (dt > QUIET) {
+    if (dt > quiet && !jumps.includes(h.at)) {
       const side = (round ? -dir : Math.abs(x) > 0.4 ? -Math.sign(x) : dir) as 1 | -1;
-      const off = glide(was.at, h.at - LEAP, x, y, side);
+      const leap = leapFor(dt);
+      const off = glide(was.at, h.at - leap, x, y, side);
       dir = off.dir;
       x = roomy(i, clamp(off.x + dir * 1.1, -(round ? lane : reach), round ? lane : reach));
       // (Never back against its way: the tube would be on the wrong side, and the ball would go through it.)
       if (round && (x - off.x) * dir < 0.05) x = off.x + dir * 0.05;
       // The rows of tubes go on where the rail ended.
       if (round) middle = clamp(x - dir * 0.36, 0.5 - lane, lane - 0.5);
-      y = off.y - dropFor(LEAP);
-      legs.push({ from: h.at - LEAP, to: h.at, x0: off.x, y0: off.y, x1: x, y1: y, peak: 0.12 + 0.2 * h.p });
+      // (After a short rail there is less time to fall, but the ball needs its room under the rail.)
+      y = off.y - (dt > QUIET ? dropFor(LEAP) : Math.max(dropFor(leap), 2 * r + 0.5));
+      legs.push({ from: h.at - leap, to: h.at, x0: off.x, y0: off.y, x1: x, y1: y, peak: (0.12 + 0.2 * h.p) * (leap / LEAP) });
       spots.push({ x, y });
-      [fell, turned, ran] = [9, false, false];
+      // (The rail is close above it: the next jump must not go up into that.)
+      [fell, turned, ran] = [dt > QUIET ? 9 : off.y - y - 2 * r + 0.78, false, false];
       continue;
     }
     if (--left <= 0 && dt >= FAST) {
@@ -765,6 +788,9 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     }
   }
 
+  if (input.roll && lastStep && !thrown && !round && lastStep.on == null && legAfter(legs, lastStep.at)?.rail)
+    // (Only now it is known that the ball rolls off it.)
+    Object.assign(lastStep, leanStep(legs, lastStep.at, lastSpot, { len: lastStep.len, height: lastStep.h, r, half, word: !!lastStep.word }));
   if (thrown && lastStep) {
     // Now it is known how the ball leaves the last tile.
     const out = legAfter(legs, lastStep.at);
@@ -811,7 +837,10 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     cam.set(soften(cam, 8));
   }
   // (A reel from before keeps its rails whole.)
-  if (thrown && look.there) for (const r2 of rails) openRail(r2, legs, r);
+  // (Where the ball flies into the shape at the end, the rails fade out already.)
+  let bare: Laid["bare"] = [];
+  if (input.roll) bare = openRails(rails, ending ? legs.filter((l) => l.from < ending.from - 1e-6) : legs, r);
+  else if (thrown && look.there) for (const r2 of rails) openRail(r2, legs, r);
   const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
   const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX };
   if (hidden && crop && steps.length) {
@@ -825,7 +854,47 @@ export function layoutSteps(input: LayoutInput): StepsLayout {
     // The last landing starts the ending: its pieces come with it.
     layout.mosaic = { ...mosaicOf(hidden, crop, spots, shown), crop, shown, big, small: whole ?? big };
   }
-  return layout;
+  return { layout, bare, size: thrown?.size };
+}
+
+/** A layout, and when the ball is on rails of which hardly anything is left. */
+export interface Laid {
+  layout: StepsLayout;
+  bare: { from: number; to: number }[];
+  size?: number;
+}
+/** What came out of looking for it, for layouts that only differ in colour or light. */
+const looked = new Map<string, LayoutInput>();
+/** It never rolls on air: where hardly half of a rail can be there, it jumps to the next landing instead. */
+export function orJump(input: LayoutInput, lay: (input: LayoutInput) => Laid): StepsLayout {
+  let made = lay(input);
+  if (!made.bare.length) return made.layout;
+  const l = made.layout;
+  const key = JSON.stringify([input.seed, input.ratio, l.r, l.steps.map((s) => [s.at, s.x, s.y]), l.rails.map((x) => [x.from, x.length]), made.bare]);
+  const was = looked.get(key);
+  if (was) return lay({ ...input, jump: was.jump, other: was.other, size: was.size }).layout;
+  let best = input;
+  // Up and down there are many ways: one that has room for all its rails is better than a jump.
+  if (goesUp(input.look)) {
+    const way = { ...input, other: true, size: made.size };
+    const next = lay(way);
+    if (next.bare.length < made.bare.length) [made, best] = [next, way];
+  }
+  const jump: number[] = [];
+  for (let i = 0; i < 3 && made.bare.length; i++) {
+    const more = made.bare.flatMap(({ from, to }) => {
+      const next = input.hits.findIndex((h) => h.at > to - 1e-6);
+      const [was, h] = [input.hits[next - 1], input.hits[next]];
+      return was && h && was.at < from + 1e-6 && h.at - was.at < FAR && !jump.includes(h.at) ? [h.at] : [];
+    });
+    if (!more.length) break;
+    jump.push(...new Set(more));
+    best = { ...best, jump: [...jump] };
+    made = lay(best);
+  }
+  if (looked.size > 23) looked.delete(looked.keys().next().value!);
+  looked.set(key, best);
+  return made.layout;
 }
 
 const spans = new WeakMap<Rail, { low: number; high: number }>();
@@ -838,28 +907,64 @@ export function railSpan(rail: Rail): { low: number; high: number } {
   }
   return s;
 }
+const ways = new WeakMap<Leg, { at: number[]; low: number; high: number }>();
+/** Where the ball is on this stretch, 80 times a second (x, y, x, y, …), and from where to where up the wall. */
+function wayOf(l: Leg): { at: number[]; low: number; high: number } {
+  let w = ways.get(l);
+  if (!w) {
+    w = { at: [], low: Infinity, high: -Infinity };
+    for (let t = l.from; t <= l.to; t += 0.012) {
+      const { x, y } = l.rail ? l.rail.at(l.rail.k(t)) : l.way ? l.way(clamp((t - l.from) / Math.max(1e-3, l.to - l.from), 0, 1)) : onLeg(l, t);
+      w.at.push(x, y);
+      w.low = Math.min(w.low, y);
+      w.high = Math.max(w.high, y);
+    }
+    ways.set(l, w);
+  }
+  return w;
+}
 /** Where along a rail its light is: before the ball is on it, and when it has left, the light is beyond its ends, so a rail that waits is dark. */
 export const railLight = (r: Rail, t: number) => r.k(t) + ((t < r.from ? t - r.from : t > r.to ? t - r.to : 0) * 3) / r.length;
 
-/** Going up and down the ball comes past a rail again: where it flies through, the rail has a gap. */
-function openRail(rail: Rail, legs: Leg[], r: number) {
+/** How much of a rail is there (0..1). */
+const drawn = (rail: Rail) => rail.parts.reduce((n, p) => n + p.b - p.a, 0);
+/** How much of that is left when the ball comes past it on these ways (0..1). */
+export function railLeft(rail: Rail, legs: readonly Leg[], r: number): number {
+  const one = { ...rail };
+  openRail(one, legs, r, true);
+  return drawn(one) / (drawn(rail) || 1);
+}
+
+/** The ball comes past a rail again: where it flies through, the rail has a gap. Gives back the ones of which hardly half is left. */
+export function openRails(rails: readonly Rail[], legs: readonly Leg[], r: number): Laid["bare"] {
+  for (const rail of rails) openRail(rail, legs, r, true);
+  return rails.filter((rail) => drawn(rail) < 0.55);
+}
+
+/** One rail of them. `rolls`: also where the ball comes past on another rail. */
+export function openRail(rail: Rail, legs: readonly Leg[], r: number, rolls = false) {
   const n = Math.max(4, Math.ceil(rail.length / 0.08));
   const shut = new Uint8Array(n + 1);
   const pts = rail.parts.length ? Array.from({ length: n + 1 }, (_, i) => rail.at(i / n)) : [];
-  const [low, high] = [Math.min(...pts.map((p) => p.y)) - 1, Math.max(...pts.map((p) => p.y)) + 1];
-  const wide = Math.ceil((r + 0.15) / (rail.length / n));
+  const near = rolls ? 2 * r : 1;
+  const [low, high] = [Math.min(...pts.map((p) => p.y)) - near, Math.max(...pts.map((p) => p.y)) + near];
+  const [left, right] = rolls ? [Math.min(...pts.map((p) => p.x)) - near, Math.max(...pts.map((p) => p.x)) + near] : [-Infinity, Infinity];
+  // (A short one has no length to give away: there the gap is just as wide as the ball needs it.)
+  const wide = Math.ceil((rolls ? Math.min(r + 0.15, 0.1 * rail.length) : r + 0.15) / (rail.length / n));
   for (const l of legs) {
-    if (l.rail || !pts.length) continue;
+    if ((l.rail && (!rolls || l.rail === rail)) || !pts.length) continue;
     // Where the ball comes on or rolls off it only brushes the tip.
     const by = Math.abs(l.from - rail.to) < 1e-3 || Math.abs(l.to - rail.from) < 1e-3 ? 0 : wide;
-    for (let t = l.from; t <= l.to; t += 0.012) {
-      const b = onLeg(l, t);
-      if (b.y < low || b.y > high) continue;
+    const way = wayOf(l);
+    if (way.high < low || way.low > high) continue;
+    for (let s = 0; s < way.at.length; s += 2) {
+      const [x, y] = [way.at[s], way.at[s + 1]];
+      if (y < low || y > high || x < left || x > right) continue;
       for (const p of rail.parts)
         for (let i = Math.ceil(p.a * n); i <= p.b * n; i++) {
           const q = pts[i];
           // (Where it lies: under the ball, as far as the ball is thick.)
-          if (Math.hypot(q.x + p.side * q.hy * r - b.x, q.y - p.side * q.hx * r - b.y) < r * 0.82) for (let k = Math.max(0, i - by); k <= Math.min(n, i + by); k++) shut[k] = 1;
+          if (Math.hypot(q.x + p.side * q.hy * r - x, q.y - p.side * q.hx * r - y) < r * 0.82) for (let k = Math.max(0, i - by); k <= Math.min(n, i + by); k++) shut[k] = 1;
         }
     }
   }
@@ -872,7 +977,7 @@ function openRail(rail: Rail, legs: Leg[], r: number) {
       if (open && a < 0) a = i;
       if (!open && a >= 0) {
         // (A tiny piece alone would only look like a mistake.)
-        if (((i - 1 - a) / n) * rail.length >= 0.4) out.push({ ...p, a: a / n, b: (i - 1) / n });
+        if (((i - 1 - a) / n) * rail.length >= (rolls ? 0.25 : 0.4)) out.push({ ...p, a: a / n, b: (i - 1) / n });
         a = -1;
       }
     }
