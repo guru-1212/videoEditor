@@ -278,6 +278,8 @@ export interface Part {
   only?: string;
   /** Glass, or wings: one can look through it, and it throws no shadow. */
   glass?: boolean;
+  /** Always wood, whatever the figure is made of. */
+  wood?: boolean;
   build(clay: Clay): void;
 }
 
@@ -533,11 +535,11 @@ const BLADE: Part = {
     }, { slot: 1, grain: 0.9, gloss: 0.3 }, { round: true, exact: true });
   },
 };
-/** `wall`: how far the wall is behind the middle of the stand, in metres of the figure. */
-const stand = (wall: number): Part => ({
+const STAND: Part = {
   name: "stand",
   bones: ["stand"],
   slots: ["stand"],
+  wood: true,
   build(c) {
     const S = RIG.stand;
     const flat = S.z / S.x;
@@ -547,14 +549,22 @@ const stand = (wall: number): Part => ({
       return k * (1 - 0.5 * Math.exp(-(dx * dx + dz * dz) / 0.011));
     }, 1);
     c.lathe([[0.001, -S.h], [S.x * 0.9, -S.h], [S.x * 0.975, -S.h * 0.88], [S.x, -S.h * 0.66], [S.x, -S.h * 0.34], [S.x * 0.972, -S.h * 0.1], [S.x * 0.91, 0], [S.x * 0.74, 0], [S.x * 0.56, 0], [S.x * 0.36, 0], [S.x * 0.16, 0], [0.001, 0]], 30, { slot: 1, grain: 1, gloss: 0.5, shade: (x, y, z) => (y > -0.005 ? feet(x, y, z) : y < -S.h * 0.8 ? 0.6 : 1) }, { flat, lie: true });
-    // The pin goes down to the wall and ends in a round foot: so it stays behind the stand.
-    const drop = 0.34;
-    const long = Math.hypot(wall, drop);
-    const lay = new T.Matrix4().makeRotationX(-Math.PI / 2 - Math.atan2(drop, wall)).setPosition(0, -S.h - 0.02, 0);
-    c.lathe([[0.001, -0.06], [0.05, -0.05], [0.055, 0], [0.055, long]], 10, { slot: 1, c: [0.8, 0.8, 0.8], grain: 0.8, gloss: 0.4, shade: (_x, _y, z) => (z > -0.25 ? 0.6 : 1) }, { move: lay, lie: true });
-    c.lathe([[0.001, -0.05], [0.1, -0.05], [0.13, -0.045], [0.15, -0.025], [0.15, 0.02]], 14, { slot: 1, c: [0.8, 0.8, 0.8], grain: 0.8, gloss: 0.4 }, { move: new T.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, -S.h - 0.02 - drop, -wall), lie: true });
   },
-});
+};
+/** It holds the stand: it goes down to the wall and ends in a round foot, so it stays behind the stand. 0 is where it begins. Built for a wall one metre (of the figure) behind, and stretched to where the wall is, see pinOf. */
+const PIN: Part = {
+  name: "pin",
+  bones: ["stand"],
+  slots: ["stand"],
+  wood: true,
+  build(c) {
+    const drop = 0.34;
+    const lay = new T.Matrix4().makeRotationX(-Math.PI / 2 - Math.atan2(drop, 1));
+    c.lathe([[0.001, -0.06], [0.05, -0.05], [0.055, 0], [0.055, Math.hypot(1, drop)]], 10, { slot: 1, c: [0.8, 0.8, 0.8], grain: 0.8, gloss: 0.4, shade: (_x, _y, z) => (z > -0.25 ? 0.6 : 1) }, { move: lay, lie: true });
+    c.lathe([[0.001, -0.05], [0.1, -0.05], [0.13, -0.045], [0.15, -0.025], [0.15, 0.02]], 14, { slot: 1, c: [0.8, 0.8, 0.8], grain: 0.8, gloss: 0.4 }, { move: new T.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, -drop, -1), lie: true });
+  },
+};
+const pinOf = (toy: Toy): Bone => ({ at: [0, -RIG.stand.h - 0.02, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, (toy.at[2] - WALL3) / toy.scale] });
 
 /* ------------------------------------------------------------------ */
 /* Materials                                                             */
@@ -643,6 +653,8 @@ export interface Figure {
   lit: number;
   /** 0..1: it grows out of its place, or goes away at the end. Missing = 1. */
   size?: number;
+  /** Only its light is seen, see Toy3. */
+  below?: boolean;
   /** (Worked out here: the colour of its own light, see Character.halo.) */
   glow?: T.Color;
 }
@@ -651,6 +663,8 @@ export interface CrewLook {
   choice?: Choice;
   /** The reel's own colour. */
   theme?: string;
+  /** The middle of all figures that are seen. */
+  mid?: readonly [x: number, y: number];
 }
 
 interface Batch {
@@ -666,29 +680,92 @@ interface Batch {
 const BLUR = 9;
 const BLUR_LONG = 0.07;
 const M = new Float32Array(16);
+const MID = new T.Vector3();
+
+let dot: T.Texture | null = null;
+/** So many corners and triangles one figure needs at most: two lights on the wall, and the blur. */
+const CORNERS = 8 + (BLUR + 1) * 5;
+const FACES = 4 + BLUR * 8;
+/** Light on the wall behind a lit blade, and the blur of fast bats: one mesh for all. Written anew for each picture, in buffers that are kept and only grow. */
+class Lights {
+  readonly mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>;
+  private room = 0;
+  private corners = 0;
+  private count = 0;
+  private list: T.BufferAttribute[] = [];
+
+  constructor() {
+    this.mesh = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ map: (dot ??= softDot()), vertexColors: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, transparent: true, depthWrite: false, toneMapped: false, side: T.DoubleSide }));
+    this.mesh.frustumCulled = false;
+  }
+  begin(figures: number) {
+    this.corners = this.count = 0;
+    if (figures <= this.room) return;
+    this.room = Math.max(8, Math.ceil(figures * 1.5));
+    this.mesh.geometry.dispose();
+    const g = (this.mesh.geometry = new T.BufferGeometry());
+    this.list = [3, 2, 4].map((size) => new T.BufferAttribute(new Float32Array(this.room * CORNERS * size), size));
+    this.list.forEach((a, i) => g.setAttribute(["position", "uv", "color"][i], a));
+    const index = new T.BufferAttribute(new Uint16Array(this.room * FACES * 3), 1);
+    g.setIndex(index);
+    this.list.push(index);
+    for (const a of this.list) a.setUsage(T.DynamicDrawUsage);
+  }
+  /** A corner in INK's colour, and which one it is. `cover` 0: it only adds light; otherwise it also hides so much of what is behind it. */
+  corner(p: readonly number[], u: number, v: number, k: number, cover = 0): number {
+    const [at, uv, colour] = this.list;
+    at.setXYZ(this.corners, p[0], p[1], p[2]);
+    uv.setXY(this.corners, u, v);
+    colour.setXYZW(this.corners, INK.r * k, INK.g * k, INK.b * k, cover);
+    return this.corners++;
+  }
+  face(a: number, b: number, c: number) {
+    const { array } = this.list[3];
+    array[this.count++] = a;
+    array[this.count++] = b;
+    array[this.count++] = c;
+  }
+  /** A round light on the wall. */
+  spot(x: number, y: number, z: number, s: number, k: number) {
+    const [a, b, c, d] = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => this.corner([x + (u * 2 - 1) * s, y + (v * 2 - 1) * s, z], u, v, k));
+    this.face(a, b, c);
+    this.face(a, c, d);
+  }
+  end(mid: readonly [number, number]) {
+    this.mesh.visible = this.count > 0;
+    // (What one can look through is drawn from the back to the front, by the middle of its sphere: this is on the wall, behind the glass of every figure.)
+    (this.mesh.geometry.boundingSphere ??= new T.Sphere()).set(MID.set(mid[0], mid[1], WALL3), 99);
+    this.mesh.geometry.setDrawRange(0, this.count);
+    this.list.forEach((a, i) => {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, i < 3 ? this.corners * a.itemSize : this.count);
+      a.needsUpdate = true;
+    });
+  }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}
 
 export class ToyCrew {
   readonly root = new T.Group();
   private batches: Batch[] = [];
   private mats: { wood: T.MeshStandardMaterial; blade: T.MeshStandardMaterial; body: T.MeshStandardMaterial; glass: T.MeshStandardMaterial | null };
   private room = 0;
-  private wall = -1;
   private slots: Slots;
   private kept = new Map<string, Record<string, T.Color>>();
-  /** Light on the wall behind a lit blade, and the blur of fast bats: one mesh for all. */
-  private light: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>;
+  private light = new Lights();
 
   /** (Made by crewWork: its parts come one after the other.) */
   constructor(readonly who: Character = WOODEN_CRICKETER, private q = 1) {
     const wood = timber(false);
     this.mats = { wood, blade: timber(true), body: who.soft ? soft() : wood, glass: who.parts.some((p) => p.glass) ? glass() : null };
     this.slots = { ...SHARED_SLOTS, ...who.slots };
-    this.light = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ map: softDot(), vertexColors: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, transparent: true, depthWrite: false, toneMapped: false, side: T.DoubleSide }));
-    this.light.frustumCulled = false;
-    this.root.add(this.light);
+    this.root.add(this.light.mesh);
   }
   *build(): Work<void> {
-    for (const part of [...this.who.parts, handle(this.who), BLADE]) {
+    for (const part of [...this.who.parts, handle(this.who), BLADE, STAND, PIN]) {
       yield;
       this.add(part, part === BLADE);
     }
@@ -731,7 +808,7 @@ export class ToyCrew {
         b.geometry.setAttribute(["inkA", "inkB", "inkC"][i], a);
         return a;
       });
-      const m = (b.mesh = new T.InstancedMesh(b.geometry, b.blade ? this.mats.blade : b.part.glass ? this.mats.glass! : b.part.name === "stand" ? this.mats.wood : this.mats.body, many));
+      const m = (b.mesh = new T.InstancedMesh(b.geometry, b.blade ? this.mats.blade : b.part.glass ? this.mats.glass! : b.part.wood ? this.mats.wood : this.mats.body, many));
       m.instanceMatrix.setUsage(T.DynamicDrawUsage);
       m.castShadow = m.receiveShadow = !b.part.glass;
       m.frustumCulled = false;
@@ -743,37 +820,23 @@ export class ToyCrew {
   set(figures: readonly Figure[], t: number, look: CrewLook = {}) {
     this.root.visible = figures.length > 0;
     if (!figures.length) return;
-    // The pin of the stand ends at the wall; all figures of a reel stand about as far from it.
-    const far = Math.max(...figures.map((f) => (f.toy.at[2] - WALL3) / f.toy.scale));
-    if (Math.abs(far - this.wall) > 0.02) {
-      const old = this.batches.findIndex((b) => b.part.name === "stand");
-      if (old >= 0) {
-        const [b] = this.batches.splice(old, 1);
-        if (b.mesh) {
-          this.root.remove(b.mesh);
-          b.mesh.dispose();
-        }
-        b.geometry.dispose();
-      }
-      this.wall = far;
-      this.add(stand(far));
-      this.room = 0;
-    }
     this.grow(figures.length);
     for (const b of this.batches) b.used = 0;
+    const mid = look.mid ?? middle(figures);
     const key = JSON.stringify([look.choice, look.theme]);
     if (this.kept.size > 400) this.kept.clear();
     for (const f of figures) {
-      const bones = f.bones ?? bonesAt(f.toy, t, f.ball);
-      const variant = this.variantOf(f.n, look);
       const id = `${f.n % 1000}${key}`;
       let colours = this.kept.get(id);
       if (!colours) this.kept.set(id, (colours = coloursOf(this.slots, look.choice ?? {}, f.n % 1000, look.theme)));
       if (this.who.halo) f.glow = colours[this.who.halo.slot];
+      if (f.below) continue;
+      const bones = f.bones ?? bonesAt(f.toy, t, f.ball);
+      const variant = this.variantOf(f.n, look);
       for (const b of this.batches) {
         if (b.part.only && b.part.only !== variant) continue;
         for (const name of b.part.bones) {
-          b.mesh!.instanceMatrix.array.set(matrixOf(f.toy, bones[name], f.size ?? 1), b.used * 16);
+          b.mesh!.instanceMatrix.array.set(matrixOf(f.toy, b.part === PIN ? pinOf(f.toy) : bones[name], f.size ?? 1), b.used * 16);
           for (let i = 0; i < 3; i++) {
             const c = b.part.slots[i] ? colours[b.part.slots[i]] : WHITE;
             if (b.blade && i === 0) INK.setRGB(f.c[0] / 255, f.c[1] / 255, f.c[2] / 255, T.SRGBColorSpace).multiplyScalar(0.55).lerp(c, 1 - Math.min(1, f.lit * 3));
@@ -789,42 +852,27 @@ export class ToyCrew {
       const m = b.mesh!;
       m.count = b.used;
       m.visible = b.used > 0;
+      if (b.part.glass) (m.boundingSphere ??= new T.Sphere()).set(MID.set(mid[0], mid[1], 0), 99);
       m.instanceMatrix.needsUpdate = true;
       for (const a of b.inks) a.needsUpdate = true;
     }
-    this.lights(figures, t);
+    this.lights(figures, t, mid);
   }
 
-  private lights(figures: readonly Figure[], t: number) {
-    const pos: number[] = [];
-    const uv: number[] = [];
-    const col: number[] = [];
-    const idx: number[] = [];
-    // `cover` 0: it only adds light; otherwise it also hides so much of what is behind it.
-    const put = (p: readonly number[], u: number, v: number, k: number, cover = 0) => {
-      pos.push(p[0], p[1], p[2]);
-      uv.push(u, v);
-      col.push(INK.r * k, INK.g * k, INK.b * k, cover);
-    };
+  private lights(figures: readonly Figure[], t: number, mid: readonly [number, number]) {
+    const { light } = this;
+    light.begin(figures.length);
     for (const f of figures) {
       const size = f.size ?? 1;
       const halo = this.who.halo;
       if (halo) {
-        const s = 1.9 * f.toy.scale;
-        const [x, y] = [f.toy.at[0], f.toy.at[1] + halo.y * f.toy.scale];
         INK.copy(f.glow ?? WHITE);
-        const i = pos.length / 3;
-        for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) put([x + (u * 2 - 1) * s, y + (v * 2 - 1) * s, WALL3 + 0.025], u, v, halo.power * size);
-        idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+        light.spot(f.toy.at[0], f.toy.at[1] + halo.y * f.toy.scale, WALL3 + 0.025, 1.9 * f.toy.scale, halo.power * size);
       }
       if (f.lit > 0.01) {
-        const s = 2.5 * f.toy.scale;
-        const b = batAt(f.toy, t);
-        const [x, y] = inScene(f.toy, onBone(b, 0, -B.mid));
+        const [x, y] = inScene(f.toy, onBone(batAt(f.toy, t), 0, -B.mid));
         INK.setRGB(f.c[0] / 255, f.c[1] / 255, f.c[2] / 255, T.SRGBColorSpace);
-        const i = pos.length / 3;
-        for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) put([x + (u * 2 - 1) * s, y + (v * 2 - 1) * s, WALL3 + 0.03], u, v, 0.13 * f.lit * size);
-        idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+        light.spot(x, y, WALL3 + 0.03, 2.5 * f.toy.scale, 0.13 * f.lit * size);
       }
       // The blur: where the blade just was, only while it is fast.
       const now = batAt(f.toy, t);
@@ -833,28 +881,24 @@ export class ToyCrew {
       const much = smooth(3.5, 11, fast);
       if (much < 0.01) continue;
       INK.setRGB(0.62, 0.45, 0.27).lerp(WARM.setRGB(f.c[0] / 255, f.c[1] / 255, f.c[2] / 255, T.SRGBColorSpace), Math.min(1, f.lit * 2));
-      const first = pos.length / 3;
       const across = [-0.1, -0.26, -0.43, -0.55, -B.toe - 0.03];
       const wide = across.length;
       for (let i = 0; i <= BLUR; i++) {
         const k = i / BLUR;
         const b = i ? batAt(f.toy, t - k * BLUR_LONG) : now;
-        across.forEach((y, j) => {
+        const row = across.map((y, j) => {
           const a = 0.85 * much * size * (1 - k) ** 1.2 * [0, 0.5, 0.9, 0.8, 0][j];
           // (The picture mixes colours as they are seen, not as light: so the part must be made smaller the same way.)
-          put(inScene(f.toy, onBone(b, 0, y, -0.012)), 0.5, 0.5, a ** 2.2, a);
+          return light.corner(inScene(f.toy, onBone(b, 0, y, -0.012)), 0.5, 0.5, a ** 2.2, a);
         });
-        if (i < BLUR) for (let j = 0, a = first + i * wide; j < wide - 1; j++, a++) idx.push(a, a + 1, a + wide, a + 1, a + wide + 1, a + wide);
+        if (i < BLUR)
+          for (let j = 0, a = row[0]; j < wide - 1; j++, a++) {
+            light.face(a, a + 1, a + wide);
+            light.face(a + 1, a + wide + 1, a + wide);
+          }
       }
     }
-    this.light.visible = idx.length > 0;
-    if (!idx.length) return;
-    this.light.geometry.dispose();
-    const g = (this.light.geometry = new T.BufferGeometry());
-    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-    g.setAttribute("color", new T.Float32BufferAttribute(col, 4));
-    g.setIndex(idx);
+    light.end(mid);
   }
 
   dispose() {
@@ -862,8 +906,7 @@ export class ToyCrew {
       b.mesh?.dispose();
       b.geometry.dispose();
     }
-    this.light.geometry.dispose();
-    this.light.material.dispose();
+    this.light.dispose();
     for (const m of Object.values(this.mats)) m?.dispose();
   }
 }
@@ -875,6 +918,8 @@ export function* crewWork(who: Character, q = 1): Work<ToyCrew> {
   yield* crew.build();
   return crew;
 }
+/** The middle of some figures. */
+export const middle = (list: readonly { toy: Toy }[]): [number, number] => [0, 1].map((i) => list.reduce((v, f) => v + f.toy.at[i], 0) / Math.max(1, list.length)) as [number, number];
 const WHITE = new T.Color(1, 1, 1);
 const INK = new T.Color();
 const WARM = new T.Color();

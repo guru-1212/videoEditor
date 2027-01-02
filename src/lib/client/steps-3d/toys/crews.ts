@@ -9,7 +9,7 @@ import { setMaking, tellMade } from "../making";
 import { Maker } from "../names/maker";
 import { finish } from "../names/work";
 import { characterOf, loadFigure } from "./figures";
-import { crewWork, type ToyCrew } from "./toy";
+import { crewWork, middle, type ToyCrew } from "./toy";
 
 /** Seen from further away the figures have fewer corners: nobody can tell, and there are many more of them. */
 const FEWER = 0.72;
@@ -52,8 +52,9 @@ export class Crews {
     }
     const c = f.colors[0];
     const theme = c && `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+    const mid = middle(list);
     // (The colours are this figure's own: another one shows its usual ones for that moment.)
-    this.last.forEach((key, i) => this.crews.get(key)?.set(this.last.length > 1 ? list.filter((q) => q.n % this.last.length === i) : list, t, { choice: now ? kinds[keys.indexOf(key)].wear : {}, theme }));
+    this.last.forEach((key, i) => this.crews.get(key)?.set(this.last.length > 1 ? list.filter((q) => q.n % this.last.length === i) : list, t, { choice: now ? kinds[keys.indexOf(key)].wear : {}, theme, mid }));
   }
 
   /** Another reel was opened: nothing of the last one is shown in it. */

@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { shotOf, TILES, WALLS } from "@/lib/client/steps-shots";
 import { newSteps, sampleClips, sampleSong, STEP_LOOKS, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { dot3, flatLook, setSteps3D, view3, type Frame3 } from "@/lib/engine/beat-steps-3d";
+import { inPicture } from "@/lib/engine/beat-steps-camera";
+import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { SurfacePool, type Surface } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
 import { defaultTracks } from "@/lib/engine/project";
@@ -81,6 +83,36 @@ describe("Beat Steps in 3D", () => {
         expect(Math.abs(x), `${camera} ${t.toFixed(2)} x`).toBeLessThan(1);
         expect(Math.abs(y), `${camera} ${t.toFixed(2)} y`).toBeLessThan(1);
       }
+    }
+  });
+
+  it("draws every figure that is seen, from every camera, and none that is far out of the picture", () => {
+    for (const [camera, zoom] of [["front", 1], ["high", 1], ["tilt", 1.2], ["wide", 1], ["high", 0.5]] as const) {
+      let f: Frame3 | null = null;
+      setSteps3D({ draw: (x) => ((f = x), null) });
+      const look = { ...withPreset(look3(), "toys"), camera, zoom, ending: "none" as const };
+      const clips = sampleClips(look, sampleSong(12), 12);
+      const all = stepsScene(clips[0], clips, 9 / 16).layout.toys!.list;
+      let [seen, left] = [0, 0];
+      for (let t = 1; t < 11; t += 0.7) {
+        draw(look, t, [45, 80]);
+        const { view, toys } = f! as Frame3;
+        for (const q of all) {
+          const box = [q.body.left, q.body.right].flatMap((x) => [q.body.low, q.body.high].map((y) => inPicture(view, 9 / 16, x, y, q.at[2])));
+          const drawn = toys!.list.find((v) => v.toy.at === q.at);
+          if (box.some(([x, y]) => x > 0 && x < 1 && y > 0 && y < 1)) {
+            seen++;
+            expect(drawn && !drawn.below, `${camera} ${zoom} ${t.toFixed(1)}`).toBe(true);
+          }
+          // (Half a picture away.)
+          if (box.every(([, y]) => y < -0.5 || y > 1.5)) {
+            left++;
+            expect(!drawn || drawn.below, `${camera} ${zoom} ${t.toFixed(1)}`).toBe(true);
+          }
+        }
+      }
+      expect(seen).toBeGreaterThan(30);
+      expect(left).toBeGreaterThan(20);
     }
   });
 

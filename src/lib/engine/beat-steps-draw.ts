@@ -792,22 +792,26 @@ function tileTones(look: BeatStepsLook) {
   return t;
 }
 
+/** No figure reaches further to the viewer than this; and out of the picture by so much nothing is seen of it any more: its shadow falls about one unit down, and the light round it isn't wider. */
+const [TOY_FRONT, TOY_SPARE] = [0.3, 1.3];
 /** The figures that are seen now: how they stand, where they look, and how their bats glow. */
-function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, band: Band | undefined, cam: { y: number; view: number }, colors: Rgb[], strength: number): Toys3 | null {
+function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, view: View3, ratio: number, colors: Rgb[], strength: number): Toys3 | null {
   const crew = l.toys && toysOf(look);
   if (!crew) return null;
   const e = l.ending && t >= l.ending.from ? l.ending : null;
   const list: Toy3[] = [];
   const ball = lookAt((x) => ballAt(l, clamp(x, l.start, l.end)), t);
+  const band = bandOf(view, ratio, TOY_FRONT);
   l.toys!.list.forEach((toy, n) => {
-    if (band ? !inBand(band, toy.body.low, toy.swing.high) : Math.abs(toy.at[1] + 0.8 * toy.scale - cam.y) > cam.view * 0.8) return;
+    const high = Math.max(toy.body.high, toy.swing.high);
+    if (!inBand(band, Math.min(toy.body.low, toy.swing.low), high, TOY_SPARE)) return;
     // When the shape at the end comes together they go, the last one after its swing.
     const size = e ? smooth(1 - (t - e.from - (toy.hits.some((h) => h.t > e.from - 0.3) ? 0.16 : 0.04)) / 0.4) : 1;
     if (size < 0.02) return;
     // (Those who only watch take the next colour in turn.)
     let i = toy.own[0] ?? n;
     for (const k of toy.own) if ((l.steps[k]?.at ?? Infinity) <= t) i = k;
-    list.push({ toy, n, c: colors[((toy.own.length ? l.steps[i]?.color : null) ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball });
+    list.push({ toy, n, c: colors[((toy.own.length ? l.steps[i]?.color : null) ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball, below: high < band.low });
   });
   return { kinds: crew.kinds, list, t };
 }
@@ -923,7 +927,7 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
   const other = pair ? secondLook(look, pair) : null;
   const after = sinceDrop >= 0 ? smooth(sinceDrop / 0.5) : 0;
   const wall = COLOURED.has(look.wall) ? mix(rgb(look.wallColor), rgb(look.dropColor), after) : rgb(look.wallColor);
-  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, ...(l.toys && { toys: toysNow(l, look, t, band, cam, colors, strength) }), panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), ...(l.signs && { sign: signNow(l, look, t, level), signs: l.signs }), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
+  return { W, H, r: l.r, look: l.place ? { ...look, wall: "video", decor: false } : look, place: l.place, colors, wall, view, cam, band, zoom, t: t - l.start, level, ...(tile ? { metal: tile.metal } : look.step === "plate" && { metal: PLATE_METAL }), blocks, rails, ...(l.toys && { toys: toysNow(l, look, t, view, W / H, colors, strength) }), panel: panelAt(l, look, clip, t, env, cam), slabs: slabsAt(l, t, level, colors), art: pictures(l, clip, t, env, cam, band, zoom), ...(l.signs && { sign: signNow(l, look, t, level), signs: l.signs }), lights, ball, trail, second: other && { look: other, ...one(other, 1) }, flood, end: e ? smooth((t - e.from) / 0.6) : 0, seed, best: env.quality === "export" };
 }
 /** The name on the wall, lit by the song and by every landing. */
 function signNow(l: StepsLayout, look: BeatStepsLook, t: number, level: number): Sign3 | null {

@@ -86,6 +86,8 @@ export interface Toy3 {
   size: number;
   /** Where it looks. */
   ball: { x: number; y: number } | null;
+  /** It stands below the picture: only its light is still seen (shadows fall down, too). */
+  below: boolean;
 }
 export interface Toys3 {
   /** Which figure (see beat-steps-figures.ts), and the user's colours for it. More than one take turns (by Toy3.n). */
@@ -263,10 +265,10 @@ export function view3(cam: { x: number; y: number; view: number }, camera: BeatS
 /** The camera that stands straight in front of a photo. */
 export const frontView = (view: number): View3 => ({ pos: [0, 0, view * 1.95], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], fov: 2 * Math.atan(1 / (2 * 1.95)) });
 
-/** From where to where something can be seen, on the wall and as far in front of it as steps reach. `ratio`: width / height of the picture. */
-export function bandOf(v: View3, ratio: number): Band {
+/** From where to where something can be seen, on the wall and as far in front of it as steps reach (`front`). `ratio`: width / height of the picture. */
+export function bandOf(v: View3, ratio: number, front = 2.1): Band {
   const band = { low: Infinity, high: -Infinity, left: Infinity, right: -Infinity };
-  corners(v, ratio, [WALL3, 2.1], (x, y) => {
+  corners(v, ratio, [WALL3, front], (x, y) => {
     band.low = Math.min(band.low, y);
     band.high = Math.max(band.high, y);
     band.left = Math.min(band.left, x);
@@ -288,7 +290,7 @@ function corners(v: View3, ratio: number, depths: number[], put: (x: number, y: 
 }
 /** Nothing is taken away before it is this far out of the picture: its words and its shadow are gone by then too. */
 const SPARE = 3;
-export const inBand = (b: Band, low: number, high = low) => high > b.low - SPARE && low < b.high + SPARE;
+export const inBand = (b: Band, low: number, high = low, spare = SPARE) => high > b.low - spare && low < b.high + spare;
 
 /** Where the light stands, seen from the middle of the wall. */
 export const KEY3: V3 = [7.6, 6.4, 9.2 - WALL3];
