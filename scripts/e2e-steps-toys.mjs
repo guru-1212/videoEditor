@@ -215,7 +215,11 @@ try {
   const sign = d.locator("[data-making-name=missing]");
   await sign.waitFor({ timeout: 15000 });
   await shot("4-offline");
-  ok(/Could not load the figure/.test(await sign.innerText()), "a figure that can't be loaded: the app says so");
+  const fits = await sign.evaluate((e) => {
+    const [a, b] = [e.getBoundingClientRect(), e.parentElement.getBoundingClientRect()];
+    return a.left >= b.left && a.right <= b.right && e.scrollWidth <= e.clientWidth;
+  });
+  ok(/Could not load the figure/.test(await sign.innerText()) && fits, "a figure that can't be loaded: the app says so, and all of it can be read");
   await page.waitForTimeout(3500);
   ok(await sign.isVisible(), "and goes on saying so while it tries again");
   await page.context().setOffline(false);
@@ -269,9 +273,9 @@ try {
   for (const id of all) {
     await choose(`figure-${id}`);
     await box.and(d.locator(`[data-steps-toys=${id}]`)).waitFor();
-    for (const name of await box.evaluate((e) => [...e.querySelectorAll("[data-steps-choice] > span:last-child, [data-toy-variant] button")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.textContent))) cut.add(name);
+    for (const name of await d.evaluate((e) => [...e.querySelectorAll("[data-steps-choice^=look-] > span:last-child, [data-steps-toys] [data-steps-choice] > span:last-child, [data-toy-variant] button")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.textContent))) cut.add(name);
   }
-  ok(all.length === 13 && !cut.size, `every figure, its colours and its hats: no name is cut off ${[...cut].join(", ")}`);
+  ok(all.length === 13 && !cut.size, `every ready look, every figure, its colours and its hats: no name is cut off ${[...cut].join(", ")}`);
   await choose("figure-king");
   await made();
   await page.setViewportSize({ width: 412, height: 892 });

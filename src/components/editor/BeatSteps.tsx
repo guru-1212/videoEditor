@@ -79,7 +79,7 @@ function useShot(shot: Shot | null): string | undefined {
   return key ? pictures.get(key) : undefined;
 }
 
-export function Tile({ id, name, solid, logo, on, onClick, multi, small, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; /** Four beside each other: more room for the name. */ small?: boolean; children?: React.ReactNode }) {
+export function Tile({ id, name, solid, logo, on, onClick, multi, small, children }: { id: string; name: string; /** Show it in 3D. */ solid: boolean; logo?: string[] | null; on: boolean; onClick: () => void; multi?: boolean; /** Narrow: more room for the name. */ small?: boolean; children?: React.ReactNode }) {
   // The user's own logo is always drawn here.
   const own = !solid || (id === "end-logo" && !!logo);
   const drawn = useShot(own ? shotOf("glow", id, logo) : null);
@@ -619,7 +619,7 @@ function Looks({ look, preset }: { look: BeatStepsLook; preset?: string | null }
       <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1.5" role="group" aria-label="Ready looks">
         {looksOf(look.style).map((l) => (
           <div key={l.id} className="w-[92px] shrink-0 snap-start">
-            <Tile id={`look-${l.id}`} name={l.name} on={preset === l.id} solid={look.style === "3d"} onClick={() => setSteps((s) => void ((s.look = withPreset(look, l.id)), (s.preset = l.id)))} />
+            <Tile id={`look-${l.id}`} name={l.name} small on={preset === l.id} solid={look.style === "3d"} onClick={() => setSteps((s) => void ((s.look = withPreset(look, l.id)), (s.preset = l.id)))} />
           </div>
         ))}
       </div>
