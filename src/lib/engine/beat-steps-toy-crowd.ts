@@ -11,6 +11,8 @@ import type { BeatStepsLook } from "./types";
 const { abs, ceil, floor, max, min } = Math;
 /** The wall in little squares (units). */
 const CELL = 0.08;
+/** They are tried every so many units. */
+const STEP = 0.13;
 /** The air between somebody who watches and the ball, and a rail. */
 const AIR = 0.1;
 const ROD = 0.2;
@@ -118,9 +120,9 @@ export function onlookers(l: StepsLayout, look: BeatStepsLook, ratio: number, se
     const clear = max(0.3, CLEAR * 1.1) * min(1, scale / 0.62);
     interface Spot { x: number; y: number; f: 1 | -1; body: Box; swing: Box; far: number; more: number }
     const spots: Spot[] = [];
-    for (let y = low; y < top; y += CELL) {
+    for (let y = low; y < top; y += STEP) {
       const here = near(y);
-      for (let x = -edge + 0.3 * s; x < edge - 0.3 * s; x += CELL) {
+      for (let x = -edge + 0.3 * s; x < edge - 0.3 * s; x += STEP) {
         const body = bodyBox([x, y], s, room);
         if (body.left < -edge || body.right > edge || !free(body)) continue;
         if (empty && !empty.some((i) => inside(body, i))) continue;

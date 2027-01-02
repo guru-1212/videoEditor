@@ -88,7 +88,7 @@ const PACE = 4;
 const SLOW = 2.7;
 /** The largest figures there are; where rails need room, too; and between very fast notes. */
 const LARGE = 1;
-const LARGE_RAILS = 0.8;
+const LARGE_RAILS = 0.9;
 const LARGE_FAST = 0.74;
 /** Ways that are followed at the same time, ways on that are thought of from each, how many of them are looked at closely, and how many free ones are enough. */
 const KEEP = 9;
