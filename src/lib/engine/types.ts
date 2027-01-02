@@ -660,8 +660,8 @@ export interface BeatStepsSong {
 }
 
 /**
- * What the ball lands on. "auto": every beat and every clear sound between them; "all": also the softest
- * ones; "beats": only the beat; "half": every second beat; "strong": only the strong beats; "heavy": only
+ * What the ball lands on. "auto" (shown as "Notes"): every beat and every clear sound between them; "all":
+ * also the softest ones; "beats" (new reels start with it): only the beat; "half": every second beat; "strong": only the strong beats; "heavy": only
  * the sounds that are loud enough in the pitch the user chose, and between them it rolls.
  */
 export type StepsOn = "auto" | "all" | "beats" | "half" | "strong" | "heavy";
@@ -679,6 +679,8 @@ export interface StepsHeavy {
 export interface BeatStepsSetup {
   look: BeatStepsLook;
   on: StepsOn;
+  /** Made since new reels start with "beats". Before that they started with "auto", so an "auto" without this was not chosen. */
+  mainBeats?: boolean;
   /** What the user set for "heavy". It is kept while another choice is on. */
   heavy?: StepsHeavy;
   /** Words at the top of the reel; empty = none. */

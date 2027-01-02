@@ -146,7 +146,7 @@ export default function TemplatesPage() {
           </span>
           <div className="min-w-0 flex-1 basis-60">
             <h2 className="font-semibold">Beat Steps</h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted">Only a song is needed. A glowing ball bounces from side to side, lands on every beat and every note, runs down stairs in fast parts and slides along rails in quiet ones, with the song’s words on the steps. It bursts at the biggest moment, and at the end the steps form a heart, a name or your logo. Choose the ball, steps, effects, wall and colours.</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">Only a song is needed. A glowing ball bounces from side to side, lands on a step on every beat (and on the notes between them, if you like), runs down stairs in fast parts and slides along rails in quiet ones, with the song’s words on the steps. It bursts at the biggest moment, and at the end the steps form a heart, a name or your logo. Choose the ball, steps, effects, wall and colours.</p>
           </div>
           <Button
             variant="primary"

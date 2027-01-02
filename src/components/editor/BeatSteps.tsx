@@ -1,6 +1,6 @@
 "use client";
 /** What only a "Beat Steps" reel has: the part of the song, its words, and the look (ball, steps, hits, wall, ending) with a live preview. */
-import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Plus, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, Dices, ImagePlus, Loader2, Mic2, Palette, Play, Trash2, X } from "lucide-react";
 import { current } from "immer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fileUrl } from "@/lib/client/api";
@@ -15,7 +15,7 @@ import { setWater } from "@/lib/editor/water-look";
 import { useEditor } from "@/lib/editor/store";
 import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { ART_PHOTOS_MAX, newArt } from "@/lib/engine/beat-steps-art";
-import { bare, calmTubes, layVideo, looksOf, ownWay, previewSteps, songOf, STEP_COLORS, stepsWindow, surprise, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
+import { bare, beatUnsure, calmTubes, layVideo, looksOf, ownWay, previewSteps, songOf, stepsWindow, surprise, withPreset, withStep, withTubes, withWay } from "@/lib/engine/beat-steps";
 import { BALL_COLORS } from "@/lib/engine/beat-steps-ball";
 import { STEPS_FONT } from "@/lib/engine/beat-steps-draw";
 import { newHeavy } from "@/lib/engine/beat-steps-heavy";
@@ -111,9 +111,9 @@ export const Grid = ({ label, children }: { label: string; children: React.React
 );
 
 const ONS: { value: StepsOn; label: string; title: string }[] = [
-  { value: "auto", label: "Auto", title: "Every beat, and every note you clearly hear, also the fast ones" },
-  { value: "all", label: "All", title: "Everything, also the very soft sounds" },
   { value: "beats", label: "Beats", title: "Only the steady beat, no notes between" },
+  { value: "auto", label: "Notes", title: "Every beat, and every note you clearly hear, also the fast ones" },
+  { value: "all", label: "All", title: "Everything, also the very soft sounds" },
   { value: "half", label: "Half", title: "Calm: every second beat" },
   { value: "strong", label: "Strong", title: "Only the strong beats" },
   { value: "heavy", label: "Heavy", title: "You choose how loud and how deep a sound must be; until the next one the ball rolls" },
@@ -759,6 +759,15 @@ export function StepsSongPart() {
   const { win, song, landings } = info;
   const on = (water ?? steps!).on;
   const ons = water ? DROPS_ON : ONS;
+  const landOn = (v: StepsOn) =>
+    water
+      ? setWater((s) => void (s.on = v))
+      : setSteps((s) => {
+          s.on = v;
+          // Chosen by hand now: the next reel starts with it, also when it is "Notes".
+          s.mainBeats = true;
+          if (v === "heavy") s.heavy ??= newHeavy();
+        });
   const D = a.duration;
   const full = win.end - win.start >= D - 0.5;
   // The chosen length, not the window: that ends on a beat, a little earlier.
@@ -841,10 +850,18 @@ export function StepsSongPart() {
         </p>
       </div>
       <Field label={water ? "A drop falls on" : "The ball lands on"} hint={<span data-steps-landings={landings}>{landings} {water ? "drops" : "landings"}</span>}>
-        <Segmented<StepsOn> className={cn("w-full [&>button]:h-9", !water && "[&>button]:px-1")} value={on} onChange={(v) => (water ? setWater((s) => void (s.on = v)) : setSteps((s) => void ((s.on = v), v === "heavy" && (s.heavy ??= newHeavy()))))} options={ons} />
+        <Segmented<StepsOn> className={cn("w-full [&>button]:h-9", !water && "[&>button]:px-1")} value={on} onChange={landOn} options={ons} />
         <p className="mt-1 text-[11px] text-faint" data-steps-on-text>
           {ons.find((o) => o.value === on)?.title}.
         </p>
+        {!water && beatUnsure(on, a) && (
+          <div className="mt-2 flex items-center gap-3 rounded-lg border border-line p-2.5" data-steps-unsure>
+            <p className="min-w-0 flex-1 text-xs text-muted">The beat of this song is hard to find. If the ball misses beats, add the notes.</p>
+            <Button size="sm" className="h-10 shrink-0" onClick={() => landOn("auto")}>
+              Add the notes
+            </Button>
+          </div>
+        )}
       </Field>
       {steps && !water && on === "heavy" && (
         <>

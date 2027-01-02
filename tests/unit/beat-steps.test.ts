@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, looksOf, STEP_LOOKS, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { beatUnsure, generateSteps, layVideo, newSteps, previewSteps, refreshSteps, restyleSteps, sampleClips, sampleSong, songOf, looksOf, stepsClips, stepsWindow, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { ballAt, cameraAt, endingTime, lastStepAt } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { workBetween } from "@/lib/engine/beat-steps-later";
@@ -287,6 +287,7 @@ function noteProject() {
   const fast = Array.from({ length: 20 }, (_, i) => 12 + i * 0.1).filter((t) => beats.every((b) => Math.abs(b.time - t) > 0.05));
   const notes = [...beats, ...fast.map((time) => ({ time, strength: 0.3 })), { time: 20.69, strength: 0.1 }, { time: 21.09, strength: 0.17 }].sort((a, b) => a.time - b.time);
   r.project.analysis!.notes = notes;
+  r.project.steps!.on = "auto";
   return { ...r, fast };
 }
 
@@ -318,14 +319,28 @@ describe("Beat Steps: every note", () => {
     expect(songOf(r.project, 0, 30).hits.some((h) => Math.abs(h.t - 8) < 0.06)).toBe(false);
   });
 
-  it("music without any beat, such as a piano alone, is followed by its notes", () => {
+  it("music without any beat, such as a piano alone: says so, and is followed by its notes when they are chosen", () => {
     const r = songProject();
     r.project.beats = [];
-    r.project.analysis!.beats = [];
-    r.project.analysis!.notes = Array.from({ length: 100 }, (_, i) => ({ time: 0.7 + i * 0.57, strength: 0.6 }));
+    Object.assign(r.project.analysis!, { beats: [], bpmConfidence: 0, notes: Array.from({ length: 100 }, (_, i) => ({ time: 0.7 + i * 0.57, strength: 0.6 })) });
+    const hits = () => ballOf(r.project.clips).fx!.steps!.song.hits.length;
+    expect(make(r).warnings.join()).toMatch(/nothing to land on. Choose Notes/);
+    expect([hits(), beatUnsure("beats", r.project.analysis!)]).toEqual([0, true]);
+    r.project.steps!.on = "auto";
     expect(make(r).warnings).toEqual([]);
-    const { hits } = ballOf(r.project.clips).fx!.steps!.song;
-    expect(hits.length).toBe(100);
+    expect(hits()).toBe(100);
+  });
+
+  it("offers the notes only where the beat itself is unsure, and never adds them by itself", () => {
+    const { project } = noteProject();
+    const heard = (bpmConfidence?: number, manualBpm: number | null = null) => ({ ...project.analysis!, bpmConfidence, params: { sensitivity: 0.5, manualBpm } }) as BeatAnalysis;
+    expect([0, 0.3, 0.59, 0.6, 1].map((c) => beatUnsure("beats", heard(c)))).toEqual([true, true, true, false, false]);
+    // A tempo typed by hand is sure, and older songs don't say how sure they are.
+    expect([heard(0.3, 92), heard(), project.analysis!].map((a) => beatUnsure("beats", a))).toEqual([false, false, false]);
+    for (const on of ["auto", "all", "half", "strong", "heavy"] as const) expect(beatUnsure(on, heard(0.3)), on).toBe(false);
+    const hits = (c: number) => songOf({ ...project, analysis: heard(c), steps: { ...project.steps!, on: "beats" } }, 0, 30).hits;
+    expect(hits(0.3)).toEqual(hits(1));
+    expect(hits(0.3).filter((h) => h.t > 12 && h.t < 14).length).toBe(4);
   });
 
   it("words are not on every one of the fast steps", () => {
@@ -614,6 +629,7 @@ describe("Beat Steps: in the editor", () => {
     const e = open();
     const p = structuredClone(e.one);
     p.steps!.look.shift = undefined;
+    p.steps!.on = "auto";
     p.beats = p.beats.filter((b) => b.time !== 26);
     p.analysis!.notes = undefined;
     p.clips = refreshSteps(p);

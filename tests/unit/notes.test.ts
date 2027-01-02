@@ -32,7 +32,7 @@ describe("hearing every note", () => {
       p.analysis = a;
       p.beats = markersFromAnalysis(a);
       p.audioAssetId = "s";
-      p.steps = newSteps();
+      p.steps = { ...newSteps(), on: "auto" };
       const r = score(s, songOf(p, 0, s.seconds).hits.map((h) => h.t));
       expect(r.recall).toBeGreaterThanOrEqual(least);
       expect(r.wrong).toBeLessThan(6);

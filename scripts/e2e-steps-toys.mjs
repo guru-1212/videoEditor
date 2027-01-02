@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * The toy cricketers of a "Beat Steps" reel, tapped through in the phone build at phone size (and on a narrow phone):
- * the ready look, twelve figures and the mixed ones, ready colours and single colours that stay with their figure, what
- * is said where there is no room for them, and the exported MP4.
+ * the ready look, twelve figures and the mixed ones, one that is chosen without a connection, ready colours and single
+ * colours that stay with their figure, what is said where there is no room for them, and the exported MP4.
  *
  *   npm run build:mobile && node scripts/e2e-steps-toys.mjs      (E2E_HEADED=1 to watch it)
  *
@@ -209,6 +209,19 @@ try {
     console.log(`  the page stood still for ${await stood()} ms at most`);
   }
 
+  step("No connection");
+  await page.context().setOffline(true);
+  await choose("figure-teddy");
+  const sign = d.locator("[data-making-name=missing]");
+  await sign.waitFor({ timeout: 15000 });
+  await shot("4-offline");
+  ok(/Could not load the figure/.test(await sign.innerText()), "a figure that can't be loaded: the app says so");
+  await page.waitForTimeout(3500);
+  ok(await sign.isVisible(), "and goes on saying so while it tries again");
+  await page.context().setOffline(false);
+  await making.waitFor({ state: "detached", timeout: 30000 });
+  ok((await toys()).figure === "teddy" && !errors.length, "with the connection back it comes by itself");
+
   step("Colours");
   await pick("king");
   ok((await d.locator("[data-steps-choice^=wear-king-]").count()) === 8, "8 ready colours for the king");
@@ -251,6 +264,16 @@ try {
   await box.scrollIntoViewIfNeeded();
   await page.waitForTimeout(600);
   await shot("8-narrow");
+  const all = await d.locator("[data-steps-choice^=figure-]").evaluateAll((l) => l.map((x) => x.dataset.stepsChoice.slice(7)));
+  const cut = new Set();
+  for (const id of all) {
+    await choose(`figure-${id}`);
+    await box.and(d.locator(`[data-steps-toys=${id}]`)).waitFor();
+    for (const name of await box.evaluate((e) => [...e.querySelectorAll("[data-steps-choice] > span:last-child, [data-toy-variant] button")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.textContent))) cut.add(name);
+  }
+  ok(all.length === 13 && !cut.size, `every figure, its colours and its hats: no name is cut off ${[...cut].join(", ")}`);
+  await choose("figure-king");
+  await made();
   await page.setViewportSize({ width: 412, height: 892 });
 
   step("The saved video");

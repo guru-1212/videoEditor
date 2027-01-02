@@ -3,11 +3,11 @@
  * The "Beat Steps" template, tapped through in the phone build at phone size: a song → its beats and
  * part → words → every choice of the look → make → change it on the timeline → export, then the MP4's
  * length and sound are measured, and that the picture lights up on the beats. Then: own photo as the
- * ball, own video behind it, a name at the end, wide.
+ * ball, own video behind it, a name at the end, wide; and a song whose beat is hard to find.
  *
  *   npm run build:mobile && node scripts/e2e-steps.mjs      (E2E_HEADED=1 to watch it)
  *
- * Makes its own 120 BPM song; STEPS_SONG=file.mp3 uses a real one, STEPS_HD=1 exports in full size. Pictures go to samples/e2e/steps-*.png.
+ * Makes its own songs, one of 120 BPM and one without a steady beat; STEPS_SONG=file.mp3 uses a real one, STEPS_HD=1 exports in full size. Pictures go to samples/e2e/steps-*.png.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -46,6 +46,19 @@ const SONG = path.join(tmp, "song.wav");
   ff("-f", "f32le", "-ar", String(rate), "-ac", "1", "-i", `${SONG}.f32`, SONG);
 }
 const song = process.env.STEPS_SONG ? path.resolve(process.env.STEPS_SONG) : SONG;
+/** 20 s of single notes that nobody could tap along to. */
+const FREE = path.join(tmp, "free.wav");
+{
+  const rate = 44100;
+  const x = new Float32Array(rate * 20);
+  for (let t = 0.5, n = 0; t < 19; t += 0.28 + ((((n * 7 + 3) * 7919) % 97) / 97) * 0.85, n++) {
+    const at = Math.round(t * rate);
+    const hz = 220 * 2 ** ([0, 3, 7, 10, 12, 5][(n * 5) % 6] / 12);
+    for (let i = 0; i < rate * 1.2 && at + i < x.length; i++) x[at + i] += 0.35 * Math.sin((2 * Math.PI * hz * i) / rate) * Math.exp((-4 * i) / rate) * Math.min(1, i / 110);
+  }
+  writeFileSync(`${FREE}.f32`, Buffer.from(x.buffer));
+  ff("-f", "f32le", "-ar", String(rate), "-ac", "1", "-i", `${FREE}.f32`, FREE);
+}
 const film = path.join(tmp, "film.mp4");
 ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=4", "-f", "lavfi", "-i", "sine=f=300:d=4", ...x264, "-shortest", film);
 const photo = path.join(tmp, "photo.png");
@@ -223,19 +236,21 @@ try {
   await d.getByRole("radio", { name: "15s" }).or(d.getByRole("button", { name: /^15/ })).first().tap();
   await page.waitForTimeout(300);
   const n = await landings();
-  ok(n > 12, `${n} landings in 15 seconds`);
+  const about = () => d.locator("[data-steps-on-text]").innerText();
+  ok(n > 12 && /steady beat/.test(await about()), `a new reel lands on the beats: ${n} in 15 seconds`);
+  ok(!(await d.locator("[data-steps-unsure]").count()), "the beat of this song is clear: nothing is asked");
   const landOn = async (name) => {
     await d.getByRole("radio", { name, exact: true }).or(d.getByRole("button", { name, exact: true })).first().tap();
     await page.waitForTimeout(250);
     return landings();
   };
-  const [all_, beats_, half_] = [await landOn("All"), await landOn("Beats"), await landOn("Half")];
-  ok(all_ >= n && n >= beats_ && beats_ > half_, `landings: all ${all_}, auto ${n}, beats ${beats_}, half ${half_}`);
+  const [all_, notes_, half_] = [await landOn("All"), await landOn("Notes"), await landOn("Half")];
+  ok(all_ >= notes_ && notes_ >= n && n > half_, `landings: all ${all_}, notes ${notes_}, beats ${n}, half ${half_}`);
   await d.getByText("The ball lands on").first().tap();
   ok((await landings()) === half_, "tapping the heading of the choices changes nothing");
   const own = await heavy(d, landings, () => landOn("Heavy"));
   ok(own.steps.on === "heavy" && own.steps.heavy.line < 0 && own.steps.heavy.high > own.steps.heavy.low, `the line and the range are kept: ${JSON.stringify(own.steps.heavy)}`);
-  ok((await landOn("Auto")) === n, "back to Auto");
+  ok((await landOn("Beats")) === n, "back to Beats");
   await d.locator("[data-steps-song]").scrollIntoViewIfNeeded();
   await shot("2-part");
   const box = await d.locator("[data-steps-part]").boundingBox();
@@ -455,9 +470,9 @@ try {
     ok((await range()).endsWith("-11000") && (await redo.isEnabled()), "End at the end of the track keeps Redo");
     await style.locator("[data-heavy]").getByRole("button", { name: "Deep", exact: true }).tap();
   }
-  await style.getByRole("button", { name: "Auto", exact: true }).tap();
+  await style.getByRole("button", { name: "Beats", exact: true }).tap();
   q = await saved();
-  ok(JSON.stringify(ball(q).fx.steps.song) === JSON.stringify(old), "back to Auto: the same landings as before");
+  ok(JSON.stringify(ball(q).fx.steps.song) === JSON.stringify(old), "back to Beats: the same landings as before");
   await page.locator('[data-reel-tool="back"]').tap();
 
   step("Export");
@@ -484,9 +499,22 @@ try {
   step("Own photo as the ball, own video behind, a name, wide");
   await start();
   ok(!(await saved())?.audioAssetId, "a new reel starts without the last song");
-  await d.locator("input[type=file]").first().setInputFiles(song);
+  await d.locator("input[type=file]").first().setInputFiles(FREE);
   await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
   await ready();
+  const unsure = d.locator("[data-steps-unsure]");
+  ok(/steady beat/.test(await about()) && (await unsure.isVisible()), "a song whose beat is hard to find: the beats are kept, and the notes are offered");
+  await unsure.scrollIntoViewIfNeeded();
+  await shot("12-unsure");
+  const few = await landings();
+  await unsure.getByRole("button", { name: "Add the notes" }).tap();
+  await page.waitForTimeout(300);
+  ok(/every note/.test(await about()) && (await landings()) > few && !(await unsure.count()), `one tap adds them: ${few} → ${await landings()} landings`);
+  await d.locator("input[type=file]").first().setInputFiles(song);
+  await d.locator("[data-song-beats]").waitFor();
+  await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
+  await ready();
+  ok(/every note/.test(await about()), "another song: the notes stay chosen");
   await next.click();
   await next.click();
   await d.locator("canvas[data-steps-preview=on]").waitFor();
@@ -521,6 +549,8 @@ try {
   await d.locator("input[type=file]").first().setInputFiles(song);
   await d.locator("[data-steps-song]").waitFor({ timeout: 90000 });
   await ready();
+  ok(/every note/.test(await about()), "the notes, once chosen, are there in the next reel too");
+  await landOn("Beats");
   await next.click();
   await next.click();
   await d.locator("canvas[data-steps-preview=on]").waitFor();

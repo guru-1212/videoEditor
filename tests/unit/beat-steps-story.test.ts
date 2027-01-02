@@ -1,15 +1,15 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { looksOf, newSteps, sampleClips, sampleSong, stepsClips, surprise, withPreset } from "@/lib/engine/beat-steps";
+import { firstSteps, looksOf, newSteps, sampleClips, sampleSong, stepsClips, surprise, withPreset } from "@/lib/engine/beat-steps";
 import { ballAt, cameraAt, edgeOf, missAt, slowTime, type StepsLayout } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { nextSteps, rememberFloor, rememberSteps } from "@/lib/client/steps-prefs";
 import { SurfacePool, type Surface } from "@/lib/engine/canvas";
 import { renderFrame } from "@/lib/engine/compositor";
-import { createProject } from "@/lib/engine/project";
+import { createProject, migrateProject } from "@/lib/engine/project";
 import { projectAssetIds } from "@/lib/local/backup";
 import { clipPhotos, cropOf, holeOf, newFloor, newHidden, newPair, piecesAt } from "@/lib/engine/beat-steps-story";
-import type { Asset, BeatStepsLook, BeatStepsSong } from "@/lib/engine/types";
+import type { Asset, BeatStepsLook, BeatStepsSetup, BeatStepsSong } from "@/lib/engine/types";
 
 /** A song with beats every `gap` seconds, runs of fast notes, and the big moment at `drop`. */
 function song(gap: number, seconds: number, drop: number, o: { hole?: number; fast?: boolean; from?: number } = {}): BeatStepsSong {
@@ -320,6 +320,31 @@ describe("Pictures and what the next reel takes over", () => {
       expect([same.preset, same.look.ball, same.look.floor!.n]).toEqual(["chrome", "fire", 2]);
       expect(after({ floor: newFloor(), ball: "photo", photo: "me" }).look).toMatchObject({ ball: "photo", photo: "me" });
       expect(after({ floor: { ...newFloor(), on: false, n: 3 } }).look.floor!.n).toBe(3);
+    });
+
+    it("starts on the beats: an “Auto” from before, which nobody chose, becomes that once; notes chosen since then stay", () => {
+      expect(firstSteps()).toMatchObject({ on: "beats", mainBeats: true });
+      const p = createProject("p", "t");
+      const next = (setup: Partial<BeatStepsSetup>) => {
+        p.steps = { ...newSteps(), look: look({}), ...setup };
+        rememberSteps(p);
+        return nextSteps();
+      };
+      // The same after every kind of reel: a plain one, a floor of the tower, and one from before there was a 3D look.
+      const flat = look({});
+      delete flat.style;
+      for (const l of [look({}), look({ floor: newFloor() }), flat]) {
+        expect(next({ on: "auto", look: l })).toMatchObject({ on: "beats", mainBeats: true });
+        expect(next({ on: "auto", look: l, mainBeats: true })).toMatchObject({ on: "auto", mainBeats: true });
+        // What was chosen by hand stays.
+        for (const on of ["all", "beats", "half", "strong", "heavy"] as const) expect(next({ on, look: l })).toMatchObject({ on, mainBeats: true });
+      }
+      // Notes, chosen in that next reel, go on from reel to reel.
+      const chosen = next({ ...next({ on: "auto" }), on: "auto" });
+      expect([chosen.on, next(chosen).on]).toEqual(["auto", "auto"]);
+      // A reel that is saved already keeps landing on its notes.
+      const old = { ...newSteps(), on: "auto" as const };
+      expect(migrateProject({ ...createProject("1", "x"), steps: old }).steps).toEqual(old);
     });
   });
 });

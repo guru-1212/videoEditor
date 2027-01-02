@@ -19,7 +19,7 @@ import { validCut } from "./cuts";
 import { chooseSongWindow, type GenerateOptions, type GenerateResult } from "./generator";
 import { makeClip, meanEnergy, syntheticBeats, TRACK_IDS } from "./project";
 import { BASE_TEXT } from "./text-templates";
-import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit, type StepsCamera, type StepsKind, type StepsRail, type StepsWay } from "./types";
+import { ASPECT_RATIOS, DEFAULT_TRANSFORM, type Asset, type BeatAnalysis, type BeatMarker, type BeatStepsLook, type BeatStepsSetup, type BeatStepsSong, type Clip, type Project, type StepHit, type StepsCamera, type StepsKind, type StepsOn, type StepsRail, type StepsWay } from "./types";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -299,10 +299,10 @@ export function surprise(look: BeatStepsLook, pick: () => number): BeatStepsLook
 }
 
 /** What the very first reel starts with. */
-export const firstSteps = (): BeatStepsSetup => ({ ...newSteps(), look: withPreset(newSteps().look, "tubes"), preset: "tubes" });
+export const firstSteps = (): BeatStepsSetup => ({ ...newSteps(), mainBeats: true, look: withPreset(newSteps().look, "tubes"), preset: "tubes" });
 
 export function newSteps(): BeatStepsSetup {
-  return { look: { ...BASE }, on: "auto", title: "", preset: "chrome" };
+  return { look: { ...BASE }, on: "beats", title: "", preset: "chrome" };
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,7 +425,7 @@ function inTime(beats: BeatMarker[], t: number): boolean {
 }
 
 /**
- * The sounds between the beats that get a landing of their own. "Auto" leaves out what isn't clearly
+ * The sounds between the beats that get a landing of their own. "Notes" leaves out what isn't clearly
  * heard: the echo right after a loud hit, and single very soft sounds (soft ones in a fast run count).
  */
 function between(project: SongProject, beats: BeatMarker[], landed: readonly Heard[], every: boolean): Heard[] {
@@ -453,6 +453,12 @@ export function hasBeats(project: SongProject, from: number, to: number): boolea
   // Music without a beat, such as a piano alone: its notes are enough.
   return !!a?.notes && a.notes.filter((n) => n.time >= from && n.time < to && n.strength >= 0.16).length > (to - from) / 4;
 }
+
+/** Below this the analyzer isn't sure of the beat it found (0..1). */
+const SURE = 0.6;
+
+/** Only the beats are landed on, but the analyzer isn't sure of them: with the notes too, none is missed. (A tempo typed by hand is sure.) */
+export const beatUnsure = (on: StepsOn, a: BeatAnalysis): boolean => on === "beats" && (a.bpmConfidence ?? 1) < SURE && a.params?.manualBpm == null;
 
 /** How strong each beat is among the beats around it, 0..1: a quiet verse has strong and soft beats too. */
 function strengths(beats: BeatMarker[]): number[] {
@@ -803,6 +809,8 @@ export function generateSteps(project: Project, assets: Record<string, Asset>, o
         ? "No sound reaches your line in this part of the song, so the ball only rolls. Pull the line down under “The ball lands on”."
         : "There are no such sounds in this part of the song, so the ball only rolls. Choose Middle or All under “The ball lands on”, or another part of the song.",
     );
+  // Music without a beat, such as a piano alone.
+  if (!heavy && !song.hits.some((h) => h.t >= win.start && h.t < win.end)) warnings.push("No beat is heard in this part of the song, so the ball has nothing to land on. Choose Notes under “The ball lands on”.");
   const clips: Clip[] = [
     makeClip({
       trackId: TRACK_IDS.music,

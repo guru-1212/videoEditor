@@ -29,9 +29,11 @@ export function softer(old: StepsPrefs, version: number): StepsPrefs {
 const useStepsPrefs = create<StepsPrefs>()(persist((): StepsPrefs => ({ setup: null, style: {} }), { name: "reel-steps", version: 2, migrate: (old, version) => softer(old as StepsPrefs, version) }));
 
 export function nextSteps(): BeatStepsSetup {
-  const { setup } = useStepsPrefs.getState();
+  const { setup: old } = useStepsPrefs.getState();
   const fresh = newSteps();
-  if (!setup) return firstSteps();
+  if (!old) return firstSteps();
+  // "Auto" was only what every reel started with: once it becomes the beats. From then on it is the user's own choice.
+  const setup = { ...old, ...(old.on === "auto" && !old.mainBeats && { on: fresh.on }), mainBeats: true };
   const look = { ...fresh.look, ...setup.look };
   // The next reel has no video of its own yet; the correction of the beats belongs to one song.
   if (look.wall === "video") look.wall = "plain";

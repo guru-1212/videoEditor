@@ -160,7 +160,7 @@ export default function Dashboard() {
             onClick={() => start("steps")}
             disabled={!!busy}
             data-start-steps
-            title="A glowing ball lands on a step on every beat and note of your song"
+            title="A glowing ball lands on a step on every beat of your song"
             className="flex items-center gap-2 rounded-full border border-accent bg-accent-soft px-3.5 py-1.5 text-sm text-fg transition-colors hover:bg-accent/30 disabled:opacity-50"
           >
             {busy === "steps" ? <Spinner className="h-3 w-3" /> : <AudioLines size={14} className="text-accent-2" />}
