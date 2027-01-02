@@ -338,7 +338,7 @@ try {
   await choose("end-heart");
   await d.getByRole("button", { name: "Flat glow" }).or(d.getByRole("radio", { name: "Flat glow" })).first().tap();
   await tab("Steps");
-  ok((await d.locator('[data-steps-choice^="step-"]').count()) === 17 && (await d.locator('[data-steps-choice="step-glass"][aria-checked=true]').count()) === 1, "Flat glow lists every step too");
+  ok((await d.locator('[data-steps-choice^="step-"]').count()) === 18 && (await d.locator('[data-steps-choice="step-glass"][aria-checked=true]').count()) === 1, "Flat glow lists every step too");
   await pictures();
   await shot("6-glow");
   await choose("step-guitar");
@@ -534,7 +534,7 @@ try {
   ok(now.step === "tile" && now.way === "updown" && now.ball === "cricket" && now.wall === "smooth" && !now.art?.on, "the look has its tiles, its way, the cricket ball and the plain wall");
   await tab("Steps");
   const kinds = await d.locator('[data-steps-choice^="step-"]').evaluateAll((l) => l.map((x) => x.dataset.stepsChoice));
-  ok(["step-tile", "step-plate", "step-tube", "step-calm"].every((k) => kinds.includes(k)) && kinds.length === 17, `all ${kinds.length} steps are in the list`);
+  ok(["step-tile", "step-plate", "step-tube", "step-calm"].every((k) => kinds.includes(k)) && kinds.length === 18, `all ${kinds.length} steps are in the list`);
   const lost = [];
   for (const k of kinds) {
     await choose(k);

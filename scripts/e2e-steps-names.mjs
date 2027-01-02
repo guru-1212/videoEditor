@@ -278,6 +278,8 @@ try {
   ok((await quiet()) === 0, "the picture stands still when the name is ready");
   await shot("10-panel");
   await page.getByRole("radio", { name: "Flat glow" }).or(page.getByRole("button", { name: "Flat glow" })).first().tap();
+  // (The little pictures of the flat look are drawn now; only then it can be quiet.)
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-steps-choice]")].every((b) => b.querySelector("img")), null, { timeout: 30000 });
   await page.waitForTimeout(1200);
   ok((await quiet()) === 0, "and in the flat look too");
   ok(await page.locator("[data-steps-sign-why]").isVisible(), "which says why there is no name");
