@@ -6,7 +6,7 @@ import { artAt } from "@/lib/engine/beat-steps-art";
 import { inPicture, seenAt } from "@/lib/engine/beat-steps-camera";
 import { ballAt, cameraAt, endingTime, onLeg } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
-import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG } from "@/lib/engine/beat-steps-toy-pose";
+import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG, shortBy } from "@/lib/engine/beat-steps-toy-pose";
 import { workBetween } from "@/lib/engine/beat-steps-later";
 import { besideSign } from "@/lib/engine/beat-steps-sign-reel";
 import { apart } from "@/lib/engine/beat-steps-toys";
@@ -75,25 +75,52 @@ describe.each(cases)("figures hit the ball: %s", (_name, which, more, seed, rati
           expect(Math.abs(Math.hypot(arm.at[0] - x, arm.at[1] - y))).toBeLessThan(0.6);
         }
       }
+    for (const toy of players) {
+      const [wrists, arms] = shortBy(toy);
+      expect(wrists).toBeLessThan(0.03);
+      // (In front of its face or its chest, not in it.)
+      expect(arms).toBeLessThan(0.1);
+    }
+  });
+
+  it("never turns round: only the bat, the hands and the arms move, and the feet stay where they are", () => {
+    const deg = 180 / Math.PI;
+    for (const toy of players) {
+      const from = toy.hits[0].t - 1.2;
+      const seen: number[][] = [];
+      for (let t = from; t < toy.hits[toy.hits.length - 1].t + 1.3; t += 0.02) {
+        const k = bonesAt(toy, t, ballAt(l, t));
+        seen.push([Math.atan2(k.chest.z[0], k.chest.z[2]) * deg, Math.atan2(k.hips.z[0], k.hips.z[2]) * deg, k.hips.at[0], k.hips.at[1], k.bat.at[1]]);
+        for (const [i, shoe] of [k.shoeL, k.shoeR].entries()) {
+          // On its stand, flat.
+          expect(shoe.at).toEqual([RIG.feet[i][0], RIG.ankle, RIG.feet[i][1]]);
+          expect(shoe.y).toEqual([0, 1, 0]);
+        }
+      }
+      const moved = seen[0].map((_, i) => Math.max(...seen.map((v) => v[i])) - Math.min(...seen.map((v) => v[i])));
+      expect(moved[0]).toBeLessThan(10);
+      expect(moved[1]).toBeLessThan(5);
+      expect(moved[2]).toBeLessThan(0.12);
+      expect(moved[3]).toBeLessThan(0.03);
+      // (The bat does.)
+      expect(moved[4]).toBeGreaterThan(0.1);
+    }
   });
 
   it("never touches a body, and no other bat comes near", () => {
-    let [deep, looks, other] = [0, 0, 9];
+    let [own, other] = [9, 9];
     for (let t = l.steps[0].at - 0.3; t < until - 0.05; t += 0.02) {
       const b = ballAt(l, t);
       if (!b) continue;
       for (const q of list) {
         if (Math.abs(q.at[1] + 0.7 * q.scale - b.y) > 2.2 || Math.abs(q.at[0] - b.x) > 1.7) continue;
         const gap = ballGap(q, t, b);
-        if (q.hits.some((h) => Math.abs(h.t - t) < 0.3)) {
-          looks++;
-          // (A moment after a soft tap the ball may come down past the end of the bat.)
-          if (gap < -0.05) deep++;
-        }
+        if (q.hits.some((h) => Math.abs(h.t - t) < 0.3)) own = Math.min(own, gap);
         else other = Math.min(other, gap);
       }
     }
-    expect(deep / looks).toBeLessThan(0.004);
+    // (After a soft tap the ball lies on the blade for a moment.)
+    expect(own).toBeGreaterThan(-0.03);
     expect(other).toBeGreaterThan(-0.005);
   });
 

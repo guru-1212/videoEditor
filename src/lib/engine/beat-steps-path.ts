@@ -14,7 +14,7 @@ import { toysOf } from "./beat-steps-figures";
 import { cropOf, floorOf, hiddenOf, holeOf, mosaicOf, type Mosaic } from "./beat-steps-story";
 import { FAR, mirrorTile, type Solid, throwBall, type Tile, TILE_H, tileGap, TUBE } from "./beat-steps-throw";
 import { aloneAtEnd, endFrom, fromTheSide, noShape, outToTheSide, type SignRoom, type SignSpot } from "./beat-steps-sign-way";
-import { gladAt, type PlacedToy, placeToys, type Toys } from "./beat-steps-toys";
+import { type PlacedToy, placeToys, type Toys } from "./beat-steps-toys";
 import { hashString } from "./random";
 import type { BeatStepsLook, StepHit, StepsKind } from "./types";
 
@@ -922,7 +922,7 @@ function layOut(input: LayoutInput): Laid {
   if (input.roll) bare = openRails(rails, ending ? legs.filter((l) => l.from < ending.from - 1e-6) : legs, r);
   else if ((thrown || toys) && look.there) for (const r2 of rails) openRail(r2, legs, r);
   const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
-  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX, ...(toys && { toys: { list: drop != null && look.burst && toys.toys.length ? gladAt(toys.toys, legs, drop, spots[steps.findIndex((s) => s.at === drop)]?.y ?? 0, view * 0.6) : toys.toys, scale: toys.scale, half: toys.half } }) };
+  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX, ...(toys && { toys: { list: toys.toys, scale: toys.scale, half: toys.half } }) };
   if (hidden && crop && steps.length) {
     // On the wall it is a little further away, so it may be a little larger than the picture.
     const big = fit(crop.ratio, half * 2 * 1.06, view * 1.02);

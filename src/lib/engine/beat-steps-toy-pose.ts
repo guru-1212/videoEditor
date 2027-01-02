@@ -17,10 +17,6 @@ const hypot = (a: number, b: number, c = 0) => Math.sqrt(a * a + b * b + c * c);
 const RAD = PI / 180;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-const smooth = (k: number) => {
-  const q = clamp(k, 0, 1);
-  return q * q * (3 - 2 * q);
-};
 const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -82,8 +78,8 @@ export interface ToyHit {
   p?: number;
   /** 1 = a whole swing, near 0 = a tap. Missing = as large as the time between its notes allows. */
   swing?: number;
-  /** The bat goes down at once, instead of staying up for a moment: the ball comes back there. */
-  away?: boolean;
+  /** The bat is down again after so many seconds, instead of staying up for a moment: the ball comes back there. */
+  away?: number;
 }
 
 export interface ToySpec {
@@ -97,16 +93,17 @@ export interface ToySpec {
   feet?: V3;
   /** -1..1: stands further back or nearer. */
   deep?: number;
-  /** A beat at which it hops for joy. */
-  hop?: number;
   /** Makes two figures breathe differently. */
   seed?: number;
 }
 
-/** What moves: the bat's turn in the picture, its slant to the viewer and its roll; the grip; the hips; the turns and leans of the body; the back heel; how much it just stands; the elbows (degrees: 0 = hanging down, 90 = out to the side). */
-const CH = ["turn", "slant", "roll", "gx", "gy", "gz", "hx", "hy", "hz", "chest", "hips", "lean", "side", "heel", "rest", "elbowL", "elbowR"] as const;
+/** What moves: the bat's turn in the picture, its slant to the viewer and its roll; the grip; how much it just stands … */
+const OF_BAT = ["turn", "slant", "roll", "gx", "gy", "gz", "rest"] as const;
+/** … the body, which only gives way a little to the arms: its place, its turns and leans (degrees); and the elbows (degrees: 0 = hanging down, 90 = out to the side). The feet never move. */
+const CH = [...OF_BAT, "hx", "hy", "hz", "chest", "hips", "lean", "side", "elbowL", "elbowR"] as const;
 type Channel = (typeof CH)[number];
 type Key = Record<Channel, number>;
+type BatKey = Pick<Key, (typeof OF_BAT)[number]>;
 const BODY = new Set<Channel>(["hx", "hy", "hz", "chest", "hips", "lean", "side"]);
 interface Knot {
   t: number;
@@ -133,7 +130,7 @@ const REACH = 27 * RAD;
 /** Blades that look further down than this are swung from above, with the toe up. */
 const DOWN = -28;
 
-const READY: Key = { turn: -106 * RAD, slant: 2 * RAD, roll: 56 * RAD, gx: 0.008, gy: 0.822, gz: 0.293, hx: -0.025, hy: 0.615, hz: -0.03, chest: 28, hips: 14, lean: 16, side: 2, heel: 0, rest: 1, elbowL: 78, elbowR: 55 };
+const READY: Key = { turn: -106 * RAD, slant: 2 * RAD, roll: 56 * RAD, gx: 0.036, gy: 0.862, gz: 0.278, hx: -0.001, hy: 0.601, hz: -0.03, chest: 41, hips: 31, lean: 9, side: 2, rest: 1, elbowL: 70, elbowR: 34 };
 
 /** Rows of a table, straight lines between them. */
 function row(table: readonly (readonly number[])[], a: number): number[] {
@@ -144,26 +141,29 @@ function row(table: readonly (readonly number[])[], a: number): number[] {
 }
 /** At the hit, for the angle of the blade's look (degrees: 90 = up, 0 = ahead, -90 = down): grip x y | hips x y | chest, hips, lean, side | elbows. */
 const HIT_LOW = [
-  [-30, 0.231, 0.966, 0.03, 0.605, 47, 34, 8, -3, 66, 29],
-  [0, 0.228, 0.97, 0.041, 0.605, 48, 34, 10, -3, 70, 17],
-  [45, 0.218, 0.957, 0.067, 0.6, 48, 34, 14, -3, 72, 52],
-  [90, 0.228, 0.97, 0.025, 0.595, 48, 36, 10, -6, 78, 75],
-  [140, 0.233, 1.001, -0.002, 0.6, 47, 34, 4, -3, 76, 38],
+  [-30, 0.19, 0.996, 0.021, 0.605, 47, 34, 8, -3, 82, 33],
+  [0, 0.19, 0.997, 0.022, 0.603, 47, 34, 8, 0, 83, 30],
+  [45, 0.19, 0.992, 0.022, 0.606, 47, 34, 7, -3, 83, 43],
+  [90, 0.198, 1.021, -0.01, 0.6, 47, 34, 6, -4, 84, 59],
+  [140, 0.203, 1.019, -0.01, 0.6, 47, 34, 6, -4, 84, 61],
 ];
 const HIT_HIGH = [
-  [-140, 0.274, 1.009, 0.004, 0.62, 44, 34, 5, -2, 51, 61],
-  [-90, 0.272, 0.997, 0.036, 0.615, 44, 34, 9, -4, 53, 75],
-  [-45, 0.274, 0.975, 0.03, 0.615, 44, 34, 5, -3, 55, 53],
-  [-20, 0.273, 0.963, 0.021, 0.615, 44, 34, 5, -2, 55, 65],
+  [-140, 0.271, 0.971, 0.004, 0.612, 45, 32, 9, -2, 53, 75],
+  [-90, 0.27, 0.969, 0.02, 0.612, 45, 32, 9, -2, 53, 75],
+  [-45, 0.268, 0.968, 0.022, 0.612, 45, 32, 9, -2, 51, 75],
+  [-20, 0.268, 0.967, 0.021, 0.612, 45, 32, 9, -2, 51, 75],
 ];
 
 /** The bat drawn back, and after it went through the ball; the turn depends on the shot. "low": from below or ahead, "high": from above. */
-const BACK_LOW: Partial<Key> = { slant: 9 * RAD, roll: 78 * RAD, gx: -0.065, gz: 0.355, hx: -0.035, hy: 0.6, hz: -0.01, chest: 12, hips: 16, lean: 8, side: 4, heel: 0, elbowL: 61, elbowR: 50 };
-const BACK_HIGH: Partial<Key> = { slant: 12 * RAD, roll: 112 * RAD, gx: 0.033, gy: 0.963, gz: 0.366, hx: -0.034, hy: 0.61, hz: -0.01, chest: 12, hips: 16, lean: 3, side: 4, heel: 0, elbowL: 61, elbowR: 75 };
-const OVER_LOW: Partial<Key> = { slant: 4 * RAD, roll: 74 * RAD, gx: 0.332, gy: 1.157, gz: 0.295, hx: 0.035, hy: 0.63, chest: 50, hips: 40, lean: -2, side: -2, heel: 1, elbowL: 51, elbowR: 67 };
-const OVER_HIGH: Partial<Key> = { slant: 8 * RAD, roll: 104 * RAD, gx: 0.24, gy: 0.895, gz: 0.339, hx: 0.047, hy: 0.6, chest: 43, hips: 38, lean: 12, side: -3, heel: 0.8, elbowL: 67, elbowR: 75 };
+const BACK_LOW: Partial<Key> = { slant: 9 * RAD, roll: 78 * RAD, gx: 0.028, gz: 0.378, hx: -0.006, hy: 0.603, hz: -0.01, chest: 38, hips: 31, lean: 7, side: 2, elbowL: 90, elbowR: 29 };
+const BACK_HIGH: Partial<Key> = { slant: 12 * RAD, roll: 112 * RAD, gx: 0.064, gy: 0.969, gz: 0.372, hx: -0.01, hy: 0.608, hz: -0.01, chest: 38, hips: 31, lean: 5, side: 1, elbowL: 70, elbowR: 75 };
+const OVER_LOW: Partial<Key> = { slant: 4 * RAD, roll: 74 * RAD, gx: 0.372, gy: 1.114, gz: 0.301, hx: 0.013, hy: 0.609, chest: 47, hips: 35, lean: 5, side: -1, elbowL: 49, elbowR: 75 };
+const OVER_HIGH: Partial<Key> = { slant: 8 * RAD, roll: 104 * RAD, gx: 0.247, gy: 0.891, gz: 0.335, hx: 0.022, hy: 0.607, chest: 47, hips: 35, lean: 13, side: -3, elbowL: 71, elbowR: 75 };
 /** (For the tool that looks for poses in which nothing touches.) */
 export const TUNE = { HIT_LOW, HIT_HIGH, READY, BACK_LOW, BACK_HIGH, OVER_LOW, OVER_HIGH };
+
+/** So far (metres) the hips go along to the side, at most, with a ball that comes a little nearer or further. */
+const SWAY = 0.035;
 
 const BAT = RIG.bat;
 const LONG = BAT.grip + BAT.mid;
@@ -212,14 +212,26 @@ export function feetFor(hit: Pick<ToyHit, "x" | "y" | "nx" | "ny">, o: { scale: 
 /** How large a swing can be in the time between two of its hits: 1 = a whole one. */
 const sizeIn = (gap: number) => clamp(gap * 0.95, 0.1, 1);
 
-/** How far its wrists are from the handle at its hits, more than they should be (metres): 0 = it reaches the ball. */
-export function shortBy(toy: Toy): number {
-  let most = 0;
+/** How well it reaches the ball at its hits (metres, 0 = well): so far its wrists are from the handle; and so deep its hands and arms are in its face or its chest. */
+export function shortBy(toy: Toy): [wrists: number, arms: number] {
+  let [wrists, arms] = [0, 0];
   for (const h of toy.hits) {
-    const b = bonesAt(toy, h.t);
-    for (const [i, k] of (["foreL", "foreR"] as const).entries()) most = max(most, hypot(...sub(onBone(b[k], 0, RIG.arm[1]), onBone(b.bat, 0, BAT.hands[i]))) - RIG.wrist);
+    const b = holding(toy, h.t);
+    const { chest } = b;
+    const face = onBone(chest, 0, RIG.neck + RIG.head);
+    for (const [i, k] of (["foreL", "foreR"] as const).entries()) {
+      const hand = onBone(b.bat, 0, BAT.hands[i]);
+      wrists = max(wrists, hypot(...sub(onBone(b[k], 0, RIG.arm[1]), hand)) - RIG.wrist);
+      arms = max(arms, 0.36 - hypot(...sub(hand, face)));
+      for (const y of [0, 0.1, 0.19]) {
+        const p = onBone(b[k], 0, y);
+        const q = sub(p, chest.at);
+        const up = dot(q, chest.y);
+        arms = max(arms, 0.31 - hypot(...sub(p, face)), up > 0 && up < 0.35 ? 0.25 - hypot(dot(q, chest.x), dot(q, chest.z) / 0.84) : 0);
+      }
+    }
   }
-  return most;
+  return [wrists, arms];
 }
 
 /** From a to b; the body goes another part of the way. */
@@ -246,7 +258,7 @@ export function makeToy(spec: ToySpec): Toy {
     const s = spec.scale;
     const o: V3 = [((h.x - at[0]) * f - b.N[0] * spec.r) / s, (h.y - at[1] - b.N[1] * spec.r) / s, (-at[2] - b.N[2] * spec.r) / s];
     const g = add(add(o, b.N, -BAT.face), b.d, -LONG);
-    const k: Key = { turn: b.turn, slant: b.slant, roll: b.roll, gx: g[0], gy: g[1], gz: g[2], hx: hx + 0.5 * (g[0] - gx), hy, hz: 0, chest, hips, lean, side, elbowL, elbowR, heel: 0.3, rest: 0 };
+    const k: Key = { turn: b.turn, slant: b.slant, roll: b.roll, gx: g[0], gy: g[1], gz: g[2], hx: hx + clamp(0.5 * (g[0] - gx), -SWAY, SWAY), hy, hz: 0, chest, hips, lean, side, elbowL, elbowR, rest: 0 };
     const back: Key = b.low
       ? { ...k, ...BACK_LOW, turn: (-222 + clamp(a, -30, 120) * 0.75) * RAD, gy: 0.93 - 0.0012 * clamp(a, 0, 90) }
       : { ...k, ...BACK_HIGH, turn: (112 + (a + 90) * 0.5) * RAD };
@@ -278,32 +290,32 @@ export function makeToy(spec: ToySpec): Toy {
     // Through the ball, but never faster than the ball flies away.
     const far = then > AGAIN ? 1 : sizeIn(then);
     const fast = clamp((0.6 * (s.h.speed ?? 6)) / (spec.scale * LONG), 0.5, 10);
-    const dt = then > AGAIN ? WHEN.follow : min(WHEN.follow, then * 0.3);
+    const away = then > AGAIN ? s.h.away : undefined;
+    const dt = min(WHEN.follow, 0.3 * then, 0.54 * (away ?? 1));
     const whole = abs(s.over.turn - s.k.turn);
     const size = min(small * far, (fast * dt) / (1.35 * whole));
     knots.push({ t: t + dt, k: turned(mix(s.k, s.over, size, max(size, small * far * 0.8))) });
     const sign = s.low ? 1 : -1;
     hit.w = sign * min(fast, (2.4 * size * whole) / dt, (2.4 * abs(hit.k.turn - last.k.turn)) / (t - last.t));
-    if (then > AGAIN && s.h.away) ready(t + 0.5);
+    if (away) ready(t + away);
     else if (then > AGAIN) {
       const end = knots[knots.length - 1].k;
       knots.push({ t: t + WHEN.hold, k: { ...end, turn: end.turn - sign * 0.06 } });
       ready(t + lerp(0.8, WHEN.ready, small));
     }
   });
-  if (spec.hop != null && !hits.some((h) => h.t > spec.hop! - WHEN.ready && h.t < spec.hop! + 2.1)) {
-    // Nothing to do just now: the bat goes up in front as it hops, and comes back the same way.
-    const t = spec.hop;
-    const i = knots.findIndex((k) => k.t > t);
-    const turn = i > 0 ? knots[i - 1].k.turn - READY.turn : i < 0 && knots.length ? knots[knots.length - 1].k.turn - READY.turn : 0;
-    const on = (at: number, k: Partial<Key>): Knot => ({ t: at, k: { ...READY, ...k, turn: (k.turn ?? READY.turn) + turn } });
-    const up: Partial<Key> = { ...OVER_LOW, turn: 88 * RAD, chest: 44, hips: 30, heel: 0, rest: 0 };
-    knots.splice(i < 0 ? knots.length : i, 0, on(t - 0.4, {}), on(t - 0.05, { hy: 0.575, lean: 14, rest: 0 }), on(t + 0.3, up), on(t + 0.75, { ...up, turn: 85 * RAD }), on(t + 1.4, {}));
-  }
   if (!knots.length) ready(0);
   return { ...spec, hits, f, at, knots };
 }
 
+const slope = (knots: Knot[], c: Channel, j: number) => (j < 0 || j >= knots.length - 1 ? 0 : (knots[j + 1].k[c] - knots[j].k[c]) / (knots[j + 1].t - knots[j].t));
+function tangent(knots: Knot[], c: Channel, j: number): number {
+  const { w } = knots[j];
+  if (c === "turn" && w != null) return w;
+  const a = slope(knots, c, j - 1);
+  const b = slope(knots, c, j);
+  return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+}
 /** One channel at a time: a curve without corners through the knots, that never swings further than they do. */
 function channel(knots: Knot[], c: Channel, t: number): number {
   const n = knots.length;
@@ -311,17 +323,13 @@ function channel(knots: Knot[], c: Channel, t: number): number {
   if (t >= knots[n - 1].t) return knots[n - 1].k[c];
   let i = 0;
   while (t > knots[i + 1].t) i++;
-  const slope = (j: number) => (j < 0 || j >= n - 1 ? 0 : (knots[j + 1].k[c] - knots[j].k[c]) / (knots[j + 1].t - knots[j].t));
-  const tangent = (j: number) => {
-    if (c === "turn" && knots[j].w != null) return knots[j].w!;
-    const [a, b] = [slope(j - 1), slope(j)];
-    return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
-  };
-  const [a, b] = [knots[i], knots[i + 1]];
+  const a = knots[i];
+  const b = knots[i + 1];
   const h = b.t - a.t;
   const s = (t - a.t) / h;
-  const [s2, s3] = [s * s, s * s * s];
-  return (2 * s3 - 3 * s2 + 1) * a.k[c] + (s3 - 2 * s2 + s) * h * tangent(i) + (3 * s2 - 2 * s3) * b.k[c] + (s3 - s2) * h * tangent(i + 1);
+  const s2 = s * s;
+  const s3 = s2 * s;
+  return (2 * s3 - 3 * s2 + 1) * a.k[c] + (s3 - 2 * s2 + s) * h * tangent(knots, c, i) + (3 * s2 - 2 * s3) * b.k[c] + (s3 - s2) * h * tangent(knots, c, i + 1);
 }
 /** So much earlier than the bat (seconds) the hips, then the shoulders begin: each pulls the next one along. */
 const LEAD: Partial<Record<Channel, number>> = { hips: 0.06, hx: 0.05, hy: 0.04, hz: 0.04, chest: 0.03, side: 0.02, lean: 0.02 };
@@ -361,42 +369,48 @@ function limb(a: V3, c: V3, [l1, l2]: readonly [number, number], pole: V3): [Bon
   return [one(a, joint), one(joint, c)];
 }
 
-/** How high it is in the air at its little hop (metres), and how far the knees give way before and after. */
-function hopAt(toy: Toy, t: number): { up: number; bend: number } {
-  if (toy.hop == null) return { up: 0, bend: 0 };
-  // Not while it strikes: a moment later then.
-  const own = toy.hits.find((h) => abs(h.t - toy.hop!) < 0.2);
-  const v = t - (own ? own.t + 0.24 : toy.hop);
-  const near = toy.hits.reduce((k, h) => min(k, smooth((abs(t - h.t) - 0.08) / 0.16)), 1);
-  const air = v > 0 && v < 0.36 ? 4 * (v / 0.36) * (1 - v / 0.36) : 0;
-  const dent = (x: number, w: number) => exp(-((x / w) ** 2));
-  return { up: 0.1 * air * near, bend: 0.03 * near * (dent(v + 0.05, 0.06) + 1.1 * dent(v - 0.42, 0.07)) };
-}
-
-const keyAt = (toy: Toy, t: number): Key => {
-  const k = {} as Key;
-  for (const c of CH) k[c] = channel(toy.knots, c, t + (LEAD[c] ?? 0));
+/** Only what is asked for: this runs very often while the places are looked for. */
+const keyAt = <C extends Channel>(toy: Toy, t: number, list: readonly C[]): Pick<Key, C> => {
+  const k = {} as Pick<Key, C>;
+  for (const c of list) k[c] = channel(toy.knots, c, t + (LEAD[c] ?? 0));
   return k;
 };
 /** It breathes, and now and then lifts the toe of its bat a little. */
 const breath = (toy: Toy, t: number) => t * 1.9 + (toy.seed ?? 0) * 2.4;
 /** The bat alone. */
-export function batAt(toy: Toy, t: number, k: Pick<Key, "turn" | "slant" | "roll" | "gx" | "gy" | "gz" | "rest"> = keyAt(toy, t), up = hopAt(toy, t).up): Bone {
+export function batAt(toy: Toy, t: number, k: BatKey = keyAt(toy, t, OF_BAT)): Bone {
   const beat = breath(toy, t);
   const lift = k.rest * max(0, sin(beat * 1.5)) ** 3;
   const turn = batFrame(k.turn - 0.07 * lift, k.slant, k.roll);
-  return { at: add([k.gx, k.gy + up + k.rest * 0.006 * sin(beat), k.gz], turn.y, -BAT.grip), ...turn };
+  return { at: add([k.gx, k.gy + k.rest * 0.006 * sin(beat), k.gz], turn.y, -BAT.grip), ...turn };
+}
+
+/** The bat, the chest and the arms that hold it. */
+function holding(toy: Toy, t: number, k: Key = keyAt(toy, t, CH)) {
+  const bat = batAt(toy, t, k);
+  const waist: V3 = [k.hx, k.hy + k.rest * 0.005 * sin(breath(toy, t)), k.hz];
+  const chest: Bone = { at: waist, ...turnedBy(k.chest * RAD, k.lean * RAD, k.side * RAD) };
+  const arm = (i: 0 | 1, deg: number): [Bone, Bone] => {
+    const side = i ? -1 : 1;
+    const from = onBone(chest, side * RIG.shoulder[0], RIG.shoulder[1]);
+    const pole = sub(onBone(chest, side * sin(deg * RAD), -cos(deg * RAD)), chest.at);
+    // The glove is closed round the handle, its wrist on the side where the arm comes from.
+    const hand = onBone(bat, 0, BAT.hands[i]);
+    const way = add(unit(sub(from, hand)), pole, 0.9);
+    const out = add(way, bat.y, -dot(way, bat.y));
+    return limb(from, add(hand, out, RIG.wrist / Math.sqrt(dot(out, out) + 0.02)), RIG.arm, pole);
+  };
+  const [armL, foreL] = arm(0, k.elbowL);
+  const [armR, foreR] = arm(1, k.elbowR);
+  return { bat, chest, armL, foreL, armR, foreR };
 }
 
 /** Where everything is at the time t. `ball`: where the ball is, smoothed a little (see lookAt); the head follows it. */
 export function bonesAt(toy: Toy, t: number, ball?: { x: number; y: number } | null): Bones {
-  const k = keyAt(toy, t);
-  const { up, bend } = hopAt(toy, t);
-  const bat = batAt(toy, t, k, up);
-
-  const waist: V3 = [k.hx, k.hy + up - bend + k.rest * 0.005 * sin(breath(toy, t)), k.hz];
-  const hips: Bone = { at: waist, ...turnedBy(k.hips * RAD, 0, 0) };
-  const chest: Bone = { at: waist, ...turnedBy(k.chest * RAD, k.lean * RAD, k.side * RAD) };
+  const k = keyAt(toy, t, CH);
+  const held = holding(toy, t, k);
+  const { chest } = held;
+  const hips: Bone = { at: chest.at, ...turnedBy(k.hips * RAD, 0, 0) };
 
   // The head goes after the ball, but always shows its face.
   const neck = onBone(chest, 0, RIG.neck);
@@ -412,33 +426,16 @@ export function bonesAt(toy: Toy, t: number, ball?: { x: number; y: number } | n
   const head: Bone = { at: neck, ...turnedBy(yaw * RAD, pitch * RAD, k.side * 0.5 * RAD) };
   head.at = add(add(neck, chest.y, RIG.head * 0.45), head.y, RIG.head * 0.55);
 
-  const arm = (i: 0 | 1, deg: number): [Bone, Bone] => {
-    const side = i ? -1 : 1;
-    const from = onBone(chest, side * RIG.shoulder[0], RIG.shoulder[1]);
-    const pole = sub(onBone(chest, side * sin(deg * RAD), -cos(deg * RAD)), chest.at);
-    // The glove is closed round the handle, its wrist on the side where the arm comes from.
-    const hand = onBone(bat, 0, BAT.hands[i]);
-    const way = add(unit(sub(from, hand)), pole, 0.9);
-    const out = add(way, bat.y, -dot(way, bat.y));
-    return limb(from, add(hand, out, RIG.wrist / Math.sqrt(dot(out, out) + 0.02)), RIG.arm, pole);
-  };
-  const [armL, foreL] = arm(0, k.elbowL);
-  const [armR, foreR] = arm(1, k.elbowR);
-
-  const leg = (i: 0 | 1, heel: number): [Bone, Bone, Bone] => {
+  const leg = (i: 0 | 1): [Bone, Bone, Bone] => {
     const [x, z, deg] = RIG.feet[i];
     const way: V3 = [sin(deg * RAD), 0, cos(deg * RAD)];
-    // The heel goes up, the toes stay where they are.
-    const tip = heel * 30 * RAD;
-    const toes: V3 = [x + way[0] * 0.1, up, z + way[2] * 0.1];
-    const shoe: Bone = { at: toes, x: [way[2], 0, -way[0]], y: [way[0] * sin(tip), cos(tip), way[2] * sin(tip)], z: [way[0] * cos(tip), -sin(tip), way[2] * cos(tip)] };
-    shoe.at = add(add(toes, shoe.z, -0.1), shoe.y, RIG.ankle);
+    const shoe: Bone = { at: [x, RIG.ankle, z], x: [way[2], 0, -way[0]], y: [0, 1, 0], z: way };
     const [thigh, shin] = limb(onBone(hips, i ? -RIG.leg[0] : RIG.leg[0], RIG.leg[1]), shoe.at, RIG.shin, way);
     return [thigh, shin, shoe];
   };
-  const [thighL, shinL, shoeL] = leg(0, 0);
-  const [thighR, shinR, shoeR] = leg(1, k.heel * 0.9);
-  return { chest, hips, head, armL, armR, foreL, foreR, thighL, thighR, shinL, shinR, shoeL, shoeR, bat, stand: { at: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } };
+  const [thighL, shinL, shoeL] = leg(0);
+  const [thighR, shinR, shoeR] = leg(1);
+  return { ...held, hips, head, thighL, thighR, shinL, shinR, shoeL, shoeR, stand: { at: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } };
 }
 /** The ball's place for the head: the mean of a few moments around t, so the head never jerks. */
 export function lookAt(way: (t: number) => { x: number; y: number } | null, t: number): { x: number; y: number } | null {
@@ -549,25 +546,22 @@ export function lightAt(toy: Toy, t: number, power: number): { x: number; y: num
 /* One pose by its name                                                 */
 /* ------------------------------------------------------------------ */
 
-/** "wait", "look", "back" and "follow" are moments of the shot for `dir`; "hit" is the shot itself, "tap" a small quick one, "hop" the joy at the big moment. */
-export type PoseKind = "wait" | "look" | "back" | "hit" | "tap" | "follow" | "hop";
+/** "wait", "look", "back" and "follow" are moments of the shot for `dir`; "hit" is the shot itself, "tap" a small quick one. */
+export type PoseKind = "wait" | "look" | "back" | "hit" | "tap" | "follow";
 /** Where the blade looks, for a figure that faces right. */
 export const DIRS = { up: [0.12, 1], upAhead: [0.75, 0.75], upBack: [-0.55, 0.85], side: [1, 0.12], down: [0.35, -0.95] } as const;
 const poses = new Map<string, Toy>();
 /** A figure at its own hit, `u` seconds from it. `dir`: the way the blade looks (for a figure that faces right). The feet are at 0, the scale is 1. */
 export function pose(kind: PoseKind, u: number, dir: readonly [number, number] = DIRS.upAhead): { bones: Bones; toy: Toy } {
-  const key = `${kind === "tap" || kind === "hop" ? kind : "hit"}${dir}`;
+  const key = `${kind === "tap" ? kind : "hit"}${dir}`;
   const n = hypot(...dir) || 1;
   const [nx, ny] = [dir[0] / n, dir[1] / n];
   let toy = poses.get(key);
   if (!toy) {
     const o = { scale: 1, r: 0.19, f: 1 as const };
-    if (kind === "hop") toy = { ...makeToy({ ...o, hits: [], hop: 0 }), at: [0, 0, -0.55] };
-    else {
-      const hit = { t: 0, x: 0, y: 0, nx, ny, speed: 6, ...(kind === "tap" && { swing: 0.1, speed: 2 }) };
-      const at = feetFor(hit, o);
-      toy = makeToy({ ...o, hits: [{ ...hit, x: -at[0], y: -at[1] }] });
-    }
+    const hit = { t: 0, x: 0, y: 0, nx, ny, speed: 6, ...(kind === "tap" && { swing: 0.1, speed: 2 }) };
+    const at = feetFor(hit, o);
+    toy = makeToy({ ...o, hits: [{ ...hit, x: -at[0], y: -at[1] }] });
     if (poses.size > 200) poses.clear();
     poses.set(key, toy);
   }
