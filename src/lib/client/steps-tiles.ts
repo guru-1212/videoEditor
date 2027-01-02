@@ -4,6 +4,7 @@ import { type Shot, SAMPLE, SAMPLE_FACES, SAMPLE_PHOTO, SAMPLE_ROOM } from "./st
 import { newSteps, sampleClips, sampleSong } from "@/lib/engine/beat-steps";
 import { inPicture, seenAt } from "@/lib/engine/beat-steps-camera";
 import { WALL3 } from "@/lib/engine/beat-steps-3d";
+import { toysOf } from "@/lib/engine/beat-steps-figures";
 import { ballAt } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { lookPhotos } from "@/lib/engine/beat-steps-story";
@@ -158,23 +159,29 @@ export function takePicture(shot: Shot, side = 160, W = 270, best = false): stri
     const ratio = W / H;
     const l = stepsScene(project.clips[0], project.clips, ratio).layout;
     let most = -Infinity;
-    const list = (l.toys?.list ?? []).filter((q) => q.hits.length);
+    const list = l.toys?.list ?? [];
+    const kinds = toysOf(look)?.kinds.length ?? 1;
     for (const q of list) {
-      const t = q.hits[0].t + 0.04;
+      const t = q.hits.length ? q.hits[0].t + 0.04 : SAMPLE;
       if (t > SAMPLE - 2) continue;
       const { seen } = seenAt(l, look, t, ratio);
       const mid = (v: (typeof list)[number]) => inPicture(seen, ratio, v.at[0] + 0.24 * v.f * v.scale, v.at[1] + 0.72 * v.scale, v.at[2]);
       const [cx, cy] = mid(q);
+      const all = list.map(mid);
       const tall = (inPicture(seen, ratio, q.at[0], q.at[1], q.at[2])[1] - inPicture(seen, ratio, q.at[0], q.at[1] + q.scale, q.at[2])[1]) / ratio;
-      const wide = Math.min(1, tall * (shot.toys > 1 ? 3.6 : 1.95));
-      const [px, py] = [Math.max(wide / 2, Math.min(1 - wide / 2, cx)), Math.max(wide / 2, Math.min(1 / ratio - wide / 2, cy / ratio))];
-      const inside = list.filter((v) => {
-        const [x1, y1] = mid(v);
-        return Math.abs(x1 - px) < wide / 2 - 0.42 * tall && Math.abs(y1 / ratio - py) < wide / 2 - 0.86 * tall;
-      }).length;
-      const near = list.filter((v) => Math.abs(mid(v)[0] - px) < wide / 2 + 0.42 * tall && Math.abs(mid(v)[1] / ratio - py) < wide / 2 + 0.75 * tall).length;
-      const room = -3 * Math.abs(inside - shot.toys) - 1.5 * (near - inside) - 6 * Math.hypot(px - cx, py - cy / ratio) + (q.f > 0 ? 0.2 : 0) + 0.8 * q.hits[0].ny;
-      if (room > most) [most, at, zoom, x, y] = [room, t, wide, (px - wide / 2) / (1 - wide || 1), py * ratio];
+      const wide = Math.min(1, tall * (shot.toys > 1 ? 4.3 : 1.95));
+      // (More than one: it may be on any side of the others.)
+      const sides = shot.toys > 1 ? [-0.24, -0.12, 0, 0.12, 0.24] : [0];
+      for (const dx of sides)
+        for (const dy of sides) {
+          const [px, py] = [Math.max(wide / 2, Math.min(1 - wide / 2, cx + dx * wide)), Math.max(wide / 2, Math.min(1 / ratio - wide / 2, cy / ratio + dy * wide))];
+          const far = shot.toys > 1 ? [0.3, 0.72] : [0.42, 0.86];
+          const inside = all.map((v, n) => [...v, n]).filter(([x1, y1]) => Math.abs(x1 - px) < wide / 2 - far[0] * tall && Math.abs(y1 / ratio - py) < wide / 2 - far[1] * tall);
+          const near = all.filter(([x1, y1]) => Math.abs(x1 - px) < wide / 2 + 0.42 * tall && Math.abs(y1 / ratio - py) < wide / 2 + 0.75 * tall).length;
+          const off = Math.hypot(px - cx, py - cy / ratio);
+          const room = -3 * Math.abs(Math.min(inside.length, 4) - shot.toys) - (shot.toys > 1 ? 0.5 : 1.5) * (near - inside.length) + 2 * new Set(inside.map((v) => v[2] % kinds)).size - (shot.toys > 1 ? (off > 0.36 * wide ? 9 : off) : 6 * off) + (q.f > 0 ? 0.2 : 0) + 0.8 * q.hits[0].ny;
+          if (room > most) [most, at, zoom, x, y] = [room, t, wide, (px - wide / 2) / (1 - wide || 1), py * ratio];
+        }
     }
   }
   renderFrame(s, project, at, { pool, factory: browserFactory, assets: Object.fromEntries(lookPhotos(look).map((id) => [id, { id, kind: "image" } as Asset])), quality: best ? "export" : "preview", getFrame: (_clip, asset) => sample(asset.id) });
