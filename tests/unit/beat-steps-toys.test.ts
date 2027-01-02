@@ -251,6 +251,20 @@ describe("the picture round the figures", () => {
       }
   });
 
+  it("zoom moves nobody who hits and nothing of the ball's way: others watch on the wall beside them", () => {
+    const at = (zoom: number) => reel("mixed", { zoom }, "k");
+    const was = at(1);
+    const hitters = (l: typeof was) => l.toys!.list.filter((q) => q.own.length).map((q) => [q.at, q.f, q.own]);
+    const beside = (l: typeof was) => l.toys!.list.filter((q) => !q.own.length && Math.abs(q.at[0]) > l.toys!.half).length;
+    expect(beside(was)).toBe(0);
+    for (const zoom of [0.5, 0.6, 0.8, 0.9, 1.2]) {
+      const l = at(zoom);
+      expect(hitters(l), `${zoom}`).toEqual(hitters(was));
+      expect(l.steps.map((s) => [s.x, s.y, s.at])).toEqual(was.steps.map((s) => [s.x, s.y, s.at]));
+      if (zoom <= 0.6) expect(beside(l)).toBeGreaterThan(12);
+    }
+  });
+
   it("zoomed out, no figure stands in front of the pictures further out on the wall", () => {
     const l = reel("even", { zoom: 0.5, art: { on: true, set: "objects", photos: [] } }, "a");
     const V = l.view / 0.5;

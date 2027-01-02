@@ -27,6 +27,8 @@ const SIZES = [[1, FULL], [0.86, FULL], [0.86, 1], [0.74, 0.92]] as const;
 const ENOUGH = 5;
 /** Every so many pictures of the camera it is counted how many are seen. */
 const LOOKS = 5;
+/** They stand as far to the side as the picture goes, but no further than this from the middle. */
+const SIDE = { tall: 5.4, wide: 7.4 };
 /** Places are kept in packs of this many, so that the best one is found quickly. */
 const PACK = 64;
 
@@ -71,7 +73,7 @@ export function* onlookers(l: StepsLayout, look: BeatStepsLook, ratio: number, s
   const last = min(l.cam.length - 1, ceil((until - l.start) * CAM_RATE));
   for (let i = 0; i <= last; i++) [top, low] = [max(top, l.cam[i]), min(low, l.cam[i])];
   [top, low] = [top + tall, low - tall - 1.6 * scale];
-  const edge = min(toys.half, (l.view * ratio) / 2 / min(1, zoom) + 0.12);
+  const edge = min(max(toys.half, ratio > 1.2 ? SIDE.wide : SIDE.tall), (l.view * ratio) / 2 / min(1, zoom) + 0.12);
 
   // So many points of the ball's way, and of its rails, are in each part of the wall.
   const [wide, high] = [ceil((2 * edge + 1) / CELL), ceil((top - low + 1) / CELL)];

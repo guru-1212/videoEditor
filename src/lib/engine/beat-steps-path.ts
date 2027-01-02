@@ -337,12 +337,8 @@ const TOY_TILE = { len: 0.5, h: 0.1 };
 const NEARER = 1.2;
 /** How much is seen from top to bottom. */
 export const viewFor = (look: BeatStepsLook, ratio: number) => (ratio < 1 ? VIEW : 7.6) / (toysOf(look) ? NEARER : 1);
-/** Half the width the figures stand in. Seen from further away there is more wall for them. */
-function toyRoom(look: BeatStepsLook, ratio: number, view: number): number {
-  const z = zoomOf(look);
-  const more = z > 0.84 ? 1 : z > 0.64 ? 1.2 : 1.6;
-  return Math.min(ratio > 1.2 ? 4.6 : 3.4, (view * NEARER * ratio) / 2) * more;
-}
+/** Half the width the figures stand in that hit the ball. Seen from further away it stays the same, so nobody moves: on the wall beside them others watch (see onlookers). */
+const toyRoom = (ratio: number, view: number) => Math.min(ratio > 1.2 ? 4.6 : 3.4, (view * NEARER * ratio) / 2);
 /** A bigger ball has no room between tiles above and below it. */
 export const UP_SIZE = 1.05;
 
@@ -589,7 +585,7 @@ function layOut(input: LayoutInput): Laid {
       at: [...hits.map((h) => h.at), ...more],
       p: [...hits.map((h) => h.p), ...more.map(() => 0.6)],
       seed: input.other ? (seed + 104729) | 0 : seed,
-      half: toyRoom(look, ratio, view),
+      half: toyRoom(ratio, view),
       ball: clamp(Math.round(look.ballSize * 10) / 8.5, 0.7, 1.25),
       room: crew.figure.room,
       come: [...legs],
