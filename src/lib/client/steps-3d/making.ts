@@ -6,6 +6,8 @@ export interface Making {
   any: boolean;
   /** Of these it is the figures. */
   toys?: boolean;
+  /** A figure could not be loaded (no connection): it is tried again and again. */
+  missing?: boolean;
 }
 /** Who tells it: the names and things on the wall, the figures, or those who find their places. */
 type Maker = "things" | "toys" | "places";
@@ -26,8 +28,8 @@ export function setMaking(part: Making, who: Maker = "things") {
   all[who] = part;
   const { things, toys, places } = all;
   const figures = toys.name || places.name;
-  const next: Making = { name: things.name || figures, any: things.any || toys.any || places.any, ...(!things.name && figures && { toys: true }) };
-  if (next.name === now.name && next.any === now.any && next.toys === now.toys) return;
+  const next: Making = { name: things.name || figures, any: things.any || toys.any || places.any, ...(!things.name && figures && { toys: true }), ...(toys.missing && { missing: true }) };
+  if (next.name === now.name && next.any === now.any && next.toys === now.toys && next.missing === now.missing) return;
   now = next;
   watchers.forEach((fn) => fn());
 }

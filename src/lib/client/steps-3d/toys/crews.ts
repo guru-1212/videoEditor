@@ -14,6 +14,8 @@ import { crewWork, middle, type ToyCrew } from "./toy";
 /** Seen from further away the figures have fewer corners: nobody can tell, and there are many more of them. */
 const FEWER = 0.72;
 const keyOf = (figure: string, zoom: number) => `${figure}|${zoom < 0.75 ? FEWER : 1}`;
+/** One that could not be loaded is asked for again after so long (ms). */
+const AGAIN = 3000;
 
 export class Crews {
   readonly root = new T.Group();
@@ -23,6 +25,11 @@ export class Crews {
   private maker = new Maker(() => this.tell());
   /** Made, and now being given to the graphics chip. */
   private warming = new Set<string>();
+  /** On its way; could not be loaded so far; and when it is asked for again. */
+  private loading = new Set<string>();
+  private missing = new Set<string>();
+  private again = new Map<string, ReturnType<typeof setTimeout>>();
+  private over = false;
   /** What is asked for now: one kind, or those that take turns. */
   private wanted: string[] = [];
   /** What is shown: the ones before stay until all the new ones are there. */
@@ -61,6 +68,7 @@ export class Crews {
   forget() {
     this.last = [];
     this.maker.failed.clear();
+    this.rest();
     this.want([]);
   }
 
@@ -70,23 +78,47 @@ export class Crews {
     this.maker.drop((k) => !keys.includes(k));
     this.tell();
   }
-  private given = (key: string) => this.maker.failed.has(key);
+  /** Nobody waits for it: it could not be made, or there is no connection to load it. */
+  private given = (key: string) => this.maker.failed.has(key) || this.missing.has(key);
   private tell() {
     const name = this.wanted.some((k) => !this.crews.has(k) && !this.given(k));
-    setMaking({ name, any: name || this.maker.any || this.warming.size > 0 }, "toys");
+    setMaking({ name, any: name || this.maker.any || this.warming.size > 0, missing: this.wanted.some((k) => this.missing.has(k)) }, "toys");
+  }
+  /** Nothing is asked for again later on. */
+  private rest() {
+    for (const timer of this.again.values()) clearTimeout(timer);
+    this.again.clear();
+    this.missing.clear();
+  }
+
+  private load(figure: string, key: string) {
+    if (this.loading.has(key) || this.again.has(key)) return;
+    this.loading.add(key);
+    void loadFigure(figure)
+      .then(
+        () => void this.missing.delete(key),
+        (e) => {
+          if (this.over) return;
+          if (!this.missing.has(key)) console.warn("this figure could not be loaded", figure, e);
+          this.missing.add(key);
+          // (A reel that stands still draws nothing: so it is told to, and asks again then.)
+          this.again.set(key, setTimeout(() => (this.again.delete(key), tellMade()), AGAIN));
+        },
+      )
+      .then(() => {
+        this.loading.delete(key);
+        if (this.over) return;
+        this.tell();
+        if (!this.missing.has(key)) tellMade();
+      });
   }
 
   private begin(figure: string, toys: Toys3, key: string) {
-    if (this.maker.has(key) || this.warming.has(key) || this.given(key)) return;
+    if (this.maker.has(key) || this.warming.has(key) || this.maker.failed.has(key)) return;
     const who = characterOf(figure);
-    if (!who) {
-      void loadFigure(figure).then(tellMade, (e) => {
-        console.warn("this figure could not be loaded", figure, e);
-        this.maker.failed.add(key);
-        this.tell();
-      });
-      return;
-    }
+    if (!who) return this.load(figure, key);
+    // (It may be here by now because of another size of it.)
+    if (this.missing.delete(key)) this.tell();
     this.maker.add(key, 0, crewWork(who, Number(key.split("|")[1])), (crew) => {
       // (Seen only when its shaders are ready too; until then the one before it stays.)
       this.warming.add(key);
@@ -125,7 +157,9 @@ export class Crews {
   }
 
   dispose() {
+    this.over = true;
     this.maker.stop();
+    this.rest();
     for (const c of this.crews.values()) c.dispose();
     this.crews.clear();
     this.last = this.wanted = [];
