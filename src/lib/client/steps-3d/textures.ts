@@ -3,6 +3,7 @@ import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NoC
 import { mix, noise3, rgb, type Rgb } from "@/lib/engine/beat-steps-ball";
 import { rnd } from "@/lib/engine/beat-steps-path";
 import type { BeatStepsLook } from "@/lib/engine/types";
+import { finish, type Work } from "./names/work";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const TAU = Math.PI * 2;
@@ -24,7 +25,7 @@ export function fromCanvas(c: HTMLCanvasElement, color: boolean): Texture {
 }
 
 /** Noise that repeats without a seam: `n` cells over the picture. */
-function tileNoise(size: number, n: number, seed: number): Float32Array {
+function* tileWork(size: number, n: number, seed: number): Work<Float32Array> {
   const grid = new Float32Array(n * n);
   for (let i = 0; i < grid.length; i++) grid[i] = rnd(seed, i);
   const out = new Float32Array(size * size);
@@ -43,24 +44,29 @@ function tileNoise(size: number, n: number, seed: number): Float32Array {
       const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * u;
       out[y * size + x] = a + (b - a) * v;
     }
+    if (y % 64 === 63) yield;
   }
   return out;
 }
 
 /** Several layers of it, 0..1. */
-function rough(size: number, layers: readonly (readonly [number, number])[], seed: number): Float32Array {
+type Layers = readonly (readonly [number, number])[];
+const rough = (size: number, layers: Layers, seed: number): Float32Array => finish(roughWork(size, layers, seed));
+function* roughWork(size: number, layers: Layers, seed: number): Work<Float32Array> {
   const out = new Float32Array(size * size);
-  layers.forEach(([n, a], i) => {
-    const t = tileNoise(size, n, seed + i);
+  for (const [i, [n, a]] of layers.entries()) {
+    const t = yield* tileWork(size, n, seed + i);
     for (let k = 0; k < out.length; k++) out[k] += t[k] * a;
-  });
+  }
   return out;
 }
 
-function paint(size: number, height: number, at: (x: number, y: number, i: number) => Rgb | number): HTMLCanvasElement {
+type Dot = (x: number, y: number, i: number) => Rgb | number;
+const paint = (size: number, height: number, at: Dot): HTMLCanvasElement => finish(paintWork(size, height, at));
+function* paintWork(size: number, height: number, at: Dot): Work<HTMLCanvasElement> {
   const ctx = canvas2d(size, height);
   const img = ctx.createImageData(size, height);
-  for (let y = 0, i = 0; y < height; y++)
+  for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < size; x++, i++) {
       const v = at(x, y, i);
       const o = i * 4;
@@ -68,6 +74,8 @@ function paint(size: number, height: number, at: (x: number, y: number, i: numbe
       else [img.data[o], img.data[o + 1], img.data[o + 2]] = v;
       img.data[o + 3] = 255;
     }
+    if (y % 32 === 31) yield;
+  }
   ctx.putImageData(img, 0, 0);
   return ctx.canvas;
 }
@@ -125,9 +133,10 @@ export function bricks(): WallPaper {
 }
 
 /** Planks for a wall, or one board for a step. */
-export function planks(boards: number): WallPaper {
-  const fine = rough(N, [[4, 0.5], [60, 0.25], [160, 0.25]], 31);
-  const wander = tileNoise(N, 4, 44);
+export const planks = (boards: number): WallPaper => finish(planksWork(boards));
+export function* planksWork(boards: number): Work<WallPaper> {
+  const fine = yield* roughWork(N, [[4, 0.5], [60, 0.25], [160, 0.25]], 31);
+  const wander = yield* tileWork(N, 4, 44);
   const at = (x: number, y: number, i: number) => {
     const b = Math.floor((y / N) * boards);
     const fv = (((y / N) * boards) % 1) * (N / boards);
@@ -137,16 +146,18 @@ export function planks(boards: number): WallPaper {
     const line = 0.5 + 0.5 * Math.sin(q * TAU + 2.2 * fine[i]);
     return { gap, line, one: rnd(5, b) };
   };
+  const map = yield* paintWork(N, N, (x, y, i) => {
+    const { gap, line, one } = at(x, y, i);
+    const v = (0.62 + 0.2 * one + 0.2 * line + 0.12 * (fine[i] - 0.5)) * (0.25 + 0.75 * gap);
+    return [255 * v, 238 * v, 216 * v];
+  });
+  const bump = yield* paintWork(N, N, (x, y, i) => {
+    const { gap, line } = at(x, y, i);
+    return clamp(gap * 0.75 + line * 0.12 + fine[i] * 0.12, 0, 1);
+  });
   return {
-    map: fromCanvas(
-      paint(N, N, (x, y, i) => {
-        const { gap, line, one } = at(x, y, i);
-        const v = (0.62 + 0.2 * one + 0.2 * line + 0.12 * (fine[i] - 0.5)) * (0.25 + 0.75 * gap);
-        return [255 * v, 238 * v, 216 * v];
-      }),
-      true,
-    ),
-    bump: fromCanvas(paint(N, N, (x, y, i) => { const { gap, line } = at(x, y, i); return clamp(gap * 0.75 + line * 0.12 + fine[i] * 0.12, 0, 1); }), false),
+    map: fromCanvas(map, true),
+    bump: fromCanvas(bump, false),
     glow: null,
     units: [6, 6],
     depth: 3,
@@ -230,11 +241,12 @@ const THREAD: Rgb = [150, 120, 100];
 /** Heights of the rows of stitches beside the join, in radians. */
 const ROWS = [0.062, 0.128, 0.194];
 /** A real cricket ball: grained leather in the first colour, and around it a raised seam with three rows of stitches on each side in the third. */
-export function cricketSkin(look: Pick<BeatStepsLook, "ballColors">): { map: Texture; bump: Texture } {
+export const cricketSkin = (look: Pick<BeatStepsLook, "ballColors">): { map: Texture; bump: Texture } => finish(cricketWork(look));
+export function* cricketWork(look: Pick<BeatStepsLook, "ballColors">): Work<{ map: Texture; bump: Texture }> {
   const [A, , C] = look.ballColors.map(rgb);
   const [w, h] = [1024, 512];
-  const map: Rgb[] = new Array(w * h);
-  const bump: number[] = new Array(w * h);
+  const [map, bump] = [canvas2d(w, h), canvas2d(w, h)];
+  const [color, high] = [map.createImageData(w, h), bump.createImageData(w, h)];
   const dark = mix(A, LEATHER, 0.3);
   const stitches = 86;
   for (let y = 0, i = 0; y < h; y++) {
@@ -262,11 +274,16 @@ export function cricketSkin(look: Pick<BeatStepsLook, "ballColors">): { map: Tex
         if (k > 0) c = mix(c, mix(C, THREAD, clamp(q - 0.25, 0, 1) * 0.7), k);
         z += 0.36 * k;
       }
-      map[i] = c;
-      bump[i] = clamp(z, 0, 1);
+      const o = i * 4;
+      [color.data[o], color.data[o + 1], color.data[o + 2]] = c;
+      high.data[o] = high.data[o + 1] = high.data[o + 2] = clamp(z, 0, 1) * 255;
+      color.data[o + 3] = high.data[o + 3] = 255;
     }
+    if (y % 4 === 3) yield;
   }
-  return { map: fromCanvas(paint(w, h, (_x, _y, i) => map[i]), true), bump: fromCanvas(paint(w, h, (_x, _y, i) => bump[i]), false) };
+  map.putImageData(color, 0, 0);
+  bump.putImageData(high, 0, 0);
+  return { map: fromCanvas(map.canvas, true), bump: fromCanvas(bump.canvas, false) };
 }
 
 /** The pattern that runs around a ball, and how much of it glows by itself. */

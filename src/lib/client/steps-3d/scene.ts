@@ -11,7 +11,7 @@ import { bandDecor } from "./decor";
 import { making, tellMade } from "./making";
 import { Story } from "./story";
 import { Crews } from "./toys/crews";
-import { makeRail, makeStep, setColor, type RailObject, type StepObject } from "./objects";
+import { makeRail, makeStep, setColor, woodSlowly, type RailObject, type StepObject } from "./objects";
 import { bricks, hearts, neonGrid, planks, plaster, type WallPaper } from "./textures";
 import { KEY3, shadeReach, WALL3, type Frame3, type Rail3, type Steps3D } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
@@ -85,7 +85,7 @@ export class Scene3D implements Steps3D {
       this.scene.add(l);
     }
     this.scene.add(this.ball.root, this.decor.root, this.story.root, this.art.root, this.things.root, this.crews.root);
-    this.things.warm = this.crews.warm = (o) => warmUp(this.gl, o, this.camera, this.scene);
+    this.things.warm = this.crews.warm = this.ball.warm = (o) => warmUp(this.gl, o, this.camera, this.scene);
 
     // Only the shadows, for a reel whose own video is the wall.
     this.shade = new T.Mesh(new T.PlaneGeometry(40, 40), new T.ShadowMaterial({ opacity: 0.55 }));
@@ -100,6 +100,8 @@ export class Scene3D implements Steps3D {
   forget() {
     this.things.forget();
     this.crews.forget();
+    this.ball.forget();
+    this.second?.forget();
   }
 
   dispose() {
@@ -233,13 +235,22 @@ export class Scene3D implements Steps3D {
     const key = `${f.look.step}|${rail}|${f.look.wall}${f.zoom < 1}|${f.look.ball}|${!!f.look.decor}`;
     if (this.warm.has(key)) return;
     this.warm.add(key);
-    for (const kind of kinds)
-      if (!this.steps.get(kind)?.length) {
-        const s = makeStep(kind);
-        s.root.visible = false;
-        this.steps.set(kind, [s]);
-        this.scene.add(s.root);
-      }
+    const build = (kind: StepsKind) => {
+      if (this.steps.get(kind)?.length) return;
+      const s = makeStep(kind);
+      s.root.visible = false;
+      this.steps.set(kind, [s]);
+      this.scene.add(s.root);
+      return s.root;
+    };
+    if (!f.best) this.ball.expect(f.look);
+    // (With figures the wood is only needed for the shape at the end: it is painted while the live picture goes on.)
+    if (f.look.step === "toy" && !f.best)
+      void woodSlowly()
+        .then(() => build("wood"))
+        .then((root) => root && this.gl.compile(root, this.camera, this.scene))
+        .catch(() => {});
+    else kinds.forEach(build);
     if (!this.warm.has(rail)) {
       this.warm.add(rail);
       const line = { parts: [{ a: 0, b: 1, side: 1 }], length: 1, at: (k: number) => ({ x: k, y: 0, hx: 1, hy: 0 }) } as unknown as Rail3["rail"];
@@ -406,7 +417,10 @@ export class Scene3D implements Steps3D {
       }
 
     this.ball.set(f, f.look, f.ball, f.trail);
-    if (f.second && !this.second) scene.add((this.second = new Ball()).root);
+    if (f.second && !this.second) {
+      scene.add((this.second = new Ball()).root);
+      this.second.warm = this.ball.warm;
+    }
     // (Out of sight it doesn't count as a light either.)
     if (this.second) this.second.root.visible = !!f.second;
     if (f.second) this.second!.set(f, f.second.look, f.second.ball, f.second.trail);

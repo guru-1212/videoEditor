@@ -112,7 +112,8 @@ describe("Beat Steps in 3D", () => {
         }
       }
       expect(seen).toBeGreaterThan(30);
-      expect(left).toBeGreaterThan(20);
+      // (Zoomed out there are fewer of them.)
+      expect(left).toBeGreaterThan(zoom < 1 ? 10 : 20);
     }
   });
 

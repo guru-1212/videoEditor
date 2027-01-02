@@ -5,7 +5,8 @@ import { WALL3, type Block3, type Rail3 } from "@/lib/engine/beat-steps-3d";
 import { PLATE_W, TUBE_R } from "@/lib/engine/beat-steps-path";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
 import type { StepsKind, StepsRail } from "@/lib/engine/types";
-import { lightRow, planks, rainbowMetal, softDot, windowView, type WallPaper } from "./textures";
+import { slowly } from "./names/work";
+import { lightRow, planks, planksWork, rainbowMetal, softDot, windowView, type WallPaper } from "./textures";
 
 const TAU = Math.PI * 2;
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -71,6 +72,11 @@ let holo: T.Texture | null = null;
 let glowDot: T.Texture | null = null;
 let woodPaper: WallPaper | null = null;
 const wood = () => (woodPaper ??= planks(1));
+/** Paints it between the live pictures, when it is needed only later. */
+export async function woodSlowly(): Promise<void> {
+  const paper = woodPaper ?? (await slowly(planksWork(1), 10));
+  woodPaper ??= paper;
+}
 
 /** Dark metal all arms are made of: one material for the whole scene. */
 const steel = () => (steelMat ??= std({ color: 0x4a4e5c, metalness: 0.9, roughness: 0.34 }));

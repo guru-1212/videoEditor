@@ -1,10 +1,12 @@
 /** One ball of the 3D "Beat Steps" scene, with its shine, its light and the trail behind it. */
 import * as T from "three";
 import { setColor } from "./objects";
-import { ballSkin, canvas2d, cricketSkin, fromCanvas, softDot } from "./textures";
+import { setMaking, tellMade } from "./making";
+import { slowly } from "./names/work";
+import { ballSkin, canvas2d, cricketSkin, cricketWork, fromCanvas, softDot } from "./textures";
 import type { Frame3 } from "@/lib/engine/beat-steps-3d";
 import type { Rgb } from "@/lib/engine/beat-steps-ball";
-import type { BeatStepsLook } from "@/lib/engine/types";
+import type { BeatStepsLook, StepsBall } from "@/lib/engine/types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 /** Adds light without making a see-through picture (sky, own video) any less see-through. */
@@ -13,8 +15,16 @@ export const ADDS = { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDs
 const ACROSS = new T.Vector3(1, 0, 0);
 const AWAY = new T.Vector3(0, 0, 1);
 
+const rgbs = (look: BeatStepsLook) => look.ballColors.map((x) => { const v = parseInt(x.slice(1), 16) || 0; return [(v >> 16) & 255, (v >> 8) & 255, v & 255] as Rgb; });
+
+/** So many balls are being made for the live picture. */
+let busy = 0;
+const count = (n: number) => setMaking({ name: false, any: (busy += n) > 0 }, "ball");
+
 export class Ball {
   readonly root = new T.Group();
+  /** Set by the scene: makes the shaders of something new ready. Only asked for live pictures. */
+  warm: ((o: T.Object3D) => Promise<void>) | null = null;
   private body = new T.Group();
   private light = new T.PointLight(0xffffff, 0, 7, 1.7);
   private skins = new Map<string, { map: T.Texture; glow: T.Texture }>();
@@ -23,6 +33,11 @@ export class Ball {
   private trail = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ vertexColors: true, ...ADDS, side: T.DoubleSide, toneMapped: false }));
   private leather: { key: string; map: T.Texture; bump: T.Texture } | null = null;
   private photo: { key: string; map: T.Texture } | null = null;
+  /** A cricket ball is being made for the live picture; and that went wrong, so the next one is made at once. */
+  private busy = false;
+  private failed = false;
+  /** The ball that is seen: it stays until the next one is ready. */
+  private seen: StepsBall | null = null;
 
   constructor() {
     this.trail.frustumCulled = false;
@@ -36,44 +51,134 @@ export class Ball {
     this.halo.visible = !!b && look.ballGlow > 0.02;
     this.light.intensity = 0;
     if (!b) return;
-    const [A, B, C] = look.ballColors.map((x) => { const v = parseInt(x.slice(1), 16) || 0; return [(v >> 16) & 255, (v >> 8) & 255, v & 255] as Rgb; });
-    let made = this.balls.get(b.kind);
-    if (!made) {
-      const k = b.kind;
-      const g = k === "disco" ? new T.SphereGeometry(1, 22, 13).toNonIndexed() : k === "ice" ? new T.IcosahedronGeometry(1, 1) : k === "cricket" ? seamed() : new T.SphereGeometry(1, 56, 40);
-      if (k === "disco") g.computeVertexNormals();
-      if (k === "photo") {
-        // The picture lies on the front half, seen from the camera.
-        const [p, uv] = [g.attributes.position, g.attributes.uv];
-        for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) * 0.5, 0.5 + p.getY(i) * 0.5);
-      }
-      const mat = new T.MeshPhysicalMaterial(
-        k === "chrome" ? { metalness: 1, roughness: 0.04 }
-        : k === "gold" ? { metalness: 1, roughness: 0.12 }
-        : k === "disco" ? { metalness: 1, roughness: 0.16, flatShading: true }
-        : k === "ice" ? { roughness: 0.04, metalness: 0.15, flatShading: true, transparent: true, opacity: 0.86, clearcoat: 1 }
-        : k === "bubble" ? { roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.42, iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620, clearcoat: 1 }
-        : k === "pearl" ? { roughness: 0.18, metalness: 0.25, iridescence: 0.9, iridescenceIOR: 1.5, iridescenceThicknessMinimum: 220, iridescenceThicknessMaximum: 420, clearcoat: 1, clearcoatRoughness: 0.08 }
-        : k === "cricket" ? { roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.75, bumpScale: 3.2, emissive: 0xffffff }
-        : { roughness: 0.16, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 },
-      );
-      if (k === "bubble") mat.envMapIntensity = 2.4;
-      const m = new T.Mesh(g, mat);
-      m.castShadow = true;
-      m.renderOrder = 5;
-      if (k === "photo") {
-        const ring = new T.Mesh(new T.TorusGeometry(1.0, 0.075, 14, 64), new T.MeshStandardMaterial({ metalness: 0.9, roughness: 0.2 }));
-        ring.name = "ring";
-        ring.castShadow = true;
-        m.add(ring);
-      }
-      this.body.add(m);
-      this.balls.set(k, (made = { m, mat }));
+    if (this.ready(look, b.kind, !f.best)) this.seen = b.kind;
+    if (this.seen) this.dress(f, look, b, this.seen);
+    else this.body.visible = false;
+    const B = rgbs(look)[1];
+    // In a bright room the same light is seen less.
+    setColor((this.halo.material as T.SpriteMaterial).color, B).multiplyScalar(look.ballGlow * (0.3 + 0.4 * clamp(b.hot, 0, 1) + 0.12 * f.level) * (1.1 - 0.75 * clamp(look.bright, 0, 1)));
+    const { fwd } = f.view;
+    this.halo.position.set(b.x + fwd[0] * 0.6, b.y + fwd[1] * 0.6, fwd[2] * 0.6);
+    // (A softer glow is also a smaller one.)
+    this.halo.scale.setScalar(b.r * (6.4 + 3 * clamp(b.hot, 0, 1)) * (look.soft ? 0.7 + 0.3 * Math.min(1, look.ballGlow) : 1));
+    this.light.position.set(b.x, b.y, 0.1);
+    setColor(this.light.color, B);
+    this.light.intensity = look.ballGlow * (1.6 + 1.2 * f.level + 2.2 * clamp(b.hot, 0, 1));
+  }
+
+  /** Another reel was opened: the ball of the last one is not seen in it. */
+  forget() {
+    this.seen = null;
+  }
+
+  /** This look was chosen: its ball can be made for the live picture before it comes. */
+  expect(look: BeatStepsLook) {
+    this.ready(look, look.ball, true);
+  }
+
+  /**
+   * Is this ball there? The leather of a cricket ball takes a while to paint: for the live picture that is done between
+   * the pictures, and its shaders, too. Until then the ball before it is seen (or the same one in its old colour).
+   */
+  private ready(look: BeatStepsLook, kind: StepsBall, live: boolean): boolean {
+    if (kind !== "cricket") return true;
+    // (Its second colour is only its light.)
+    const key = `${look.ballColors[0]}${look.ballColors[2]}`;
+    if (this.leather?.key === key && (!live || this.balls.has(kind))) return true;
+    if (live && !this.failed) {
+      if (!this.busy) void this.slow(key, look);
+      return this.balls.has(kind);
     }
-    for (const [k, x] of this.balls) x.m.visible = k === b.kind;
+    if (this.leather?.key !== key) this.tan(key, cricketSkin(look));
+    return true;
+  }
+  private async slow(key: string, look: BeatStepsLook) {
+    this.busy = true;
+    count(1);
+    try {
+      const skin = this.leather?.key === key ? null : await slowly(cricketWork(look), 10);
+      // (An export may have needed it at once meanwhile.)
+      if (skin && this.leather?.key !== key) this.tan(key, skin);
+      if (!this.balls.has("cricket")) {
+        const made = this.make("cricket");
+        this.skin(made.mat);
+        made.m.visible = false;
+        this.body.add(made.m);
+        await this.warm?.(made.m);
+        if (!this.balls.has("cricket")) this.balls.set("cricket", made);
+        else {
+          this.body.remove(made.m);
+          made.m.geometry.dispose();
+          made.mat.dispose();
+        }
+      }
+    } catch (e) {
+      console.warn("the ball could not be made little by little", e);
+      this.failed = true;
+    } finally {
+      this.busy = false;
+      count(-1);
+      tellMade();
+    }
+  }
+  private tan(key: string, skin: { map: T.Texture; bump: T.Texture }) {
+    this.leather?.map.dispose();
+    this.leather?.bump.dispose();
+    this.leather = { key, ...skin };
+    for (const t of [skin.map, skin.bump]) t.anisotropy = 8;
+  }
+  private skin(mat: T.MeshPhysicalMaterial) {
+    if (mat.map === this.leather!.map) return;
+    mat.map = mat.emissiveMap = this.leather!.map;
+    mat.bumpMap = this.leather!.bump;
+    mat.needsUpdate = true;
+  }
+
+  private make(k: StepsBall): { m: T.Mesh; mat: T.MeshPhysicalMaterial } {
+    const g = k === "disco" ? new T.SphereGeometry(1, 22, 13).toNonIndexed() : k === "ice" ? new T.IcosahedronGeometry(1, 1) : k === "cricket" ? seamed() : new T.SphereGeometry(1, 56, 40);
+    if (k === "disco") g.computeVertexNormals();
+    if (k === "photo") {
+      // The picture lies on the front half, seen from the camera.
+      const [p, uv] = [g.attributes.position, g.attributes.uv];
+      for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) * 0.5, 0.5 + p.getY(i) * 0.5);
+    }
+    const mat = new T.MeshPhysicalMaterial(
+      k === "chrome" ? { metalness: 1, roughness: 0.04 }
+      : k === "gold" ? { metalness: 1, roughness: 0.12 }
+      : k === "disco" ? { metalness: 1, roughness: 0.16, flatShading: true }
+      : k === "ice" ? { roughness: 0.04, metalness: 0.15, flatShading: true, transparent: true, opacity: 0.86, clearcoat: 1 }
+      : k === "bubble" ? { roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.42, iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620, clearcoat: 1 }
+      : k === "pearl" ? { roughness: 0.18, metalness: 0.25, iridescence: 0.9, iridescenceIOR: 1.5, iridescenceThicknessMinimum: 220, iridescenceThicknessMaximum: 420, clearcoat: 1, clearcoatRoughness: 0.08 }
+      : k === "cricket" ? { roughness: 0.46, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.75, bumpScale: 3.2, emissive: 0xffffff }
+      : { roughness: 0.16, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 },
+    );
+    if (k === "bubble") mat.envMapIntensity = 2.4;
+    const m = new T.Mesh(g, mat);
+    m.castShadow = true;
+    m.renderOrder = 5;
+    if (k === "photo") {
+      const ring = new T.Mesh(new T.TorusGeometry(1.0, 0.075, 14, 64), new T.MeshStandardMaterial({ metalness: 0.9, roughness: 0.2 }));
+      ring.name = "ring";
+      ring.castShadow = true;
+      m.add(ring);
+    }
+    return { m, mat };
+  }
+
+  /** The ball as it is now. `kind`: what is seen of it. */
+  private dress(f: Frame3, look: BeatStepsLook, b: NonNullable<Frame3["ball"]>, kind: StepsBall) {
+    const [A, B, C] = rgbs(look);
+    let made = this.balls.get(kind);
+    if (!made) {
+      this.balls.set(kind, (made = this.make(kind)));
+      this.body.add(made.m);
+    }
+    for (const [k, x] of this.balls) x.m.visible = k === kind;
     const { m, mat } = made;
     const hot = clamp(b.hot, 0, 1);
-    if (["swirl", "lightning", "fire", "rainbow", "gem"].includes(b.kind)) {
+    if (kind !== b.kind) {
+      // (The one before it stays as it was.)
+    } else if (["swirl", "lightning", "fire", "rainbow", "gem"].includes(b.kind)) {
       const key = `${b.kind}${look.ballColors}`;
       let skin = this.skins.get(key);
       if (!skin) {
@@ -91,19 +196,7 @@ export class Ball {
       }
       mat.emissiveIntensity = (b.kind === "rainbow" ? 0.6 : 1.1) * look.ballGlow * (0.75 + 0.5 * f.level) + 1.5 * hot;
     } else if (b.kind === "cricket") {
-      // (Its second colour is only its light.)
-      const key = `${look.ballColors[0]}${look.ballColors[2]}`;
-      if (this.leather?.key !== key) {
-        this.leather?.map.dispose();
-        this.leather?.bump.dispose();
-        this.leather = { key, ...cricketSkin(look) };
-        for (const t of [this.leather.map, this.leather.bump]) t.anisotropy = 8;
-      }
-      if (mat.map !== this.leather.map) {
-        mat.map = mat.emissiveMap = this.leather.map;
-        mat.bumpMap = this.leather.bump;
-        mat.needsUpdate = true;
-      }
+      this.skin(mat);
       mat.emissiveIntensity = 0.05 + 0.1 * hot;
     } else if (b.kind === "photo") {
       if (b.photo && this.photo?.key !== b.photoKey) {
@@ -139,8 +232,8 @@ export class Ball {
     }
     this.body.position.set(b.x, b.y - b.r * b.flat * 0.8, 0);
     this.body.scale.set(b.r * (1 + b.flat * 0.5), b.r * (1 - b.flat), b.r * (1 + b.flat * 0.5));
-    if (b.kind === "photo") m.rotation.set(0, b.swing, Math.sin(b.tumble) * 0.12);
-    else if (b.kind === "cricket") {
+    if (kind === "photo") m.rotation.set(0, b.swing, Math.sin(b.tumble) * 0.12);
+    else if (kind === "cricket") {
       // It spins along its seam, as when it is bowled: the stitches run, and are always seen.
       m.rotation.set(0, b.tumble * 1.6, 0);
       m.rotateOnWorldAxis(ACROSS, 0.34 + 0.2 * Math.sin(b.tumble * 0.9));
@@ -150,15 +243,6 @@ export class Ball {
       m.rotateOnWorldAxis(new T.Vector3(1, 0, 0), b.tumble);
       m.rotateOnWorldAxis(new T.Vector3(0, 0, 1), -b.roll);
     }
-    // In a bright room the same light is seen less.
-    setColor((this.halo.material as T.SpriteMaterial).color, B).multiplyScalar(look.ballGlow * (0.3 + 0.4 * hot + 0.12 * f.level) * (1.1 - 0.75 * clamp(look.bright, 0, 1)));
-    const { fwd } = f.view;
-    this.halo.position.set(b.x + fwd[0] * 0.6, b.y + fwd[1] * 0.6, fwd[2] * 0.6);
-    // (A softer glow is also a smaller one.)
-    this.halo.scale.setScalar(b.r * (6.4 + 3 * hot) * (look.soft ? 0.7 + 0.3 * Math.min(1, look.ballGlow) : 1));
-    this.light.position.set(b.x, b.y, 0.1);
-    setColor(this.light.color, B);
-    this.light.intensity = look.ballGlow * (1.6 + 1.2 * f.level + 2.2 * hot);
   }
 
   private ribbon(look: BeatStepsLook, b: Frame3["ball"], pts: Frame3["trail"]) {

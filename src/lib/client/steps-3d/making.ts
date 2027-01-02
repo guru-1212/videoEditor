@@ -9,11 +9,11 @@ export interface Making {
   /** A figure could not be loaded (no connection): it is tried again and again. */
   missing?: boolean;
 }
-/** Who tells it: the names and things on the wall, the figures, or those who find their places. */
-type Maker = "things" | "toys" | "places";
+/** Who tells it: the names and things on the wall, the figures, those who find their places, or the ball. */
+type Maker = "things" | "toys" | "places" | "ball";
 const NOTHING: Making = { name: false, any: false };
 let now = NOTHING;
-const all: Record<Maker, Making> = { things: NOTHING, toys: NOTHING, places: NOTHING };
+const all: Record<Maker, Making> = { things: NOTHING, toys: NOTHING, places: NOTHING, ball: NOTHING };
 const watchers = new Set<() => void>();
 const ready = new Set<() => void>();
 
@@ -26,9 +26,9 @@ export const onMade = (fn: () => void) => (ready.add(fn), () => void ready.delet
 
 export function setMaking(part: Making, who: Maker = "things") {
   all[who] = part;
-  const { things, toys, places } = all;
+  const { things, toys, places, ball } = all;
   const figures = toys.name || places.name;
-  const next: Making = { name: things.name || figures, any: things.any || toys.any || places.any, ...(!things.name && figures && { toys: true }), ...(toys.missing && { missing: true }) };
+  const next: Making = { name: things.name || figures, any: things.any || toys.any || places.any || ball.any, ...(!things.name && figures && { toys: true }), ...(toys.missing && { missing: true }) };
   if (next.name === now.name && next.any === now.any && next.toys === now.toys && next.missing === now.missing) return;
   now = next;
   watchers.forEach((fn) => fn());
