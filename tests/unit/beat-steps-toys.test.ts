@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { newSteps, sampleClips, setNow, STEP_LOOKS, surprise, withFigure, withPreset, withSet, withStep, withWear } from "@/lib/engine/beat-steps";
 import { FIGURES, figureOf, MIXED_FIGURES, newToys, roomForToys, slotsOf, toysOf, wearOf } from "@/lib/engine/beat-steps-figures";
 import { setSteps3D } from "@/lib/engine/beat-steps-3d";
-import { ballAt, cameraAt, onLeg } from "@/lib/engine/beat-steps-path";
+import { artAt } from "@/lib/engine/beat-steps-art";
+import { inPicture, seenAt } from "@/lib/engine/beat-steps-camera";
+import { ballAt, cameraAt, endingTime, onLeg } from "@/lib/engine/beat-steps-path";
 import { stepsScene } from "@/lib/engine/beat-steps-scene";
 import { ballGap, bladeAt, bodyBox, bonesAt, onBone, RIG } from "@/lib/engine/beat-steps-toy-pose";
 import { workBetween } from "@/lib/engine/beat-steps-later";
@@ -194,6 +196,67 @@ describe("a long silence", () => {
       expect(high).toBeLessThan(4);
       for (let t = l.steps[0].at; t < l.steps[l.steps.length - 1].at; t += 0.1) expect(Math.abs(ballAt(l, t)!.y - cameraAt(l, t).y), `${bpm} ${silence} at ${t}`).toBeLessThan(l.view / 2);
     }
+  });
+});
+
+describe("the picture round the figures", () => {
+  it("whoever hits the ball is all in it on the beat, from every camera and however near", () => {
+    for (const [camera, zoom, ratio] of [["front", 1.2, 9 / 16], ["tilt", 1.1, 9 / 16], ["close", 1, 9 / 16], ["high", 1.2, 9 / 16], ["close", 1, 1]] as const)
+      for (const which of ["mixed", "fast"] as const) {
+        const more = { camera, zoom };
+        const l = reel(which, more, "j", ratio);
+        for (const s of l.steps) {
+          const q = l.toys!.list[s.toy!];
+          const { seen } = seenAt(l, { ...TOYS, ...more }, s.at, ratio);
+          for (const x of [q.body.left, q.body.right])
+            for (const y of [q.body.low, q.body.high]) {
+              const [px, py] = inPicture(seen, ratio, x, y, q.at[2]);
+              // (The corners of the box round it: a little more than is seen of it.)
+              expect(Math.max(-px, px - 1, -py, py - 1), `${camera} ${which} ${s.at.toFixed(2)}`).toBeLessThan(0.05);
+            }
+        }
+        let was = seenAt(l, { ...TOYS, ...more }, 1, ratio).cam.x;
+        for (let t = 1 + 1 / 30; t < SEC - 1; t += 1 / 30) {
+          const { x } = seenAt(l, { ...TOYS, ...more }, t, ratio).cam;
+          expect(Math.abs(x - was)).toBeLessThan(0.25);
+          was = x;
+        }
+      }
+  });
+
+  it("zoomed out, no figure stands in front of the pictures further out on the wall", () => {
+    const l = reel("even", { zoom: 0.5, art: { on: true, set: "objects", photos: [] } }, "a");
+    const V = l.view / 0.5;
+    let n = 0;
+    for (let t = 0.5; t < SEC; t += 1) {
+      const c = cameraAt(l, t, 0.5);
+      for (const a of artAt(l, t, c, { low: c.y - V / 2, high: c.y + V / 2, left: -5, right: 5 }, 0.5)) {
+        if (l.art!.some((b) => b.x === a.x && b.y === a.y)) continue;
+        n++;
+        for (const q of l.toys!.list) expect(apart(q.body, { left: a.x, right: a.x, low: a.y, high: a.y })).toBeGreaterThan(a.size / 2 - 0.45);
+      }
+    }
+    expect(n).toBeGreaterThan(8);
+  });
+});
+
+describe("the end of a reel with figures", () => {
+  it("after a break the ball is sent off on the beat that comes right then, not in silence before it", () => {
+    const hits = (from: number) => [...Array.from({ length: 20 }, (_, i) => 0.6 + i * 0.5), ...Array.from({ length: 5 }, (_, i) => from + i * 0.5)].map((t, i) => ({ t, p: 0.4 + 0.5 * some(i) }));
+    const end = (from: number) => {
+      const clips = sampleClips({ ...TOYS, ending: "heart" }, { assetId: "s", from: 0, hits: hits(from), drop: null, level: "f".repeat(SEC * 10 + 2) }, SEC, "a");
+      const l = stepsScene(clips[0], clips, 9 / 16).layout;
+      const silent = l.toys!.list.flatMap((q) => q.hits).filter((h) => h.t < SEC && !hits(from).some((b) => Math.abs(b.t - h.t) < 1e-3));
+      return { l, silent };
+    };
+    const soon = end(13.52);
+    expect(soon.silent).toEqual([]);
+    expect(soon.l.ending!.from).toBeCloseTo(13.52, 5);
+    expect(soon.l.steps[soon.l.steps.length - 1].at).toBeCloseTo(13.52, 5);
+    // Nothing is heard for long: the shape doesn't wait for it.
+    const late = end(14.4);
+    expect(late.silent).toHaveLength(1);
+    expect(late.l.ending!.from).toBeCloseTo(SEC - endingTime(SEC), 5);
   });
 });
 

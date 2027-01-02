@@ -184,6 +184,8 @@ export interface StepsLayout {
   signs?: SignSpot[];
   /** While the name at the start is read, 30 times a second: how still the camera stands (0..1), and how much further away. */
   hold?: { still: Float32Array; back: Float32Array };
+  /** Figures: so far to the right and up the camera goes along for whoever hits the ball, 30 times a second (see beat-steps-camera.ts). */
+  aside?: [Float32Array, Float32Array];
   /** In the user's own photo: no steps are drawn, and the camera stands still in front of it. */
   place?: boolean;
   /** The camera's height, 30 times a second. */
@@ -347,6 +349,8 @@ export const UP_SIZE = 1.05;
 /** Ways off the last tile onto a rail: how high it jumps first, how far down and how far to the side the rail begins. */
 const LEAVE = { peak: [0.05, 0.35, 0.7, 1.1, 1.6], down: [1.05, 1.7, 2.6, 3.4, 4.4, 5.4], far: [0.55, 0.9, 1.5, 2.2, 3, 0.3, 0], pull: 24 };
 
+/** So long (seconds) before the end nothing was heard: the song ends softly. */
+const SOFT_END = 1.2;
 /** The time the ending takes, for a reel this long. */
 export const endingTime = (seconds: number) => clamp(seconds * 0.16, 1.8, 4.2);
 
@@ -389,6 +393,9 @@ function layOut(input: LayoutInput): Laid {
   const endAt = shape.length || input.sign?.shape ? endFrom(start, end, input.sign, endingTime(end - start)) : null;
   if (endAt != null) while (last > 0 && all[last].at > endAt) last--;
   const withEnd = endAt != null && last >= 0;
+  /** Figures: after a break one of them sends the ball off into the end. Where a beat comes right then, that one is hit. */
+  const leaves = withEnd ? (shape.length ? end - endingTime(end - start) : endAt) : start;
+  if (crew) while (all[last + 1]?.at < leaves + 0.6 && leaves - all[last].at > SOFT_END) last++;
   const hits = all.slice(0, last + 1);
 
   /* The steps: first where the ball hits them, then how they stand. */
@@ -576,8 +583,7 @@ function layOut(input: LayoutInput): Laid {
     // the game simply goes on, so there are figures in the picture until the last moment.
     const more: number[] = [];
     if (withEnd) {
-      const from = shape.length ? end - endingTime(end - start) : endAt;
-      if (from - end0 > 1.2) more.push((end0 = from));
+      if (leaves - end0 > SOFT_END) more.push((end0 = leaves));
     } else for (let k = 0, t = Math.max(end + 0.12, end0 + 0.4); k < 6; k++, t += 0.45) more.push(t);
     toys = placeToys({
       at: [...hits.map((h) => h.at), ...more],

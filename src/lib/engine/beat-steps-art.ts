@@ -68,23 +68,8 @@ export interface ArtSpot {
 /** Half the width of each size, largest first. */
 const SIZES = [1.3, 1.05, 0.82, 0.62];
 
-export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: string): ArtSpot[] {
-  const only = art.set === "mine";
-  if (!l.steps.length || (only && !art.photos.length)) return [];
-  const seed = hashString(`${name}-art`);
-  const things3 = art.set === "objects" ? objectsOf(art).map((id, i) => ({ key: THING + id, at: rnd(seed, 6, i) })).sort((a, b) => a.at - b.at).map((x) => x.key) : null;
-  const set = things3 ? { large: things3, small: things3 } : (ART_SETS[art.set] ?? ART_SETS.pets);
-  const wide = half * 1.12;
-  const top = l.steps[0].y + 2.6;
-  const low = l.ending ? l.ending.y + l.view * 0.62 : Math.min(...l.steps.map((s) => s.y)) - 2;
-
-  /** Where the camera is when this height is in the middle. */
-  let at = 0;
-  const camX = (y: number) => {
-    while (at > 0 && l.cam[at] < y) at--;
-    while (at < l.cam.length - 1 && l.cam[at] > y) at++;
-    return l.camX[at] ?? 0;
-  };
+/** How much free wall there is round a circle; less than 0 = something stands in front of it. */
+function roomOn(l: StepsLayout): (x: number, y: number, rad: number) => number {
   // What is in front of the wall, as points with a size. A tube reaches outwards, as it is seen from the middle.
   const things: { x: number; y: number; r: number }[] = [];
   for (const s of l.steps) {
@@ -103,7 +88,7 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
   }
   for (const r of l.rails) for (let k = 0; k <= 1; k += 0.35 / Math.max(1, r.length)) things.push({ ...r.at(k), r: l.r + 0.2 });
   things.sort((a, b) => b.y - a.y);
-  const free = (x: number, y: number, rad: number) => {
+  return (x, y, rad) => {
     let least = 9;
     // (From the top down: start at the first one near, or a long song would take seconds.)
     let lo = 0;
@@ -118,6 +103,26 @@ export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: strin
     }
     return least;
   };
+}
+
+export function hangArt(l: StepsLayout, art: StepsArt, half: number, name: string): ArtSpot[] {
+  const only = art.set === "mine";
+  if (!l.steps.length || (only && !art.photos.length)) return [];
+  const seed = hashString(`${name}-art`);
+  const things3 = art.set === "objects" ? objectsOf(art).map((id, i) => ({ key: THING + id, at: rnd(seed, 6, i) })).sort((a, b) => a.at - b.at).map((x) => x.key) : null;
+  const set = things3 ? { large: things3, small: things3 } : (ART_SETS[art.set] ?? ART_SETS.pets);
+  const wide = half * 1.12;
+  const top = l.steps[0].y + 2.6;
+  const low = l.ending ? l.ending.y + l.view * 0.62 : Math.min(...l.steps.map((s) => s.y)) - 2;
+
+  /** Where the camera is when this height is in the middle. */
+  let at = 0;
+  const camX = (y: number) => {
+    while (at > 0 && l.cam[at] < y) at--;
+    while (at < l.cam.length - 1 && l.cam[at] > y) at++;
+    return l.camX[at] ?? 0;
+  };
+  const free = roomOn(l);
 
   const out: ArtSpot[] = [];
   const count = { large: Math.floor(rnd(seed, 1) * set.large.length), small: Math.floor(rnd(seed, 2) * set.small.length), photo: 0 };
@@ -204,5 +209,10 @@ function moreArt(l: StepsLayout, art: ArtSpot[]): ArtSpot[] {
   for (let y = top + l.view * 1.3; y > low - l.view * 1.5; y -= 4.2)
     for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(s * (wide + 1.5 + i * 3), y + (i % 2 ? 2.1 : 0) + (s > 0 ? 2.1 : 0), n++);
   for (let y = top + 4, row = 0; y < top + l.view * 1.3; y += 3.6, row++) put((row % 2 ? 1 : -1) * wide * 0.45, y, n++);
+  if (l.toys) {
+    // (Figures stand there, too.)
+    const free = roomOn(l);
+    more.set(l, (out = out.filter((a) => free(a.x, a.y, a.size / 2) > -0.12)));
+  }
   return out;
 }

@@ -4,6 +4,7 @@
  * timeline, so a frame costs only its drawing. Pure.
  */
 import { artOf, hangArt } from "./beat-steps-art";
+import { asideFor } from "./beat-steps-camera";
 import { layoutPair } from "./beat-steps-pair";
 import { Kept, Missing, type Search } from "./beat-steps-later";
 import { type LayoutInput, layoutSteps, type StepsLayout } from "./beat-steps-path";
@@ -165,6 +166,7 @@ function* withFigures(input: LayoutInput, words: Words[], room?: { side: number;
     }
     yield;
   }
+  if (layout.toys) layout.aside = yield* asideFor(layout, input.look, input.ratio);
   hangSigns(layout, input, words);
   yield;
   if (layout.toys) layout.toys.list = [...layout.toys.list, ...(yield* onlookers(layout, input.look, input.ratio, hashString(input.seed), room))];

@@ -3,7 +3,8 @@
  * wall (beat-steps-signs.ts) use the same camera, so what is found to be free there is free in the picture. Pure.
  */
 import { frontView, view3, WALL3, type View3 } from "./beat-steps-3d";
-import { ballAt, CAM_RATE, cameraAt, smooth, type StepsLayout, zoomOf } from "./beat-steps-path";
+import type { Search } from "./beat-steps-later";
+import { ballAt, CAM_RATE, cameraAt, smooth, soften, type StepsLayout, zoomOf } from "./beat-steps-path";
 import type { BeatStepsLook } from "./types";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -52,6 +53,57 @@ function along(l: StepsLayout, t: number, cam: Cam, ratio: number, free: number)
   return n ? { ...cam, x: lerp(cam.x, x / n, k) } : cam;
 }
 
+/** So much of the picture is free round the ball, and round whoever hits it; and so long (pictures of the camera) before and after the beat. */
+const FREE = 0.02;
+const BEAT = 3;
+/**
+ * Figures hit the ball: from the side, from above or from near those at the edge of the way would be out of the picture.
+ * So far (units to the right and up, `CAM_RATE` times a second) the camera goes along, smoothly, so that whoever hits is seen on the beat.
+ */
+export function* asideFor(l: StepsLayout, look: BeatStepsLook, ratio: number): Search<[Float32Array, Float32Array]> {
+  const n = l.cam.length;
+  const until = l.ending?.from ?? l.end;
+  const zoom = zoomOf(look);
+  // The camera may go this far at each moment: sideways, and up or down.
+  const may = [0, 1].map(() => ({ least: new Float32Array(n).fill(-99), most: new Float32Array(n).fill(99) }));
+  const see = (i: number, v: View3, x: number, y: number, z: number) => {
+    const d = [x - v.pos[0], y - v.pos[1], z - v.pos[2]];
+    const dot = (a: readonly number[]) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+    const deep = dot(v.fwd);
+    may.forEach(({ least, most }, k) => {
+      const across = k ? v.up : v.right;
+      const c = (1 - 2 * FREE) * Math.tan(v.fov / 2) * (k ? 1 : ratio);
+      least[i] = Math.max(least[i], (dot(across) - c * deep) / (across[k] - c * v.fwd[k]));
+      most[i] = Math.min(most[i], (dot(across) + c * deep) / (across[k] + c * v.fwd[k]));
+    });
+  };
+  let first = 0;
+  for (let i = 0; i < n && l.start + i / CAM_RATE <= until; i++) {
+    if (i % 200 === 199) yield;
+    const t = l.start + i / CAM_RATE;
+    const v = view3(look.camera === "close" ? closeUp(l, t, zoom, 1) : cameraAt(l, t, zoom), look.camera ?? "tilt", t - l.start);
+    const b = t < (l.steps[0]?.at ?? 0) ? null : ballAt(l, t);
+    for (const side of b ? [-l.r, l.r] : []) see(i, v, b!.x + side, b!.y + side, 0);
+    while (first < l.steps.length && l.steps[first].at < t - BEAT / CAM_RATE) first++;
+    for (let k = first; k < l.steps.length && l.steps[k].at <= t + BEAT / CAM_RATE; k++) {
+      const toy = l.toys!.list[l.steps[k].toy!];
+      for (const x of [toy.body.left, toy.body.right]) for (const y of [toy.body.low, toy.body.high]) see(i, v, x, y, toy.at[2]);
+    }
+  }
+  const out: Float32Array[] = [];
+  for (const { least, most } of may) {
+    let go: Float32Array = new Float32Array(n);
+    for (let pass = 0; pass < 12; pass++) {
+      yield;
+      // (Where there is no room for both it goes between them.)
+      go = soften(go.map((x, i) => (least[i] > most[i] ? (least[i] + most[i]) / 2 : clamp(x, least[i], most[i]))), 6);
+    }
+    const back = (i: number) => (l.ending ? 1 - smooth((l.start + i / CAM_RATE - l.ending.from) / (l.ending.done - l.ending.from)) : 1);
+    out.push(soften(go, 3).map((x, i) => x * back(i)));
+  }
+  return [out[0], out[1]];
+}
+
 /** What is seen at a moment. `solid`: drawn by the 3D scene. */
 export function seenAt(l: StepsLayout, look: BeatStepsLook, t: number, ratio: number, solid = true): { cam: Cam; seen: View3 } {
   const zoom = l.place ? 1 : zoomOf(look);
@@ -59,7 +111,7 @@ export function seenAt(l: StepsLayout, look: BeatStepsLook, t: number, ratio: nu
   const at = (t - l.start) * CAM_RATE;
   const free = l.hold ? 1 - sampled(l.hold.still, at) : 1;
   const far = solid && !l.place && look.camera === "close" ? closeUp(l, t, zoom, free) : cameraAt(l, t, zoom);
-  const near = zoom > 1 ? along(l, t, far, ratio, free) : far;
+  const near = l.aside ? { ...far, x: far.x + sampled(l.aside[0], at) * free, y: far.y + sampled(l.aside[1], at) * free } : zoom > 1 ? along(l, t, far, ratio, free) : far;
   const cam = l.hold ? { x: near.x * free, y: near.y, view: near.view * sampled(l.hold.back, at) } : near;
   return { cam, seen: l.place ? frontView(cam.view) : view3(cam, look.camera ?? "tilt", t - l.start, l.ending ? smooth((t - l.ending.from) / Math.max(0.6, l.ending.done - l.ending.from)) : 0) };
 }
