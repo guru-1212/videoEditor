@@ -102,6 +102,8 @@ const EACH = 55;
 const FEW = 190;
 const RIDE_EACH = 400;
 const MOST = 17000;
+/** With rails each look takes much longer, and fewer do. */
+const RAILS_FEWER = 0.36;
 /** Each time it is tried again: how large the figures are then. */
 const SMALLER = [1, 1, 1, 0.94, 0.9, 0.84];
 /** The blade of a figure that taps the ball a few times looks this way (degrees: 90 = up). */
@@ -309,7 +311,7 @@ function* look(o: ToysInput, key: string): Search {
     const long = o.at.filter((t, i) => i && t - o.at[i - 1] > max(ROLL, o.ride ?? RIDE)).length;
     const size = o.at.length ? sizeFor(o.at, 2 * o.half - 0.3, long ? LARGE_RAILS : (last(o.at as number[]) - o.at[0]) / o.at.length < 0.26 ? LARGE_FAST : LARGE) : LARGE;
     // (Asked once more, because of a few rails: the way was found already, half as many will do.)
-    let left = (o.jump?.length ? 0.5 : 1) * min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
+    let left = (o.jump?.length ? 0.5 : 1) * (long ? RAILS_FEWER : 1) * min(MOST, LOOKS + FEW * max(0, 60 - o.at.length) + EACH * o.at.length + RIDE_EACH * long);
     for (let i = 0; i < 6; i++) {
       // (Where it finds no room at all it is given up early, as long as enough looks are left for another one.)
       const more = i < 5 && left > 45 * o.at.length + 1500;
@@ -321,7 +323,7 @@ function* look(o: ToysInput, key: string): Search {
     }
     // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
     for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
-      const [one]: [Toys | null, number] = yield* work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST, i < 2);
+      const [one]: [Toys | null, number] = yield* work(o, made.scale * 0.9, (o.seed + 104729 * (i + 1)) | 0, 0.25 * MOST * (long ? RAILS_FEWER : 1), i < 2);
       if (one && one.bad < made.bad) made = one;
     }
   }
