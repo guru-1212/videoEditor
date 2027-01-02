@@ -40,7 +40,7 @@ export interface ToysInput {
   leave(x: number, y: number, r: number): Leg;
 }
 export interface PlacedToy extends Toy {
-  /** The numbers of its hits. */
+  /** The numbers of its hits. None: it only watches (see beat-steps-toy-crowd.ts). */
   own: number[];
   /** The room of its head, body and stand; and of its bat in all its swings. */
   body: Box;
@@ -72,18 +72,22 @@ const FAR = 1.75;
 /** So fast (units a second, straight off the blade) a ball should leave: it is a shot, it doesn't just fall off. */
 const SHOT = 2.6;
 /** The clear wall round a figure (units): in a calm song, and at least (times its size) in a very fast one. */
-const CLEAR = 0.36;
+export const CLEAR = 0.36;
 const TIGHT = 0.3;
 /** Below a stand there is its pin: more wall is left free there. And the air round a rail, and round the ball. */
 const PIN = 0.24;
 const ROD = 0.1;
+/** A stand may reach so far out of the room there is: the picture moves along with whoever hits the ball. */
+const OUT = 0.1;
 const AIR = 0.05;
+/** So often the ball goes back to somebody who has hit it before, where there is time for it. */
+const BACK_TO = 0.4;
 /** So much of the wall a figure takes with the room round it (times its size squared), and so fast the picture may go down all in all (units a second). */
-const ROOM = 10;
-const PACE = 3;
+const ROOM = 8;
+const PACE = 4;
 const SLOW = 2.7;
 /** The largest figures there are; where rails need room, too; and between very fast notes. */
-const LARGE = 0.95;
+const LARGE = 1;
 const LARGE_RAILS = 0.8;
 const LARGE_FAST = 0.74;
 /** Ways that are followed at the same time, ways on that are thought of from each, how many of them are looked at closely, and how many free ones are enough. */
@@ -99,7 +103,7 @@ const FEW = 190;
 const RIDE_EACH = 400;
 const MOST = 17000;
 /** Each time it is tried again: how large the figures are then. */
-const SMALLER = [1, 1, 0.95, 0.9, 0.84, 0.77];
+const SMALLER = [1, 1, 1, 0.94, 0.9, 0.84];
 /** The blade of a figure that taps the ball a few times looks this way (degrees: 90 = up). */
 const SOFT = [42, 106] as const;
 /** The ball is this large beside a figure of the size 1. */
@@ -114,7 +118,7 @@ export function apart(a: Box, b: Box): number {
   return x > 0 && y > 0 ? hypot(x, y) : max(x, y);
 }
 /** The clear wall between two figures, with the pins under their stands. */
-const between = (a: Box, b: Box, scale: number): number => {
+export const between = (a: Box, b: Box, scale: number): number => {
   const x = max(a.left - b.right, b.left - a.right);
   const y = max(a.low - b.high, b.low - a.high) - PIN * scale;
   return x > 0 && y > 0 ? Math.sqrt(x * x + y * y) : max(x, y);
@@ -193,8 +197,8 @@ interface State {
   /** How much is in the way until here. */
   bad: number;
   fig: Fig | null;
-  /** The figure that has hit it before also takes this one. */
-  stay: boolean;
+  /** A figure that is there already takes this one: the number of its first hit. -1 = somebody new. */
+  again: number;
   flies: Fly[];
   arcs: Arc[];
   way: Way;
@@ -211,7 +215,8 @@ interface State {
 interface Plan {
   flies: Fly[];
   arcs: Arc[];
-  stay: boolean;
+  /** Who hits it next (see State). */
+  again: number;
   want: number;
   x: number;
   y: number;
@@ -227,6 +232,12 @@ function gravity(at: readonly number[], ride: number): number {
   return clamp(4.2 / (mid * mid), 7, 15);
 }
 
+/** So much of the wall a figure takes, when this much of the song is quick notes: then nobody can hit it twice. */
+function roomIn(at: readonly number[]): number {
+  let quick = 0;
+  for (let i = 1; i < at.length; i++) if (at[i] - at[i - 1] < 0.29) quick++;
+  return ROOM + 2.4 * min(1, (1.3 * quick) / max(1, at.length - 1));
+}
 /** The size at which this many figures a second have room, when the picture goes down at a calm pace. */
 function sizeFor(at: readonly number[], wide: number, most: number): number {
   const marks: number[] = [];
@@ -237,9 +248,19 @@ function sizeFor(at: readonly number[], wide: number, most: number): number {
     while (j < marks.length && marks[j] < marks[i] + 8) j++;
     if (marks[i] + 8 <= last(marks) + 1) busy = max(busy, ((j - i) / 8) * 0.96);
   }
-  return clamp(Math.sqrt((PACE * wide) / (ROOM * busy)), 0.54, most);
+  return clamp(Math.sqrt((PACE * wide) / (roomIn(at) * busy)), 0.54, most);
 }
 
+/** The others, without this one: most often it is among the last ones. */
+function without(list: Fig | null, id: number): Fig | null {
+  return !list ? null : list.own[0] === id ? list.prev : { ...list, prev: without(list.prev, id) };
+}
+/** So many of its newest hits came right after each other. */
+function tapsOf(q: Fig): number {
+  let n = 1;
+  for (let k = q.own.length - 1; k > 0 && q.own[k - 1] === q.own[k] - 1; k--) n++;
+  return n;
+}
 const kept = new Map<string, Toys>();
 /** Thrown instead of a way that is still being looked for. */
 export const NOT_YET = new Error("The figures are still being placed");
@@ -293,8 +314,9 @@ function* look(o: ToysInput, key: string): Search {
       const more = i < 5 && left > 45 * o.at.length + 1500;
       const [one, used] = yield* work(o, size * SMALLER[i], (o.seed + i * 7919) | 0, more ? 0.5 * left : left, more);
       left -= used;
-      if (one && (!made || one.bad < made.bad)) made = one;
-      if (made && (made.bad < 0.05 || left < 20 * o.at.length)) break;
+      // (Larger ones are better, as long as hardly anything is in their way.)
+      if (one && (!made || one.bad + 0.9 * (1 - one.scale / size) < made.bad + 0.9 * (1 - made.scale / size))) made = one;
+      if (made && (made.bad < 0.1 || left < 20 * o.at.length)) break;
     }
     // (Somebody still stands in somebody's way: clearly smaller ones, by other ways.)
     for (let i = 0; i < 3 && made && made.bad > 0.3; i++) {
@@ -325,7 +347,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
   });
   let used = 0;
   const ran = () => rnd(seed, 733, used++);
-  const down = (ROOM * scale * scale) / (2 * half - 0.3);
+  const down = (roomIn(at) * scale * scale) / (2 * half - 0.3);
   const columns = half > 4 ? 8 : 5;
   const edge = half - r - 0.08;
   /** How much wall should be free between two figures. */
@@ -382,8 +404,8 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
         // (Its own ball may come past in front of it, if it must.)
         if (into > 0) mine == null || more ? (bad += 0.12 + into) : (front += (t > mine ? 6 : 1) * (1 + 6 * into));
       }
-      // What it hits doesn't cross in front of it, before or after. (A quick tap may pass its legs: that is over in a moment.)
-      if (mine != null && !more && abs(t - mine) > 0.02 && abs(x - q.at[0]) < 0.2 * scale + 0.5 * r && y > q.at[1] - r && y < q.at[1] + 1.55 * scale) w.pts[w.pts.length - 2] - w.pts[2] < TAP + 0.01 && y < q.at[1] + 0.95 * scale ? (front += 12) : (bad += 0.1);
+      // What it hits doesn't cross in front of it, before or after. (After a few taps, or quickly, it may pass its legs.)
+      if (mine != null && !more && abs(t - mine) > 0.02 && abs(x - q.at[0]) < 0.2 * scale + 0.5 * r && y > q.at[1] - r && y < q.at[1] + 1.55 * scale) (q.hits.length > 1 || w.pts[w.pts.length - 2] - w.pts[2] < TAP + 0.01) && y < q.at[1] + 0.95 * scale ? (front += 12) : (bad += 0.06);
       const s = q.swing;
       if (x + far < s.left || x - far > s.right || y + far < s.low || y - far > s.high) continue;
       const [px, py, pz] = [((x - q.at[0]) * q.f) / scale, (y - q.at[1]) / scale, -q.at[2] / scale];
@@ -404,7 +426,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       // Where its bat is at this moment.
       for (let h = 0; h < q.hits.length; h++) {
         const u = t - q.hits[h].t;
-        if (u < (h ? max(FROM, 0.6 * (q.hits[h - 1].t - q.hits[h].t)) : FROM) || u > (h + 1 < q.hits.length ? 0.6 * (q.hits[h + 1].t - q.hits[h].t) : FROM + (ROWS - 1) * STEP)) continue;
+        if (u < (h ? max(FROM, 0.6 * (q.hits[h - 1].t - q.hits[h].t)) : FROM) || u > min(h + 1 < q.hits.length ? 0.6 * (q.hits[h + 1].t - q.hits[h].t) : 9, FROM + (ROWS - 1) * STEP)) continue;
         const row = q.shots[h].rows;
         const j = Math.round((u - FROM) / STEP) * 12;
         // (Its own bat follows its own ball: that is seen to at the end.)
@@ -442,7 +464,11 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
     bad: number;
   }
   /** The figure that plays this hit: the better of its two sides. */
-  const stand = (s: State, i: number, nx: number, ny: number, speed: number, out: Way, stays: boolean, any: boolean): Stand | null => {
+  const stand = (s: State, i: number, nx: number, ny: number, speed: number, out: Way, to: number, any: boolean): Stand | null => {
+    /** It goes on with the next hit, too. */
+    const stays = to === (s.again < 0 ? i : s.again);
+    /** When the ball comes to one that is there already, its next way ends there. */
+    const meets = (q: Fig) => (q.own[0] === to ? at[i + 1] : null);
     const hit: ToyHit = { t: at[i], x: s.x, y: s.y, nx, ny, speed, p: o.p[i] };
     front = 0;
     /** For a tap the blade looks up more than a mirror would: it takes the speed out of the ball. */
@@ -450,19 +476,24 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       const a = (clamp(angleOf(hit, f), SOFT[0], SOFT[1]) * Math.PI) / 180;
       [hit.nx, hit.ny] = [f * Math.cos(a), Math.sin(a)];
     };
-    if (s.stay && s.fig) {
+    let old = s.again < 0 ? null : s.fig;
+    while (old && old.own[0] !== s.again) old = old.prev;
+    if (old) {
+      /** Or the ball has come back to it from somebody else. */
+      const taps = old === s.fig;
       // (The last one goes off as a real shot.)
-      if (stays || angleOf(hit, s.fig.f) > SOFT[1]) soft(s.fig.f);
+      if (stays || (taps && angleOf(hit, old.f) > SOFT[1])) soft(old.f);
       // It has its place already: can it reach the ball there?
-      const a = angleOf(hit, s.fig.f);
-      if (!any && (a < -20 || a > 150)) return null;
-      const gone = armsFor(s.fig.at, s.fig.f, scale, r / scale, s.fig.deep, hit, a);
+      const a = angleOf(hit, old.f);
+      if (!any && (a < -20 || a > (taps ? 150 : 126))) return null;
+      const gone = armsFor(old.at, old.f, scale, r / scale, old.deep, hit, a);
       if (!any && gone > 0.03) return null;
       const shot = shotFor(a, o.p[i]);
-      const swing = both(s.fig.swing, moved(shot.swing, s.fig.at, s.fig.f, scale));
-      const fig: Fig = { ...s.fig, swing, around: both(s.fig.body, swing), hits: [...s.fig.hits, hit], shots: [...s.fig.shots, shot], own: [...s.fig.own, i] };
-      let bad = max(0, gone - 0.01) + (stays ? 0 : through(out, fig, at[i]));
-      for (let q = s.fig.prev, k = 0; q && k < 20; q = q.prev, k++) bad += through(out, q, null);
+      const swing = both(old.swing, moved(shot.swing, old.at, old.f, scale));
+      const rest = taps ? old.prev : without(s.fig, s.again);
+      const fig: Fig = { ...old, swing, around: both(old.body, swing), hits: [...old.hits, hit], shots: [...old.shots, shot], own: [...old.own, i], prev: rest };
+      let bad = 2 * max(0, gone - 0.03) + (stays ? 0 : through(out, fig, at[i])) + (taps ? 0 : through(s.way, fig, at[i]));
+      for (let q = rest, k = 0; q && k < 20; q = q.prev, k++) bad += through(out, q, meets(q));
       return { fig, cost: 40 * max(0, gone - 0.002) + 0.06 * front, bad };
     }
     let good: Stand | null = null;
@@ -487,12 +518,12 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
         cost += 40 * max(0, gone - 0.002);
       }
       // All of it must be in the picture, and its bat as well as can be.
-      bad += max(0, body.right - half + 0.02, -half + 0.02 - body.left);
+      bad += max(0, body.right - half - OUT, -half - OUT - body.left);
       cost += max(0, body.right - half + 0.12, -half + 0.12 - body.left) * 10 + max(0, swing.right - half, -half - swing.left) * 4;
       if (bad > 0.25 && !any) continue;
       for (let q = s.fig, k = 0; q && k < 22; q = q.prev, k++) {
         const gap = between(body, q.body, scale);
-        if (gap < clear) [cost, bad] = [cost + (clear - gap) * 12, bad + max(0, 0.86 * clear - gap)];
+        if (gap < clear) [cost, bad] = [cost + (clear - gap) * 12, bad + 2 * max(0, 0.86 * clear - gap)];
         else cost += 0.25 * max(0, 1 - (gap - clear) / (0.35 * scale));
         const reach = min(apart(swing, q.body), apart(body, q.swing));
         if (reach < AIR * scale) cost += 0.8 + (AIR * scale - reach) * 6;
@@ -511,7 +542,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       let q: State | null = s;
       for (let k = 0; q && k < 12 && bad < 1; q = q.prev, k++) bad += through(q.way, fig, k ? null : at[i]);
       if (bad < 1) bad += through(out, fig, at[i]);
-      for (let q = s.fig, k = 0; q && k < 20 && bad < 1; q = q.prev, k++) bad += through(out, q, null);
+      for (let q = s.fig, k = 0; q && k < 20 && bad < 1; q = q.prev, k++) bad += through(out, q, meets(q));
       cost += 0.06 * front;
       if (!good || cost + 60 * bad < good.cost + 60 * good.bad) good = { fig, cost, bad };
     }
@@ -544,7 +575,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
       if (l.rail) first.rail = true;
       Object.assign(first, both(first, { left: p.x, right: p.x, low: p.y, high: p.y }));
     }
-  const start: State = { x: begin.x, y: begin.y, vx: begin.vx, vy: begin.vy, cost: 0, bad: 0, fig: null, stay: false, flies: [], arcs: [], way: first, deep: 0, side: 0, turns: 0.6, ups: 0.2, dir: sign(begin.vx) || 1, prev: null };
+  const start: State = { x: begin.x, y: begin.y, vx: begin.vx, vy: begin.vy, cost: 0, bad: 0, fig: null, again: -1, flies: [], arcs: [], way: first, deep: 0, side: 0, turns: 0.6, ups: 0.2, dir: sign(begin.vx) || 1, prev: null };
 
   const fly = (s: State, i: number, T: number, vx: number, vy: number): Fly => ({ from: at[i], to: at[i] + T, x: s.x, y: s.y, vx, vy });
 
@@ -552,6 +583,8 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
   const past: State[][] = [];
   const again = new Array<number>(n).fill(0);
   let worst = 0;
+  /** Where it is stuck, and how many looks were left when it got there: it doesn't spend all of them on one place. */
+  let [place, before] = [-99, most];
   /** So many hits may be planned once more, all in all. */
   let spare = 30 + 2 * n;
   for (let i = 0; i < n; i++) {
@@ -566,35 +599,42 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
     const wide = lerp(short, max(short + 0.3, min(1.38 * half, 1.5 + 3.4 * T, 4.2)), much);
     /** Taps with the same figure: always when notes come very fast, now and then elsewhere. */
     const taste = rnd(seed, 47, i);
+    /** So often it got stuck near here: then it doesn't matter so much how beautiful the way is. */
+    let stuck = 0;
+    for (let k = i; k < min(n, i + 6); k++) stuck = max(stuck, again[k]);
+    const turny = 35 / (1 + 0.7 * stuck);
     for (let any = 0; any < 2 && !next.length; any++)
       for (const s of list) {
         yield;
+        /** Who hits it now, and whether it has just hit it. */
+        const me = s.again < 0 ? i : s.again;
+        const stay = s.again >= 0 && s.fig?.own[0] === s.again;
         const plans: Plan[] = [];
-        const add = (flies: Fly[], arcs: Arc[], stay: boolean, want: number, dir: number, up: boolean) => {
+        const add = (flies: Fly[], arcs: Arc[], again: number, want: number, dir: number, up: boolean) => {
           const f = last(flies);
           const [x, y] = onFly(f, f.to, G);
-          plans.push({ flies, arcs, stay, want, x, y, vy: f.vy - (f.g ?? G) * (f.to - f.from), dir, up });
+          plans.push({ flies, arcs, again, want, x, y, vy: f.vy - (f.g ?? G) * (f.to - f.from), dir, up });
         };
         if (end) {
           const l = o.leave(s.x, s.y, r);
           const long = min(1.2, l.to - l.from);
           const [a, b] = [onLeg(l, l.from), onLeg(l, l.from + 0.1)];
-          add([{ ...fly(s, i, long, a.vx, a.vy), g: clamp((a.vy - b.vy) / 0.1, 1, 60) }], [], false, 0, s.dir, false);
+          add([{ ...fly(s, i, long, a.vx, a.vy), g: clamp((a.vy - b.vy) / 0.1, 1, 60) }], [], -1, 0, s.dir, false);
         } else if (rolls && any < 1)
           for (let k = 0; k < RIDES; k++) {
             const g = rideOn({ shot: true, x: s.x, y: s.y, from: at[i], T, G, half, ran, off: (vx, vy) => hypot(vx - s.vx, vy - s.vy) > 2 });
-            if (g) add(g.flies, g.arcs, false, ran(), sign(g.flies[0].vx), false);
+            if (g) add(g.flies, g.arcs, -1, ran(), sign(g.flies[0].vx), false);
           }
         else {
           /** So often the figure would have hit it then without a pause. */
-          const taps = s.stay && s.fig ? s.fig.hits.length : 0;
+          const taps = stay ? tapsOf(s.fig!) : 0;
           const most = T < TAP ? 3 + Math.round(rnd(seed, 49, i - taps)) : rnd(seed, 49, i - taps) < 0.45 ? 3 : 2;
           // (One or two more, when there is no room to go on.)
           if (T < 0.95 && taps + 1 < most + (T < 0.115 ? 3 : T < TAP ? 2 : 0)) {
             const like = T < TAP ? 1 : taps ? 0.42 : T < 0.27 ? 0.34 : T < 0.62 ? 0.13 : 0.1;
             // (A quick tap is still seen to hop: the ball is a little heavier there.)
             const g = max(G, (8 * scale * (0.15 + 0.3 * T)) / (T * T));
-            add([{ ...fly(s, i, T, ((ran() - 0.5) * 0.05 * scale) / T, (g * T) / 2), g }], [], true, taps + 1 >= most ? (T < 0.115 ? 5 : 15) : taste < like ? -1 : T < 0.27 ? 2.6 : 4, s.dir, false);
+            add([{ ...fly(s, i, T, ((ran() - 0.5) * 0.05 * scale) / T, (g * T) / 2), g }], [], me, taps + 1 >= most ? (T < 0.115 ? 5 : 15) : taste < like ? -1 : (T < 0.27 ? 2.6 : 8) - 3 * stuck, s.dir, false);
           }
           const goOn = T < TAP && taps + 1 < most;
           // Most often it goes back to the other side, but not always: what there was too much of lately comes less often.
@@ -612,11 +652,21 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
             const x = clamp(((col + 0.5 + 0.7 * (ran() - 0.5)) / columns) * 2 * edge - edge, -edge, edge);
             const high = k % (up ? 2 : 5) === 0;
             // (After some taps it goes off nearly level: that is all a bat in this place can do.)
-            const y = s.y + (s.stay && T < 0.27 ? lerp(-0.75, 0.3, ran()) : high ? lerp(0.3, 2.5, ran()) : -lerp(0.15, 1.4 + 2.9 * min(1, T * 1.3), ran()));
+            const y = s.y + (stay && T < 0.27 ? lerp(-0.75, 0.3, ran()) : high ? lerp(0.3, 2.5, ran()) : -lerp(0.15, 1.4 + 2.9 * min(1, T * 1.3), ran()));
             const [dx, dy] = [x - s.x, y - s.y];
-            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], false, 6 * abs(hypot(dx, 0.8 * dy) - far) + (high === up ? 0 : up ? 12 : 1.4) + (sign(dx) === turn ? 0 : 5) + (sign(dx) === -s.dir ? 25 * max(0, s.turns - 0.53) : 0) + (much > 0.75 ? 2 : 5) * max(0, abs(x) / edge - 0.5) + (goOn ? 12 : 0), sign(dx), high);
+            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], -1, 6 * abs(hypot(dx, 0.8 * dy) - far) + (high === up ? 0 : up ? 12 : 1.4) + (sign(dx) === turn ? 0 : 5) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.58) : 0) + (much > 0.75 ? 2 : 5) * max(0, abs(x) / edge - 0.5) + (goOn ? 12 : 0), sign(dx), high);
           }
         }
+        // Back to somebody who has hit it before: most often up again, or across to the other side.
+        if (!end && !rolls && T > 0.28 && T < 1.25)
+          for (let q = s.fig, k = 0; q && k < 9; q = q.prev, k++) {
+            const h = last(q.hits);
+            if (q.own[0] === me || at[i] - h.t < 0.5 || q.own.length > 4) continue;
+            const [dx, dy] = [h.x + (ran() - 0.5) * 0.06 * scale - s.x, h.y + (ran() - 0.5) * 0.06 * scale - s.y];
+            const way = hypot(dx, 0.8 * dy);
+            if (dy > 2.8 || way < 0.8 || dy < -2.5) continue;
+            add([fly(s, i, T, dx / T, dy / T + (G * T) / 2)], [], q.own[0], 2 * abs(way - wide) + (rnd(seed, 57, i) < BACK_TO ? -6 : 8) + (sign(dx) === -s.dir ? turny * max(0, s.turns - 0.58) : 0), sign(dx), dy > 0.25);
+          }
         const figs: Fig[] = [];
         for (let q = s.fig, k = 0; q && k < 22; q = q.prev, k++) figs.push(q);
         const kids: { p: Plan; cost: number; off: number; nx: number; ny: number; side: number; deep: number }[] = [];
@@ -629,16 +679,16 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
           // Before quick taps it must come down on the blade.
           if (i + 2 < n && at[i + 2] - at[i + 1] < TAP) cost += 4 * max(0, p.vy + 1);
           // All in all it goes down, as fast as new figures need room.
-          const deep = rolls ? begin.y - p.y : s.deep + max(s.stay ? 0 : down, SLOW * min(T, 0.55) + 0.35 * max(0, T - 0.55));
+          const deep = rolls ? begin.y - p.y : s.deep + (p.again >= 0 ? 0.3 * SLOW * min(T, 0.55) : max(down, SLOW * min(T, 0.55) + 0.35 * max(0, T - 0.55)));
           if (!end) cost += 0.35 * max(0, abs(p.y - begin.y + deep) - 1.3 - T) ** 2;
           // It uses the whole width, and doesn't stay on one side.
           const side = lerp(s.side, p.x / half, 0.2);
           cost += 2.2 * side * side + (rolls ? 20 * max(0, abs(p.x) - edge) : 0);
           const off = (f.vx * ax + f.vy * ay) / hard;
-          if (!p.stay && !end) cost += 9 * min(1, crowded(p.x, p.y, figs));
+          if (p.again < 0 && !end) cost += 9 * min(1, crowded(p.x, p.y, figs));
           // The ball comes onto the blade from its front.
           const into = -(s.vx * ax + s.vy * ay) / (hard * (hypot(s.vx, s.vy) || 1));
-          if (!p.stay) cost += (into < (s.stay ? 0 : 0.15) ? 40 : 0) + 6 * max(0, (s.stay ? 0.1 : 0.4) - into) + 2.2 * max(0, SHOT - off) + (off < 1 ? 50 : off < 2 ? 12 : 0);
+          if (p.again !== me) cost += (into < (stay ? 0 : 0.15) ? 40 : 0) + 6 * max(0, (stay ? 0.1 : 0.4) - into) + 2.2 * max(0, SHOT - off) + (off < 1 ? 50 : off < 2 ? 12 : 0);
           kids.push({ p, cost, off, nx: ax / hard, ny: ay / hard, side, deep });
         }
         // Only the best ones are looked at closely, until some of them are free.
@@ -649,19 +699,21 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
           const c = kids[k];
           const way = wayOf(c.p.flies, c.p.arcs);
           looks--;
-          const who = stand(s, i, c.nx, c.ny, c.off, way, c.p.stay, any > 0);
+          const who = stand(s, i, c.nx, c.ny, c.off, way, c.p.again, any > 0);
           if (!who) continue;
           let { bad, cost } = who;
+          // (How it leaves the last one is hardly seen: the picture ends there, or the figures go.)
+          if (end) bad *= 0.3;
           for (let m = 0; m < way.pts.length; m += 4) bad += max(0, abs(way.pts[m]) - edge - 0.08) * 0.3;
           // Rails are not crossed: where the ball comes past there is a gap in them.
           let q: State | null = s;
           for (let m = 0; q && m < 12; q = q.prev, m++) if (way.rail || q.way.rail) cost += 1.5 * ((way.rail ? crosses(way, q.way) : 0) + (q.way.rail && m ? crosses(q.way, way) : 0));
           if (bad < 0.01) free++;
-          const moves = !c.p.stay && !rolls && !end;
+          const moves = c.p.again !== me && !rolls && !end;
           next.push({
             x: c.p.x, y: c.p.y, vx: last(c.p.flies).vx, vy: c.p.vy,
             cost: c.cost + cost + 60 * bad + (bad > 0.01 ? 4 : 0), bad: s.bad + bad,
-            fig: who.fig, stay: c.p.stay, flies: c.p.flies, arcs: c.p.arcs, way, deep: c.deep, side: c.side,
+            fig: who.fig, again: c.p.again, flies: c.p.flies, arcs: c.p.arcs, way, deep: c.deep, side: c.side,
             turns: moves ? lerp(s.turns, c.p.dir === s.dir ? 0 : 1, 0.16) : s.turns, ups: moves ? lerp(s.ups, c.p.up ? 1 : 0, 0.13) : s.ups,
             dir: rolls ? sign(last(c.p.flies).vx) : c.p.dir || s.dir, prev: s,
           });
@@ -673,13 +725,14 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
     list = [];
     for (const s of next) {
       // Ways that are nearly the same are followed only once.
-      if (list.some((q) => abs(q.x - s.x) < 0.3 && abs(q.y - s.y) < 0.3 && q.stay === s.stay)) continue;
+      if (list.some((q) => abs(q.x - s.x) < 0.3 && abs(q.y - s.y) < 0.3 && q.again === s.again)) continue;
       list.push(s);
       if (list.length === (looks > 0 ? KEEP : 6)) break;
     }
     // Everybody is in somebody's way here: some hits back, and on by other ways.
     const now = min(...list.map((q) => q.bad));
-    if (now > worst + 0.02 && again[i] < 7 && spare > 0 && i > 0) {
+    if (now > worst + 0.02 && i > place + 7) [place, before] = [i, looks];
+    if (now > worst + 0.02 && again[i] < 7 && spare > 0 && i > 0 && before - looks < 0.22 * most) {
       const back = max(0, i - 1 - again[i]++);
       spare -= i - back;
       list = past[back];
@@ -695,6 +748,7 @@ function* work(o: ToysInput, scale: number, seed: number, most: number, early: b
   for (let q: State | null = list[0]; q; q = q.prev) chain.unshift(q);
   const figs: Fig[] = [];
   for (let q: Fig | null = list[0].fig; q; q = q.prev) figs.unshift(q);
+  figs.sort((a, b) => a.own[0] - b.own[0]);
   const spots: Toys["spots"] = [];
   const made: Toys = { toys: [], spots, legs: [], rails: [], r, scale, half, bad: list[0].bad };
   for (const s of chain.slice(1, -1))
@@ -750,7 +804,7 @@ export function gladAt(toys: readonly PlacedToy[], legs: readonly Leg[], when: n
   const way: { x: number; y: number; t: number }[] = [];
   for (const l of legs) for (let t = max(l.from, when - 0.5); t < min(l.to, when + 1.6); t += 0.03) way.push({ ...(l.rail ? l.rail.at(l.rail.k(t)) : onLeg(l, t)), t });
   return toys.map((q, n) => {
-    if (abs(q.at[1] - y) > high) return q;
+    if (abs(q.at[1] - y) > high || !q.own.length) return q;
     const glad: PlacedToy = { ...q, ...makeToy({ ...q, hop: when + 0.05 + 0.07 * (n % 3) }) };
     return way.some((p) => abs(p.x - q.at[0]) < 2 * q.scale && abs(p.y - q.at[1] - 0.8 * q.scale) < 2 * q.scale && ballGap(glad, p.t, p) < 0.02) ? q : glad;
   });

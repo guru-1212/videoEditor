@@ -823,9 +823,10 @@ function toysNow(l: StepsLayout, look: BeatStepsLook, t: number, band: Band | un
     // When the shape at the end comes together they go, the last one after its swing.
     const size = e ? smooth(1 - (t - e.from - (toy.hits.some((h) => h.t > e.from - 0.3) ? 0.16 : 0.04)) / 0.4) : 1;
     if (size < 0.02) return;
-    let i = toy.own[0];
+    // (Those who only watch take the next colour in turn.)
+    let i = toy.own[0] ?? n;
     for (const k of toy.own) if ((l.steps[k]?.at ?? Infinity) <= t) i = k;
-    list.push({ toy, n, c: colors[(l.steps[i]?.color ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball });
+    list.push({ toy, n, c: colors[((toy.own.length ? l.steps[i]?.color : null) ?? i) % colors.length], lit: glowAt(toy, t, strength), size, ball });
   });
   return { figure: crew.figure.id, wear: crew.wear, list, t };
 }
@@ -877,14 +878,16 @@ function solidFrame(scene: StepsScene, look: BeatStepsLook, clip: Clip, t: numbe
 
   const power = clamp(look.power, 0, 1.5) * clamp(clip.fx!.intensity, 0, 1.5) * (look.hits.includes("light") ? 1 : 0.18);
   const lights: Light3[] = [];
+  /** Of a figure that hits again and again only the newest hit counts. */
+  const shone = new Set<number>();
   for (let i = cur; i >= 0 && t - l.steps[i].at < 1.2; i--) {
     const s = l.steps[i];
     // Two lights next to each other when they meet: the faces must stay visible.
     const q = Math.exp(-(t - s.at) * (s.p > 0.7 ? 3 : 4)) * (0.35 + 0.75 * s.p) * power * (l.legs2 ? (s.at === l.drop ? 0.4 : 0.7) : 1);
     if (s.toy != null) {
-      // (Of a figure that hits again and again only the newest hit counts.)
       const toy = l.toys!.list[s.toy];
-      const shine = i < cur && l.steps[i + 1].toy === s.toy ? null : lightAt(toy, t, power * 1.5);
+      const shine = shone.has(s.toy) ? null : lightAt(toy, t, power * 1.5);
+      shone.add(s.toy);
       if (shine) lights.push({ ...shine, c: mix(colorOf(s), WHITE, 0.12) });
       continue;
     }

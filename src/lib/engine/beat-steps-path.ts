@@ -175,7 +175,7 @@ export interface StepsLayout {
   miss: Miss | null;
   slabs: Slab[];
   /** The figures that hit the ball instead of steps, from the first one on. `list` has some more than were hit when the reel ends. */
-  toys?: { list: PlacedToy[]; scale: number } | null;
+  toys?: { list: PlacedToy[]; scale: number; half: number } | null;
   /** The picture the landings uncover. */
   mosaic: Mosaic | null;
   /** The little pictures on the wall. */
@@ -331,11 +331,15 @@ function solidOf(kind: StepsKind, i: number): Solid {
 
 /** What of a figure's bat counts as a step: where the ball strikes the blade. */
 const TOY_TILE = { len: 0.5, h: 0.1 };
+/** Figures are seen from nearer than steps. */
+const NEARER = 1.2;
+/** How much is seen from top to bottom. */
+export const viewFor = (look: BeatStepsLook, ratio: number) => (ratio < 1 ? VIEW : 7.6) / (toysOf(look) ? NEARER : 1);
 /** Half the width the figures stand in. Seen from further away there is more wall for them. */
 function toyRoom(look: BeatStepsLook, ratio: number, view: number): number {
   const z = zoomOf(look);
   const more = z > 0.84 ? 1 : z > 0.64 ? 1.2 : 1.6;
-  return Math.min(ratio > 1.2 ? 4.6 : 3.4, (view * ratio) / 2) * more;
+  return Math.min(ratio > 1.2 ? 4.6 : 3.4, (view * NEARER * ratio) / 2) * more;
 }
 /** A bigger ball has no room between tiles above and below it. */
 export const UP_SIZE = 1.05;
@@ -353,7 +357,7 @@ function layOut(input: LayoutInput): Laid {
   // The live picture is a pixel wider or lower than 9:16. A way that is found by trying must not change with that.
   const ratio = goesUp(look) ? Math.round(input.ratio * 80) / 80 : input.ratio;
   const seed = hashString(input.seed);
-  const view = ratio < 1 ? VIEW : 7.6;
+  const view = viewFor(look, ratio);
   const half = Math.min(3.4, (view * ratio) / 2);
   const reach = Math.max(0.5, half - 1.12);
   /** Between two rows of tubes: the ball is smaller there, and always goes from one side to the other. */
@@ -887,7 +891,7 @@ function layOut(input: LayoutInput): Laid {
   // The picture's middle lies under the ball: more of what comes is seen than of what was.
   const seen = toys ? Math.max(1, (view * ratio) / 2 / Math.max(1, zoomOf(look) * (look.camera === "close" ? 1.18 : 1))) : half;
   // (Seen from near, the one who hits it is beside the ball, and is seen, too.)
-  const beside = toys && seen < half - 0.1 ? Math.max(r + 0.25, 1.15 * toys.scale) : r + 0.25;
+  const beside = toys && seen < toys.half - 0.1 ? Math.max(r + 0.25, 1.15 * toys.scale) : r + 0.25;
   for (let i = 0; i < n; i++) {
     cam[i] -= view * 0.1;
     // (Before the first hit there is nothing above it to be seen: what comes is more.)
@@ -912,7 +916,7 @@ function layOut(input: LayoutInput): Laid {
   if (input.roll) bare = openRails(rails, ending ? legs.filter((l) => l.from < ending.from - 1e-6) : legs, r);
   else if ((thrown || toys) && look.there) for (const r2 of rails) openRail(r2, legs, r);
   const drop = input.drop == null ? null : nearestStep(steps, input.drop, 0.13);
-  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX, ...(toys && { toys: { list: drop != null && look.burst && toys.toys.length ? gladAt(toys.toys, legs, drop, spots[steps.findIndex((s) => s.at === drop)]?.y ?? 0, view * 0.6) : toys.toys, scale: toys.scale } }) };
+  const layout: StepsLayout = { steps, legs, rails, ending, drop, view, r, start, end, miss, slabs, mosaic: null, cam, camX, ...(toys && { toys: { list: drop != null && look.burst && toys.toys.length ? gladAt(toys.toys, legs, drop, spots[steps.findIndex((s) => s.at === drop)]?.y ?? 0, view * 0.6) : toys.toys, scale: toys.scale, half: toys.half } }) };
   if (hidden && crop && steps.length) {
     // On the wall it is a little further away, so it may be a little larger than the picture.
     const big = fit(crop.ratio, half * 2 * 1.06, view * 1.02);

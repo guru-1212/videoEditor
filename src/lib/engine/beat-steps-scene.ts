@@ -8,8 +8,10 @@ import { layoutPair } from "./beat-steps-pair";
 import { type LayoutInput, layoutSteps, type StepsLayout } from "./beat-steps-path";
 import { layoutPlace } from "./beat-steps-place";
 import { hangSigns, signOf, signRoom, type Times, type Words } from "./beat-steps-signs";
-import { drawnLook } from "./beat-steps-figures";
+import { drawnLook, toysOf } from "./beat-steps-figures";
 import { pairOf, placeOf } from "./beat-steps-story";
+import { hashString } from "./random";
+import { onlookers } from "./beat-steps-toy-crowd";
 import { NOT_YET } from "./beat-steps-toys";
 import type { BeatStepsSong, Clip } from "./types";
 
@@ -109,6 +111,8 @@ export function stepsScene(clip: Clip, clips: Clip[], ratio: number, live = fals
     throw e;
   }
   const times = hangSigns(layout, input, words);
+  const crew = toysOf(steps);
+  if (crew && layout.toys) layout.toys.list = [...layout.toys.list, ...onlookers(layout, steps, ratio, hashString(input.seed), crew.figure.room)];
   const art = artOf(steps);
   if (art) layout.art = hangArt(layout, art, Math.min(3.4, (layout.view * ratio) / 2), input.seed);
   const scene: StepsScene = {

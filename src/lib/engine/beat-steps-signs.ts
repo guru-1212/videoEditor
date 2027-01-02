@@ -6,7 +6,7 @@
  */
 import { view3, WALL3, type View3 } from "./beat-steps-3d";
 import { inPicture, onWall, seenAt, wallAt } from "./beat-steps-camera";
-import { ballAt, CAM_RATE, cameraAt, goesUp, type LayoutInput, smooth, soften, type StepsLayout, VIEW, zoomOf } from "./beat-steps-path";
+import { ballAt, CAM_RATE, cameraAt, goesUp, type LayoutInput, smooth, soften, type StepsLayout, viewFor, zoomOf } from "./beat-steps-path";
 import type { SignRoom, SignSpot } from "./beat-steps-sign-way";
 import { floorOf, hiddenOf, pairOf, placeOf } from "./beat-steps-story";
 import type { BeatStepsLook, StepsSign, StepsSignStyle } from "./types";
@@ -84,7 +84,7 @@ function zoneOf(ratio: number, words: readonly Words[], from: number, to: number
 export function signRoom(look: BeatStepsLook, ratio: number): SignRoom | null {
   const sign = signOf(look);
   if (!sign) return null;
-  const view = (ratio < 1 ? VIEW : 7.6) / Math.min(1, zoomOf(look));
+  const view = viewFor(look, ratio) / Math.min(1, zoomOf(look));
   // (Two balls need the whole heart; next to an emblem another shape is smaller.)
   const shape = sign.where === "start" ? undefined : emblem(sign.style) ? 0.52 : 0.72;
   return { start: sign.where !== "end", shape, out: (view * 1.35 * ratio) / 2 + 1 };

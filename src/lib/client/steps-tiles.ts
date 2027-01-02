@@ -158,7 +158,7 @@ export function takePicture(shot: Shot, side = 160, W = 270, best = false): stri
     const ratio = W / H;
     const l = stepsScene(project.clips[0], project.clips, ratio).layout;
     let most = -Infinity;
-    const list = l.toys?.list ?? [];
+    const list = (l.toys?.list ?? []).filter((q) => q.hits.length);
     for (const q of list) {
       const t = q.hits[0].t + 0.04;
       if (t > SAMPLE - 2) continue;

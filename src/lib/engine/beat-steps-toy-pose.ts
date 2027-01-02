@@ -123,7 +123,7 @@ export interface Toy extends ToySpec {
 /** The moments of a shot, in seconds from its hit. */
 export const WHEN = { look: -1.1, lift: -0.66, back: -0.25, follow: 0.27, hold: 0.5, ready: 1.2 };
 /** Two hits of one figure further apart than this: it goes back to its stance in between. */
-const AGAIN = WHEN.hold + 0.62 - WHEN.lift;
+const AGAIN = WHEN.ready - WHEN.lift + 0.02;
 /** How far the blade is opened to the viewer when it looks up or to the side, and when it looks down. */
 const OPEN = { low: 30 * RAD, high: 36 * RAD };
 /** The toe of the bat comes towards the viewer: further for a figure that stands further back. */
